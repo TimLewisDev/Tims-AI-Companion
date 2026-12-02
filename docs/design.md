@@ -1841,6 +1841,54 @@ unchanged greyed.
   edit), `docreview {name, run}` while a run goes and `{done, ok, error, added, cost}` at its end.
 - **Without the design plugin** writing and commenting work; the review section says what is missing.
 
+## Brainstorm (the design mode)
+
+- **What it is:** design mode's **Brainstorm** (`#brainstorms`, a brainstorm `#brainstorm/<name>`, one of its parts
+  `#brainstorm/<name>/<section id or overview>`; `brainstorms.js`, `brainstorms.css`): a feature talked through with
+  Tatty a section at a time, then exported as one design document. The feature is an **Overview** (why, what it is, how
+  the sections fit, what is out of scope) and its **sections**, each mostly written text (free prose, the session's own
+  headings) with a one- or two-sentence summary and its open questions. The layouts were chosen on the board
+  `docs/brainstorm/layouts.html` (round one, node maps, was dropped as too visual: this isn't visual scripting).
+- **The files:** `<root>/brainstorms/<name>/` holds `brainstorm.json` (the order, each part's title, status
+  `proposed|idea|drafting|agreed`, summary, open questions, rev, hash and the paragraphs the last rewrite changed; the
+  sources; the exports), `Overview.md`, `sections/<id>.md`, `sources/` (copies of the files and Documents it started
+  from), `.tt/history/<id>/` (earlier versions, for Undo) and `.tt/sessions.json` (the chats held on each part).
+  **`app/brainstorm.py` is the only writer** (`scripts/brainstorm.sh check|apply|render|undo|new` for tests and people);
+  the server imports it. Its docstring has the layout and the reply's blocks.
+- **The pages:** the list is **Cards or Rows** (a switch, kept in `localStorage` `tt-brainstorms-view`). A brainstorm is
+  three panes: the rail of its parts (the Overview, then the numbered sections with a status dot, an open-question count
+  and a two-line summary; drag to reorder; proposed ones dimmed), a preview of the part picked (summary box, open
+  questions, its text; Keep/Drop on a proposal; Open the planning session) and the whole feature's session. A section's
+  page is the contents rail, its text (the summary box over `makeNotepad`, read-only while its session answers, the
+  paragraphs Tatty's last rewrite changed marked through `marks`, Undo last change) and its planning session.
+- **Planning sessions** are chats of kind `brainstorm` (see "Chats": headless, read-only, one turn at a time), working in
+  the brainstorm's folder, with no tab; `brainstorm_session` reopens a part's open one (like `mrs_chat`), New session
+  closes it and starts another. The model is `brainstormModel` (`claude:sonnet`). The prompt starts `/tatty:brainstorm`
+  and a `<brainstorm>` block of facts (`brainstorm_facts`: every part in a line, the sources, which part this is, its
+  text) whenever Claude Code has no conversation for it yet, so a lost one starts again from what is written. Later
+  turns carry `<brainstorm-now>` with the text when the person edited it since the session last saw it, and a `<tatty>`
+  word when the last update couldn't be applied.
+- **What a reply ends with:** one `tatty-brainstorm` fenced JSON block (`section`, `summary`, `open`, `status`, `picks`,
+  and from the whole feature's session `propose`) and, only after the person's yes, the part's whole new text in a
+  `~~~~tatty-text` fence. `brainstorm_turn_end` applies them before the chat is written (so the two locks are never held
+  at once): trimmed, never refused for length; a session writes only its own part; a text the person changed since the
+  turn began is not written over (nothing in the update is applied, and the reply says so). A part's first text is all
+  new, so nothing in it is marked. The shown reply has both taken out; the message keeps `picks`,
+  `applied {what, section, rev}` or `blockError`. The quick picks are buttons over the chat's box (`chatView`'s `send`),
+  and `brainstormNote` (called by `chatMessage`) shows what changed, with Undo on the newest rewrite.
+- **The person's own edits** go through `/api/brainstorm/text` (`pad_write`, a stale stamp is a 409; a save while the
+  part's session answers is a 423). The first edit after a rewrite keeps Tatty's version in the history, so Undo takes
+  it back to that.
+- **Export** (`/api/brainstorm/export`, `render_design`, no model) writes `<title> - Feature Design` into Documents: the
+  Overview, a numbered list of the kept sections, each section under its title with its headings a level down, the open
+  questions by part, and the sources; proposed sections are left out. Exporting again writes over its own document only
+  while nobody changed it in Documents (else a 409: Overwrite, or export as a new document); a document it didn't
+  write is never written over. The document's Links get `brainstorms`, and the bar says when the export is out of date.
+- **Events:** `brainstorm {name, what: list|change|text|turn|export|disk, section}`; a watcher sends `disk` for a hand
+  edit.
+- **Tests:** the `brainstorm` section of `test-tatty.sh` (the chat stand-in answers with the blocks), and
+  `features-check.py --brainstorm` with `tools/fixtures/claude-brainstorm.sh` as `TATTY_CLAUDE`.
+
 ## Model settings
 
 Every model Tatty runs is chosen in Settings and checked on the server, not only

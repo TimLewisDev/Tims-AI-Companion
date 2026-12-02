@@ -548,6 +548,11 @@ a person's message, never on its own:
   home is a chat of kind `intake`, with no tab and no feature, whose skill
   understands a typed task and ends a summary with a `tatty-task` block (see
   "Starting a task by typing" above).
+- **So is the brainstorm skill** (`/tatty:brainstorm`): a Brainstorm's planning
+  sessions (design mode) are chats of kind `brainstorm`, read-only like the rest.
+  The skill never writes a file: its replies end with a `tatty-brainstorm` block
+  (and a section's new text in a `~~~~tatty-text` fence), which Tatty applies
+  through its own `app/brainstorm.py`. Nothing of the toolbox is used for it.
 
 ## Models and LLM connections
 

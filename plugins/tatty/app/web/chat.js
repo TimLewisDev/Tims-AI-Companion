@@ -82,7 +82,7 @@ function chatView(id, opts = {}) {
     }
     if (mine !== loading) return;
     chat = c;
-    if (c.kind !== "intake") { // (an intake chat has no tab)
+    if (c.kind !== "intake" && c.kind !== "brainstorm") { // (an intake chat, and a brainstorm's session, have no tab)
       const was = chatList.get(id);
       chatList.set(id, { ...was, ...c, messages: undefined, context: undefined });
     }
@@ -106,6 +106,8 @@ function chatView(id, opts = {}) {
   const view = {
     id, node,
     setText: t => { box.value = t || ""; },
+    // send this text as the person's message (a brainstorm's quick picks, brainstorms.js)
+    send: t => { if (chat && chat.busy) return; box.value = t || ""; form.requestSubmit(); },
     dirty: () => !!box.value.trim(),
     focus: () => requestAnimationFrame(() => box.focus()),
     update(ev) {
@@ -132,7 +134,8 @@ function chatMessage(m, chat) {
   if (chat.kind === "mr" && typeof mrCommentButtons === "function") mrCommentButtons(body, chat); // mrs.js
   const steps = (m.steps || []).length ? el("details", { class: "chat-steps dim small" },
     el("summary", {}, `${m.steps.length} step${m.steps.length === 1 ? "" : "s"}`), el("ul", {}, m.steps.map(s => el("li", {}, s)))) : "";
-  return el("li", { class: "chat-msg claude", "data-ts": String(m.ts || "") }, el("span", { class: "who" }, "Claude"), steps, body);
+  const note = chat.kind === "brainstorm" && typeof brainstormNote === "function" ? brainstormNote(m, chat) : ""; // brainstorms.js
+  return el("li", { class: "chat-msg claude", "data-ts": String(m.ts || "") }, el("span", { class: "who" }, chat.kind === "brainstorm" ? "Tatty" : "Claude"), steps, body, note);
 }
 
 // What a side chat is about: the summary, where it came from, the piece itself,

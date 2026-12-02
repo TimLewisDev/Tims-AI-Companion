@@ -1420,7 +1420,8 @@ post /api/hub "{\"action\":\"add\",\"name\":\"Wt Pool\",\"root\":\"$WRW.tatty\",
 post /api/pool/validate '{"wait":true}' >"$T/j"
 has "Validate counts the slots" "$T/j" '"checked": 3'
 has "and they are all ok" "$T/j" '"ok": 3'
-ADMIN=$(sed 's/^gitdir: //' "$WR.pool/slot-1/.git" | tr -d '')
+ADMIN=$(sed 's/^gitdir: //' "$WR.pool/slot-1/.git" | tr -d '
+')
 rm -f "$ADMIN/index"
 post /api/pool/validate '{"wait":true}' >"$T/j"
 has "a checkout that never finished is broken" "$T/j" '"broken": 1'
@@ -5544,6 +5545,155 @@ get "/api/chat?id=$I6" >"$T/c"
 [ "$(istart "$I6" medium)" = 200 ] && ok "and it works the next time" || bad "and it works the next time" "$(cat "$T/j")"
 rm -f "$T/intake-out" # (the stand-in claude answers every chat turn with it while it is there: the sections after this one use the stand-in too)
 fi
+fi
+if section brainstorm; then
+echo "# brainstorm (design mode)"
+for f in brainstorms.js brainstorms.css; do [ "$(code "$U/static/$f")" = 200 ] && ok "$f served" || bad "$f served"; done
+bcode() { curl -s -o "$T/bj" -w '%{http_code}' -H "X-TT-Token: $K" -H 'Content-Type: application/json' -d "$2" "$U$1"; }
+# bs_reply <text>: what the stand-in claude answers the next turn with (claude-chat.sh, of the chats section, reads it)
+bs_reply() {
+	$PY -c "import json, sys
+t = sys.argv[1]
+print(json.dumps({'type': 'assistant', 'message': {'content': [{'type': 'text', 'text': t}]}}))
+print(json.dumps({'type': 'result', 'subtype': 'success', 'is_error': False, 'result': t, 'total_cost_usd': 0.01}))" "$1" >"$T/intake-out"
+}
+# bs_turn <chat> <n> <text>: say text and wait for the chat's n-th turn to end
+bs_turn() { [ "$(cpost /api/chat/say "{\"id\":\"$1\",\"text\":\"$3\"}")" = 202 ] && chat_done "$1" "$2"; }
+bsget() { get "/api/brainstorm?name=Craft" >"$T/bv"; }
+BSH="$root/plugins/tatty/scripts/brainstorm.sh"
+get /api/brainstorms >"$T/bj"
+has "no brainstorms yet" "$T/bj" '"brainstorms": []'
+has "they live in the root's brainstorms folder" "$T/bj" "fxroot/brainstorms"
+[ "$(bcode /api/brainstorms/new '{"name":"a/b"}')" = 400 ] && ok "new: a bad name is refused" || bad "new: a bad name is refused"
+[ "$(bcode /api/brainstorms/new '{"name":"X","files":["'"$T"'/none.png"]}')" = 400 ] && ok "new: only markdown or text documents" || bad "new: only markdown or text documents" "$(cat "$T/bj")"
+printf '# Crafting GDD\r\n\r\nPlayers queue crafts and come back later.\r\n' >"$T/gdd.md"
+GDD=$(cd "$T" && { pwd -W 2>/dev/null || pwd; })/gdd.md
+bcode /api/documents/new '{"name":"Seed"}' >/dev/null
+[ "$(bcode /api/brainstorms/new "{\"name\":\"Craft\",\"files\":[\"$GDD\"],\"documents\":[\"Seed\"]}")" = 200 ] && ok "new: a brainstorm" || bad "new: a brainstorm" "$(cat "$T/bj")"
+# (the server's own root: $FX is not it in every group of a parallel run)
+BD="$(get /api/brainstorms | $PY -c "import json, sys; print(json.load(sys.stdin)['folder'])")/Craft"
+[ -f "$BD/brainstorm.json" ] && [ -f "$BD/sources/gdd.md" ] && [ -f "$BD/sources/Seed.md" ] && ok "in its own folder, with its sources copied in" || bad "in its own folder, with its sources copied in" "$(ls -R "$BD" 2>&1 | head -20)"
+[ "$(bcode /api/brainstorms/new '{"name":"Craft"}')" = 409 ] && ok "new: one that exists is refused" || bad "new: one that exists is refused"
+get /api/brainstorms >"$T/bj"
+[ "$(pick "$T/bj" "[(b['name'], b['statuses'], b['exported']) for b in d['brainstorms']]")" = "[('Craft', [], '')]" ] && ok "listed: no sections, not exported" || bad "listed" "$(head -c 300 "$T/bj")"
+[ "$(code -H "X-TT-Token: $K" "$U/api/brainstorm?name=Nope")" = 404 ] && ok "an unknown brainstorm" || bad "an unknown brainstorm"
+# the whole feature's planning session
+[ "$(bcode /api/brainstorm/session '{"name":"Craft","section":"overview"}')" = 200 ] && ok "the whole feature's session" || bad "the whole feature's session" "$(cat "$T/bj")"
+B0=$(pick "$T/bj" "d['chat']['id']")
+[ "$(pick "$T/bj" "(d['chat']['kind'], d['reused'])")" = "('brainstorm', False)" ] && ok "a chat of its own kind" || bad "a chat of its own kind" "$(head -c 300 "$T/bj")"
+get /api/chats >"$T/c"
+hasnt "it has no tab" "$T/c" "$B0"
+bcode /api/brainstorm/session '{"name":"Craft","section":"overview"}' >/dev/null
+[ "$(pick "$T/bj" "(d['chat']['id'], d['reused'])")" = "('$B0', True)" ] && ok "opened again, it is the same session" || bad "opened again, it is the same session" "$(head -c 300 "$T/bj")"
+[ "$(bcode /api/brainstorm/session '{"name":"Craft","section":"nope"}')" = 404 ] && ok "no session on a section that isn't there" || bad "no session on a section that isn't there"
+KICK=$(printf '%s\n' "So players line up crafts and come back for them. Is that right?" "" "~~~~tatty-text" "# Why" "Players leave rather than wait." "" "# What it is" "- a queue of crafts" "~~~~" "" '```tatty-brainstorm' \
+	'{"section": "overview", "summary": "Queue crafts and come back later.", "open": ["VIP slots?"], "picks": ["Yes", "No"], "propose": [{"id": "queue", "title": "Queue slots", "summary": "Five slots."}, {"title": "Timers & speed-ups", "summary": "Server clock."}]}' '```')
+bs_reply "$KICK"
+bs_turn "$B0" 1 "Read the sources" && ok "the first message starts a turn" || bad "the first message starts a turn" "$(cat "$T/j")"
+[ "$(head -n 1 "$T/chat.prompt")" = "/tatty:brainstorm" ] && ok "it goes to the brainstorm skill" || bad "it goes to the brainstorm skill" "$(head -n 3 "$T/chat.prompt")"
+has "after the facts" "$T/chat.prompt" "<brainstorm>"
+has "which say which part the session is on" "$T/chat.prompt" "This session is on: Overview (section id: overview)"
+has "and the sources" "$T/chat.prompt" "sources/gdd.md"
+grep -q "brainstorms/Craft" "$T/chat.cwd" && ok "it works in the brainstorm's folder" || bad "it works in the brainstorm's folder" "$(cat "$T/chat.cwd")"
+[ "$(after --tools)" = "Read,Glob,Grep,Skill" ] && ok "it may only read" || bad "it may only read" "$(after --tools)"
+[ -n "$HAVE_LLMS" ] && { [ "$(after --model)" = sonnet ] && ok "on the Brainstorm model" || bad "on the Brainstorm model" "$(cat "$T/chat.args")"; } || ok "the model check needs the toolbox (skipped)"
+bsget
+[ "$(pick "$T/bv" "(d['order'], [d['parts'][s]['status'] for s in d['order']])")" = "(['queue', 'timers-speed-ups'], ['proposed', 'proposed'])" ] && ok "its proposals are sections, proposed" || bad "its proposals are sections, proposed" "$(head -c 500 "$T/bv")"
+[ "$(pick "$T/bv" "(d['parts']['overview']['summary'], d['parts']['overview']['open'])")" = "('Queue crafts and come back later.', ['VIP slots?'])" ] && ok "the Overview's summary and questions" || bad "the Overview's summary and questions" "$(head -c 400 "$T/bv")"
+grep -q '^## Why' "$BD/Overview.md" && ok "the Overview is written, its headings from ##" || bad "the Overview is written" "$(cat "$BD/Overview.md" 2>&1)"
+get "/api/chat?id=$B0" >"$T/c"
+pick "$T/c" "d['messages'][-1]['text']" >"$T/f"
+hasnt "the shown reply has no block" "$T/f" "tatty-brainstorm"
+hasnt "nor the text fence" "$T/f" "~~~~"
+[ "$(pick "$T/c" "(d['messages'][-1]['picks'], d['messages'][-1]['applied']['what'])")" = "(['Yes', 'No'], ['summary', 'questions', 'text', '2 proposed'])" ] && ok "the reply keeps its picks and what it changed" || bad "the reply keeps its picks and what it changed" "$(head -c 600 "$T/c")"
+# keeping and dropping a proposal
+[ "$(bcode /api/brainstorm '{"name":"Craft","action":"accept","section":"queue"}')" = 200 ] && [ "$(pick "$T/bj" "d['brainstorm']['parts']['queue']['status']")" = idea ] && ok "a proposal kept" || bad "a proposal kept" "$(head -c 300 "$T/bj")"
+[ "$(bcode /api/brainstorm '{"name":"Craft","action":"reject","section":"timers-speed-ups"}')" = 200 ] && [ "$(pick "$T/bj" "d['brainstorm']['order']")" = "['queue']" ] && ok "a proposal dropped" || bad "a proposal dropped" "$(head -c 300 "$T/bj")"
+[ "$(bcode /api/brainstorm '{"name":"Craft","action":"add","value":"Collecting"}')" = 200 ] && [ "$(pick "$T/bj" "d['section']")" = collecting ] && ok "a section added by hand" || bad "a section added by hand" "$(head -c 300 "$T/bj")"
+[ "$(bcode /api/brainstorm '{"name":"Craft","action":"reorder","value":["collecting","queue"]}')" = 200 ] && [ "$(pick "$T/bj" "d['brainstorm']['order']")" = "['collecting', 'queue']" ] && ok "reordered" || bad "reordered" "$(head -c 300 "$T/bj")"
+[ "$(bcode /api/brainstorm '{"name":"Craft","action":"reorder","value":["queue"]}')" = 400 ] && ok "an order that leaves one out is refused" || bad "an order that leaves one out is refused"
+# a section's session: a question, then the text after a yes
+bcode /api/brainstorm/session '{"name":"Craft","section":"queue"}' >/dev/null
+S1=$(pick "$T/bj" "d['chat']['id']")
+bs_reply "$(printf '%s\n' 'How many crafts can wait?' '' '```tatty-brainstorm' '{"section": "queue", "summary": "Five slots.", "open": ["VIP slots?"], "picks": ["Five", "Seven"]}' '```')"
+bs_turn "$S1" 1 "Let's write it" && ok "a section's session answers" || bad "a section's session answers"
+has "its facts name the section" "$T/chat.prompt" "This session is on: Queue slots (section id: queue)"
+bsget
+[ "$(pick "$T/bv" "(d['parts']['queue']['text'], d['parts']['queue']['summary'], d['parts']['queue']['undo'])")" = "('', 'Five slots.', False)" ] && ok "a question changes no text" || bad "a question changes no text" "$(head -c 400 "$T/bv")"
+bs_reply "$(printf '%s\n' 'Written in.' '' '~~~~tatty-text' '## Slots' 'Five, **seven** with VIP.' '' '## Order' 'Drag to reorder.' '~~~~' '' '```tatty-brainstorm' '{"section": "queue", "summary": "Five slots, seven with VIP.", "status": "drafting", "open": []}' '```')"
+bs_turn "$S1" 2 "Five, seven with VIP" && ok "the yes turn ends" || bad "the yes turn ends"
+[ "$(after --resume)" = "$(pick "$T/bj" "d['chat']['claudeSession']")" ] && ok "the second turn goes on with the conversation" || bad "the second turn goes on with the conversation" "$(cat "$T/chat.args")"
+[ "$(cat "$T/chat.prompt")" = "Five, seven with VIP" ] && ok "with only what was said" || bad "with only what was said" "$(head -c 300 "$T/chat.prompt")"
+[ -f "$BD/sections/queue.md" ] && grep -q '^## Slots' "$BD/sections/queue.md" && ok "the section's text is written" || bad "the section's text is written"
+bsget
+[ "$(pick "$T/bv" "(d['parts']['queue']['status'], d['parts']['queue']['by'], d['parts']['queue']['changed'], d['parts']['queue']['undo'])")" = "('drafting', 'tatty', [], True)" ] && ok "marked as Tatty's (a first text is all new: nothing marked), and it can be undone" || bad "marked as Tatty's" "$(head -c 500 "$T/bv")"
+# the person's own edit: the next turn is told
+get "/api/brainstorm/text?name=Craft&section=queue" >"$T/c"
+UPD=$(pick "$T/c" "d['updated']")
+[ "$(pick "$T/c" "d['busy']")" = False ] && ok "the text, as the notepad reads it" || bad "the text, as the notepad reads it" "$(head -c 200 "$T/c")"
+[ "$(bcode /api/brainstorm/text "{\"name\":\"Craft\",\"section\":\"queue\",\"text\":\"## Slots\\nSix.\\n\",\"expected\":1}")" = 409 ] && ok "a stale save is refused" || bad "a stale save is refused" "$(cat "$T/bj")"
+[ "$(bcode /api/brainstorm/text "{\"name\":\"Craft\",\"section\":\"queue\",\"text\":\"## Slots\\nSix.\\n\",\"expected\":$UPD}")" = 200 ] && ok "the person edits it" || bad "the person edits it" "$(cat "$T/bj")"
+bsget
+[ "$(pick "$T/bv" "(d['parts']['queue']['by'], d['parts']['queue']['changed'])")" = "('you', [])" ] && ok "now the person's, and Tatty's marks are gone" || bad "now the person's" "$(head -c 400 "$T/bv")"
+bs_reply "$(printf '%s\n' 'Six it is.' '' '```tatty-brainstorm' '{"section": "queue", "summary": "Six slots.", "open": []}' '```')"
+bs_turn "$S1" 3 "I changed it" && ok "the turn after an edit" || bad "the turn after an edit"
+has "is told what the text is now" "$T/chat.prompt" "<brainstorm-now>"
+has "with the edit" "$T/chat.prompt" "Six."
+bs_reply "$(printf '%s\n' 'More.' '' '```tatty-brainstorm' '{"section": "queue", "summary": "Six."}' '```')"
+bs_turn "$S1" 4 "ok" && hasnt "and only once" "$T/chat.prompt" "<brainstorm-now>" || bad "and only once"
+# updates that can't be applied
+bs_reply "$(printf '%s\n' 'Oops.' '' '```tatty-brainstorm' '{not json' '```')"
+bs_turn "$S1" 5 "go on" && ok "a turn with a broken block ends" || bad "a turn with a broken block ends"
+get "/api/chat?id=$S1" >"$T/c"
+case "$(pick "$T/c" "d['messages'][-1].get('blockError', '')")" in *"isn't JSON"*) ok "the reply says the update couldn't be applied" ;; *) bad "the reply says the update couldn't be applied" "$(head -c 400 "$T/c")" ;; esac
+bsget
+[ "$(pick "$T/bv" "d['parts']['queue']['summary']")" = "Six." ] && ok "and nothing changed" || bad "and nothing changed"
+bs_reply "$(printf '%s\n' 'Other.' '' '```tatty-brainstorm' '{"section": "collecting", "summary": "Hijack."}' '```')"
+bs_turn "$S1" 6 "try again" && has "the next turn is asked to send it again" "$T/chat.prompt" "<tatty>Your last update couldn't be applied" || bad "the next turn is asked to send it again"
+bsget
+[ "$(pick "$T/bv" "d['parts']['collecting']['summary']")" = "" ] && ok "a session never changes another section" || bad "a session never changes another section" "$(head -c 400 "$T/bv")"
+# undo: the text before its last change
+[ "$(bcode /api/brainstorm '{"name":"Craft","action":"undo","section":"queue"}')" = 200 ] && grep -q 'seven' "$BD/sections/queue.md" && ok "undo puts back the text before the last change" || bad "undo" "$(cat "$BD/sections/queue.md")"
+# a lost conversation: the facts go in front again
+SIDQ=$(get "/api/chat?id=$S1" | $PY -c "import json, sys; print(json.load(sys.stdin)['claudeSession'])")
+rm -f "$CLAUDE_CONFIG_DIR/projects/chat/$SIDQ.jsonl"
+bs_reply "$(printf '%s\n' 'Back.' '' '```tatty-brainstorm' '{"section": "queue", "summary": "Seven."}' '```')"
+bs_turn "$S1" 7 "where were we" && [ "$(head -n 1 "$T/chat.prompt")" = "/tatty:brainstorm" ] && ok "a conversation that is gone gets the facts again" || bad "a conversation that is gone gets the facts again" "$(head -n 3 "$T/chat.prompt")"
+has "and is told so" "$T/chat.prompt" "An earlier session on it is gone"
+has "with the text as it stands" "$T/chat.prompt" "seven"
+bs_reply "$(printf '%s
+' 'Changed.' '' '~~~~tatty-text' '## Slots' 'Five, **seven** with VIP.' '' '## Order' 'Drag them.' '~~~~' '```tatty-brainstorm' '{"section": "queue", "summary": "Seven."}' '```')"
+bs_turn "$S1" 8 "drag them" && bsget && [ "$(pick "$T/bv" "d['parts']['queue']['changed']")" = "['Drag them.']" ] && ok "a rewrite marks only what it changed" || bad "a rewrite marks only what it changed" "$(pick "$T/bv" "d['parts']['queue']")"
+# a new session closes the old one
+[ "$(bcode /api/brainstorm/session '{"name":"Craft","section":"queue","new":true}')" = 200 ] && [ "$(pick "$T/bj" "d['chat']['id'] != '$S1' and not d['reused']")" = True ] && ok "a new session" || bad "a new session" "$(head -c 300 "$T/bj")"
+get "/api/chat?id=$S1" >"$T/c"
+[ "$(pick "$T/c" "d['closed']")" = True ] && ok "and the old one is closed" || bad "and the old one is closed"
+bsget
+[ "$(pick "$T/bv" "d['parts']['queue']['sessions']")" = 2 ] && ok "two sessions on it" || bad "two sessions on it" "$(pick "$T/bv" "d['parts']['queue']")"
+# the export: a document in Documents
+[ "$(bcode /api/brainstorm/export '{"name":"Craft"}')" = 200 ] && ok "exported" || bad "exported" "$(cat "$T/bj")"
+XD="$(get /api/documents | $PY -c "import json, sys; print(json.load(sys.stdin)['folder'])")/Craft - Feature Design/Craft - Feature Design.md"
+[ -f "$XD" ] && grep -q '^## Queue slots' "$XD" && grep -q '^### Slots' "$XD" && ok "a document with every section, its headings a level down" || bad "a document with every section" "$(head -30 "$XD" 2>&1)"
+grep -q '^## Overview' "$XD" && grep -q '^### Why' "$XD" && ok "and the Overview" || bad "and the Overview"
+[ "$(pick "$T/bj" "d['brainstorm']['exported']")" = fresh ] && ok "the export is up to date" || bad "the export is up to date"
+get "/api/document?name=Craft%20-%20Feature%20Design" >"$T/c"
+[ "$(pick "$T/c" "[b['name'] for b in d['links']['brainstorms']]")" = "['Craft']" ] && ok "the document links back to the brainstorm" || bad "the document links back to the brainstorm" "$(head -c 400 "$T/c")"
+bcode /api/brainstorm '{"name":"Craft","action":"rename","section":"collecting","value":"Collect"}' >/dev/null
+get /api/brainstorms >"$T/c"
+[ "$(pick "$T/c" "d['brainstorms'][0]['exported']")" = stale ] && ok "a change makes the export out of date" || bad "a change makes the export out of date" "$(head -c 300 "$T/c")"
+[ "$(bcode /api/brainstorm/export '{"name":"Craft"}')" = 200 ] && ok "exported again, over its own document" || bad "exported again" "$(cat "$T/bj")"
+sleep 1; printf '\nEdited in Documents.\n' >>"$XD"
+[ "$(bcode /api/brainstorm/export '{"name":"Craft"}')" = 409 ] && [ "$(pick "$T/bj" "d.get('changed')")" = True ] && ok "a document changed in Documents isn't written over" || bad "a document changed in Documents isn't written over" "$(cat "$T/bj")"
+[ "$(bcode /api/brainstorm/export '{"name":"Craft","overwrite":true}')" = 200 ] && ! grep -q 'Edited in Documents' "$XD" && ok "unless the person says overwrite" || bad "unless the person says overwrite" "$(cat "$T/bj")"
+[ "$(bcode /api/brainstorm/export '{"name":"Craft","doc":"Seed"}')" = 409 ] && ok "a document it didn't write is never written over" || bad "a document it didn't write is never written over" "$(cat "$T/bj")"
+# the writer on its own (brainstorm.sh)
+bash "$BSH" check "$BD" >"$T/c" && grep -q $'^queue\tdrafting\tQueue slots' "$T/c" && ok "brainstorm.sh check" || bad "brainstorm.sh check" "$(cat "$T/c")"
+bash "$BSH" render "$BD" >"$T/c" && grep -q '^# Craft' "$T/c" && ok "brainstorm.sh render" || bad "brainstorm.sh render" "$(head -5 "$T/c")"
+printf '%s\n' '~~~~tatty-text' '## New' '~~~~' '```tatty-brainstorm' '{"section": "queue"}' '```' >"$T/r.txt"
+bash "$BSH" apply "$BD" queue "$T/r.txt" --seen 0123456789ab >"$T/c" 2>&1
+[ $? = 1 ] && grep -q 'edited while this answer was being written' "$T/c" && ok "a text edited since the turn began isn't written over" || bad "a text edited since the turn began isn't written over" "$(cat "$T/c")"
+grep -q 'seven' "$BD/sections/queue.md" && ok "and is as it was" || bad "and is as it was"
+rm -f "$T/intake-out"
 fi
 if section compactchat; then
 echo "# the compact chat and its questions"

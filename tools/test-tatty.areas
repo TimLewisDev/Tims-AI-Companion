@@ -32,7 +32,7 @@ file	tools/build-installer.ps1	prebuilt,desktop
 file	plugins/tatty/scripts/tatty.sh	*
 file	plugins/tatty/scripts/tatty-root.sh	root,features,newfeature
 file	plugins/tatty/scripts/suggestions.sh	reviewstep
-file	plugins/tatty/skills/*	reviewstep,mergestep,chats,intake
+file	plugins/tatty/skills/*	reviewstep,mergestep,chats,intake,brainstorm
 file	plugins/tatty/hooks/*	live,tabs,milestones
 file	plugins/tatty/app/compact_chat.py	compactchat,chats
 file	plugins/tatty/app/web/models.js	models,llms,settings,hub,chats
@@ -70,13 +70,17 @@ banner	^whiteboards	whiteboards,stories,diagrams
 banner	^notepad	notepad,documents
 banner	^documents \(design review\)	documents,notepad
 file	plugins/tatty/app/web/documents*	documents
+file	plugins/tatty/app/web/brainstorms*	brainstorm
+file	plugins/tatty/app/brainstorm.py	brainstorm
+file	plugins/tatty/scripts/brainstorm.sh	brainstorm
+banner	^brainstorm	brainstorm,chats,documents
 file	plugins/tatty/app/web/notepad*	notepad,documents
 banner	^diagrams	diagrams
 banner	^tasks	tasks,taskwrite,taskmerge,taskfiles
 banner	^QA	qa
 banner	^archiving	archive
 banner	^code changes	commit,reviewstep,reviewrepo
-banner	^chats	chats,compactchat,intake
+banner	^chats	chats,compactchat,intake,brainstorm
 banner	^intake	intake,chats,newfeature,startstep,branches
 banner	^the compact chat	compactchat,chats
 banner	^HTTP	route

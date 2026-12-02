@@ -123,6 +123,9 @@ Tatty is for when you'd rather see it laid out, and be told when it needs you.
 
 ### Think and plan, not just build
 
+- Brainstorm a feature with Tatty, a section at a time: it asks about it in plain
+  words, plays back what it understood, and writes each section up once you say
+  yes. Export the lot as one feature design document.
 - Turn a design document into user stories, laid out as sticky notes you can
   rearrange, group, accept, reject or ask to have rewritten.
 - Whiteboards for planning on their own, or beside a feature's documents, with
@@ -201,6 +204,7 @@ back. `tatty.sh hub list`, `hub add` and `hub open` do the same from a shell, an
 | add a story on the board | the **＋** tool (S), then click where it goes |
 | write a design document and have it checked for gaps | design mode → **Documents** → **New document…**, then **Review this document** |
 | make a feature, or user stories, from a design document | design mode → **Documents** → open it → **Take to a feature…** or **Break into user stories…** |
+| brainstorm a feature a section at a time, then export it | design mode → **Brainstorm** → **New brainstorm…**, then **Start** in its chat |
 | plan on a blank board | design mode → **Whiteboards** → **New whiteboard** |
 | sketch next to a feature's plan | the feature's page → **Whiteboard** |
 | write, comment or join things on a board | the **T** (text), **💬** (comment) and **↗** (line) tools, or double-click for text |

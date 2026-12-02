@@ -1,0 +1,60 @@
+#!/usr/bin/env bash
+# A stand-in for `claude -p` in a brainstorm's planning session (features-check.py --brainstorm, and by hand): it answers
+# the way the /tatty:brainstorm skill does, from what it is asked, and reports it as stream-json. The whole feature's
+# session plays the feature back, then (after "Yes") writes the Overview and proposes three sections; a section's
+# session (Queue slots) asks a question with quick picks, plays the answer back, and after "Yes" writes the section.
+# It keeps where the Overview is up to in the brainstorm's folder (its working folder), .tt/stand-in-overview.
+prompt=$(cat)
+sid=""; prev=""
+for a in "$@"; do [ "$prev" = --session-id ] && sid=$a; prev=$a; done
+# Claude Code keeps a conversation once there is a message in it (the next turn resumes it)
+[ -n "$sid" ] && mkdir -p "${CLAUDE_CONFIG_DIR:-$HOME/.claude}/projects/stand-in" && : >"${CLAUDE_CONFIG_DIR:-$HOME/.claude}/projects/stand-in/$sid.jsonl"
+sleep 1 >/dev/null
+PY=python3; command -v python3 >/dev/null 2>&1 && python3 -c 1 2>/dev/null || PY=python
+PROMPT="$prompt" $PY - <<'EOF'
+import json, os
+p = os.environ["PROMPT"]
+mark = os.path.join(".tt", "stand-in-overview")
+B = "```"
+def block(d): return f"\n\n{B}tatty-brainstorm\n{json.dumps(d)}\n{B}"
+def text(t): return f"\n\n~~~~tatty-text\n{t}\n~~~~"
+said = p.strip()
+if "section id: overview" in p:
+    r = ("I've read the sources. As I understand it:\n- players line up several crafts\n- each takes real time; gems skip it\n- finished crafts wait to be collected\n\nIs that right?"
+         + block({"section": "overview", "summary": "Players line up crafts and come back later to collect them.", "open": [], "picks": ["Yes", "Mostly", "No"]}))
+elif said == "Yes" and not os.path.exists(mark):
+    os.makedirs(".tt", exist_ok=True)
+    open(mark, "w").close()
+    r = ("I've written the Overview and split the feature into three sections. Which one shall we start with?"
+         + text("## Why\nCrafting blocks the player at the workbench. A queue lets them set up several crafts and come back later.\n\n"
+                "## What it is\n- A **queue** of up to five crafts\n- **Real-time timers** that keep running offline\n- A clear moment to **collect**\n\n"
+                "## Out of scope\nThe recipes themselves.")
+         + block({"section": "overview", "summary": "Players line up crafts and come back later to collect them.", "open": ["Does VIP add slots?"],
+                  "picks": ["Queue slots", "Timers", "Collecting"],
+                  "propose": [{"id": "queue", "title": "Queue slots", "summary": "How many crafts can wait, and in what order."},
+                              {"id": "timers", "title": "Timers", "summary": "How long a craft takes, and skipping it."},
+                              {"id": "collecting", "title": "Collecting", "summary": "Getting finished crafts into the bag."}]}))
+elif "section id: queue" in p:
+    r = ("Queue slots is empty so far. First: how many crafts can wait in the queue at once?"
+         + block({"section": "queue", "summary": "", "open": ["How many slots?", "Can crafts be reordered?"], "picks": ["Three", "Five", "Ten"]}))
+elif said == "Five":
+    r = ("So: five crafts can wait, and the first one crafts while the rest wait their turn. Is that right?"
+         + block({"section": "queue", "summary": "", "open": ["How many slots?", "Can crafts be reordered?"], "picks": ["Yes", "Not quite"]}))
+elif said == "Yes":
+    r = ("Written in. Next: can the player drag waiting crafts to change their order?"
+         + text("## The queue\nThe queue is a row of **five slots** on the workbench panel. The first slot crafts; the others wait their turn, left to right.\n\n"
+                "## Adding a craft\nThe player picks a recipe and presses **Queue**. Its ingredients are taken at once.")
+         + block({"section": "queue", "summary": "Five slots; the first crafts while the rest wait.", "status": "drafting",
+                  "open": ["Can crafts be reordered?"], "picks": ["Yes, drag them", "No"]}))
+elif said == "Yes, drag them":
+    r = ("Added: waiting crafts can be dragged. Anything else on the queue?"
+         + text("## The queue\nThe queue is a row of **five slots** on the workbench panel. The first slot crafts; the others wait their turn, left to right.\n\n"
+                "## Adding a craft\nThe player picks a recipe and presses **Queue**. Its ingredients are taken at once.\n\n"
+                "## Reordering\nThe player can **drag** a waiting craft to another slot. The one crafting can't be moved.")
+         + block({"section": "queue", "summary": "Five slots; the first crafts while the rest wait, and waiting crafts can be dragged.", "open": []}))
+else:
+    r = "Noted. What else?" + block({"section": "queue", "summary": "Five slots; the first crafts while the rest wait.", "open": []})
+print(json.dumps({"type": "system", "subtype": "init"}))
+print(json.dumps({"type": "assistant", "message": {"content": [{"type": "text", "text": r}]}}))
+print(json.dumps({"type": "result", "subtype": "success", "is_error": False, "result": r, "total_cost_usd": 0.03}))
+EOF

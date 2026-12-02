@@ -7,8 +7,8 @@ the production mode's Jira board (from a sample board) and task boards
 (check_tasks), and the design mode's User Stories board (check_stories). Uses
 page-check.py's DevTools client. Standard library only.
 
-usage: features-check.py <browser exe> <page url> [feature | --stories | --tasks | --export | --whiteboard | --notepad | --diagram | --tabs | --actions | --sections | --split | --chats | --settings | --archive | --stages | --review | --commit | --mr | --pool | --suggestions | --decide | --loading | --launcher | --modes | --debug | --diff | --documents]
-       features-check.py attach <devtools port> [feature | --stories | --tasks | --export | --whiteboard | --notepad | --diagram | --tabs | --actions | --sections | --split | --chats | --settings | --archive | --stages | --review | --commit | --mr | --pool | --suggestions | --decide | --loading | --launcher | --modes | --debug | --diff | --documents]
+usage: features-check.py <browser exe> <page url> [feature | --stories | --tasks | --export | --whiteboard | --notepad | --diagram | --tabs | --actions | --sections | --split | --chats | --settings | --archive | --stages | --review | --commit | --mr | --pool | --suggestions | --decide | --loading | --launcher | --modes | --debug | --diff | --documents | --brainstorm]
+       features-check.py attach <devtools port> [feature | --stories | --tasks | --export | --whiteboard | --notepad | --diagram | --tabs | --actions | --sections | --split | --chats | --settings | --archive | --stages | --review | --commit | --mr | --pool | --suggestions | --decide | --loading | --launcher | --modes | --debug | --diff | --documents | --brainstorm]
 --settings only the Settings page's connections, session and step models, and a model picker; it
 changes a step's model and puts it back, so run it on a server with a throwaway TT_CONFIG_DIR;
 --tabs only the workflow tabs on the Features page, from sample sessions (nothing is started);
@@ -54,6 +54,10 @@ throwaway root and home only.
 --documents only design mode's Documents: a document made and written, a passage commented on, a review by a stand-in claude
 (tools/fixtures/claude-design-review.sh, with TATTY_TOOLBOX at a toolbox that has tt-design-review), a suggestion accepted,
 reworded and confirmed into the document, and the added text marked. It writes a document: a throwaway root and home only.
+--brainstorm only design mode's Brainstorm: a brainstorm made and talked through with a stand-in claude
+(tools/fixtures/claude-brainstorm.sh): the Overview written and sections proposed, one kept and written on the notepad, a
+rewrite marked and undone, an edit of the person's own, Export into Documents, the list as Cards and Rows. It writes a
+brainstorm and a document: a throwaway root and home only.
 --notepad only a feature's notepad (the Demo feature's): real mouse and keys on the floating formatting bar, the preview
 and its checkboxes, a reload, a save conflict. It writes Notepad.md: a throwaway root and home only.
 Prints one JSON object of what it found at each step.
@@ -3281,6 +3285,120 @@ def check_qa(p):
     return res
 
 
+def check_brainstorm(p):
+    """Design mode's Brainstorm, with real mouse input where a person clicks: the nav item, the tile and the list (Cards and
+    Rows), a new brainstorm, the whole feature's session (Start, the playback, a quick pick, the Overview written and three
+    sections proposed), a proposal kept from the preview, its planning session (a question, a pick, the playback, the
+    section written on the notepad with Undo), a second rewrite with only its change marked, Undo, the person's own edit on
+    the notepad, and Export into Documents. Its replies come from a stand-in claude (tools/fixtures/claude-brainstorm.sh).
+    It writes a brainstorm and a document under the root: a throwaway root and home only, on a server started with
+    TATTY_CLAUDE=<tools/fixtures/claude-brainstorm.sh> and a toolbox new enough for Tatty's model settings.
+    `failed` lists the checks that did not hold."""
+    res = {"checks": {}}
+    try:
+        brainstorm_steps(p, res)
+    except Exception as e:  # report how far it got
+        res["error"] = str(e)[:400]
+    res["failed"] = [k for k, v in res["checks"].items() if not v]
+    return res
+
+
+def brainstorm_steps(p, res):
+    ck = res["checks"]
+    where = lambda sel: p.js(f"(() => {{ const n = document.querySelector({json.dumps(sel)}); n.scrollIntoView({{block: 'center'}}); const r = n.getBoundingClientRect(); return [r.x + r.width / 2, r.y + r.height / 2]; }})()")
+
+    def press(sel):
+        click(p, *where(sel))
+        time.sleep(0.25)
+
+    def pick(label):  # a quick pick, by its words
+        sel = f"[...document.querySelectorAll('.bs-pick')].find(b => b.textContent === {json.dumps(label)})"
+        if not p.js(f"!!{sel}"):
+            return False
+        xy = p.js(f"(() => {{ const r = {sel}.getBoundingClientRect(); return [r.x + r.width / 2, r.y + r.height / 2]; }})()")
+        click(p, *xy)
+        return True
+
+    has_pick = lambda label: f"[...document.querySelectorAll('.bs-pick')].some(b => b.textContent === {json.dumps(label)})"
+    view_text = "(document.querySelector('#bspad-view') || {innerText: ''}).innerText"
+    name = "Walk brainstorm"
+    href = "#brainstorm/" + name.replace(" ", "%20")
+    p.call("Emulation.setDeviceMetricsOverride", width=1500, height=900, deviceScaleFactor=1, mobile=False)
+    p.js("localStorage.removeItem('tt-brainstorms-view'); localStorage.removeItem('tt-notepad-mode'); location.hash = '#brainstorms'; 1")
+    ck["the list opens"] = wait(p, "!!document.querySelector('#new-brainstorm') && !document.querySelector('#new-brainstorm').disabled", 120)
+    ck["Brainstorm is in the design mode's nav"] = p.js("document.body.dataset.mode === 'design' && !!document.querySelector('.pnav a[data-page=brainstorms].on')")
+    ck["it is a tile on the design home"] = p.js("(async () => { location.hash = '#mode'; await new Promise(r => setTimeout(r, 700)); const ok = !!document.querySelector('#page-mode a[href=\"#brainstorms\"]'); location.hash = '#brainstorms'; await new Promise(r => setTimeout(r, 500)); return ok; })()")
+    wait(p, "!!document.querySelector('#new-brainstorm')")
+    press("#new-brainstorm")
+    ck["New brainstorm opens a panel"] = wait(p, "!!document.querySelector('#new-brainstorm-form')")
+    p.js(f"document.querySelector('#brainstorm-name').value = {json.dumps(name)}; 1")
+    press("#brainstorm-go")
+    ck["a new brainstorm opens on its feature page"] = wait(p, f"location.hash === {json.dumps(href)} && !!document.querySelector('#bs-start')", 80)
+    ck["in three panes: the parts, a preview, the whole feature's session"] = p.js("!!document.querySelector('.bs-three .bs-rail') && !!document.querySelector('.bs-three .bs-mid .bs-preview') && !!document.querySelector('.bs-three .bs-chat .chat')")
+    ck["the Overview is picked, with nothing written yet"] = p.js("document.querySelector('.bs-item.on').dataset.part === 'overview' && !!document.querySelector('.bs-preview .bs-empty')")
+
+    # the whole feature's session: Start, the playback, Yes
+    press("#bs-start")
+    ck["Start sends the first message, and the playback comes back with quick picks"] = wait(p, has_pick("Mostly"), 120)
+    ck["the reply is Tatty's, with no block showing"] = p.js("(() => { const m = [...document.querySelectorAll('.bs-chat .chat-msg.claude')].pop(); return !!m && m.querySelector('.who').textContent === 'Tatty' && !m.textContent.includes('tatty-brainstorm'); })()")
+    pick("Yes")
+    ck["after a yes, three sections are proposed"] = wait(p, "document.querySelectorAll('.bs-item.proposed').length === 3", 120)
+    ck["the Overview is written, and previewed"] = wait(p, "document.querySelector('.bs-preview .bs-text').innerText.includes('Out of scope')")
+    ck["the reply says what it changed"] = p.js("[...document.querySelectorAll('.bs-note .bs-ok')].some(n => n.textContent.includes('Text rewritten') && n.textContent.includes('3 proposed'))")
+    ck["the bar counts them"] = p.js("[...document.querySelectorAll('.bs-bar .chip')].some(c => c.textContent === '3 proposed')")
+    ck["a quick pick that names a section is a way to it"] = wait(p, has_pick("Queue slots →"))
+
+    # a proposal, kept from the preview
+    press(".bs-item[data-part=queue]")
+    ck["a proposed section previews with Keep and Drop"] = wait(p, "document.querySelector('.bs-title').textContent.startsWith('Queue slots') && [...document.querySelectorAll('.bs-acts button')].map(b => b.textContent).join('|') === '✓ Keep|✕ Drop'")
+    press(".bs-acts button.primary")
+    ck["kept, it is an idea"] = wait(p, "!document.querySelector('.bs-item[data-part=queue]').classList.contains('proposed') && !!document.querySelector('#bs-open')")
+    press("#bs-open")
+    ck["its planning session opens on the section's page"] = wait(p, f"location.hash === {json.dumps(href + '/queue')} && !!document.querySelector('#bs-start')", 80)
+    ck["the contents rail marks where you are"] = p.js("document.querySelector('.bs-section .bs-item.on').dataset.part === 'queue'")
+    ck["the text is on the notepad"] = p.js("!!document.querySelector('.bs-textpage .np')")
+
+    # the section's session: a question, a pick, the playback, yes
+    press("#bs-start")
+    ck["it asks a question, with quick picks"] = wait(p, has_pick("Five"), 120)
+    pick("Five")
+    ck["the answer is played back"] = wait(p, has_pick("Not quite"), 120)
+    pick("Yes")
+    ck["after a yes, the section is written"] = wait(p, f"{view_text}.includes('five slots')", 120)
+    ck["it can be undone, from the chat and above the text"] = wait(p, "!!document.querySelector('#bs-undo') && !!document.querySelector('.bs-note .bs-undo')")
+    ck["a first text is all new: nothing is marked"] = p.js("document.querySelectorAll('#bspad-view .np-mark').length === 0")
+    ck["the summary is above the text"] = p.js("document.querySelector('.bs-textpage .bs-sum').textContent.startsWith('Five slots')")
+    pick("Yes, drag them")
+    ck["a second rewrite"] = wait(p, f"{view_text}.includes('Reordering')", 120)
+    ck["marks only what it changed"] = wait(p, "document.querySelectorAll('#bspad-view .np-mark').length === 2 && [...document.querySelectorAll('#bspad-view .np-mark')].every(m => /Reordering|drag/.test(m.innerText))")
+    press("#bs-undo")
+    ck["Undo puts the text back"] = wait(p, f"!{view_text}.includes('Reordering') && {view_text}.includes('five slots')", 60)
+
+    # the person's own edit, on the notepad
+    press("#bspad .np-top [data-mode=edit]" if p.js("!!document.querySelector('#bspad .np-top [data-mode=edit]')") else ".bs-textpage .np-top [data-mode=edit]")
+    ok = wait(p, "!!document.querySelector('#bspad-edit') && !document.querySelector('#bspad-edit').hidden")
+    p.js("(() => { const t = document.querySelector('#bspad-edit'); t.value += '\\n\\nMy own line.\\n'; t.dispatchEvent(new Event('input', {bubbles: true})); return 1; })()")
+    url = "'/api/brainstorm/text?name=' + encodeURIComponent(" + json.dumps(name) + ") + '&section=queue'"
+    ck["the person's own edit is saved by itself"] = ok and wait(p, f"(async () => (await api({url})).text.includes('My own line.'))()", 40)
+
+    # the export
+    p.js(f"location.hash = {json.dumps(href)}; 1")
+    wait(p, "!!document.querySelector('#bs-export')", 80)
+    press("#bs-export")
+    ck["Export writes a document in Documents"] = wait(p, "!!document.querySelector('.bs-note-line a')", 60)
+    doc = name + " - Feature Design"
+    ck["with the Overview and the section in it"] = p.js(f"(async () => {{ const d = await api('/api/document?name=' + encodeURIComponent({json.dumps(doc)})); return d.text.includes('## Overview') && d.text.includes('## Queue slots') && d.text.includes('My own line.'); }})()")
+    ck["and the export is up to date"] = wait(p, "[...document.querySelectorAll('.bs-bar .chip')].some(c => c.textContent === 'Exported · up to date')")
+
+    # the list, as Cards and as Rows
+    p.js("location.hash = '#brainstorms'; 1")
+    ck["the list shows it as a card"] = wait(p, f"[...document.querySelectorAll('.bs-lcard strong')].some(s => s.textContent === {json.dumps(name)})", 60)
+    press(".bs-seg button:not(.on)")
+    ck["or as rows"] = wait(p, f"[...document.querySelectorAll('.bs-row strong')].some(s => s.textContent === {json.dumps(name)})")
+    ck["and the choice is kept"] = p.js("localStorage.getItem('tt-brainstorms-view') === 'rows'")
+    p.js("localStorage.removeItem('tt-brainstorms-view'); 1")
+
+
 def check_documents(p):
     """Design mode's Documents, with real mouse input: the nav item and the list, a new document, text typed and
     saved by itself, a passage selected in the preview and commented on (the Comment button, the card, the mark in
@@ -3434,10 +3552,10 @@ def main(argv):
         time.sleep(0.5)
         leave_hub(p)
         out = {}
-        if feature in ("--stories", "--tasks", "--jira", "--export", "--whiteboard", "--notepad", "--diagram", "--tabs", "--actions", "--sections", "--split", "--chats", "--settings", "--archive", "--stages", "--review", "--commit", "--mr", "--mrs", "--pool", "--suggestions", "--decide", "--validate", "--intake", "--loading", "--launcher", "--modes", "--debug", "--diff", "--qa", "--documents"):
+        if feature in ("--stories", "--tasks", "--jira", "--export", "--whiteboard", "--notepad", "--diagram", "--tabs", "--actions", "--sections", "--split", "--chats", "--settings", "--archive", "--stages", "--review", "--commit", "--mr", "--mrs", "--pool", "--suggestions", "--decide", "--validate", "--intake", "--loading", "--launcher", "--modes", "--debug", "--diff", "--qa", "--documents", "--brainstorm"):
             out[feature[2:]] = {"--stories": check_stories, "--tasks": check_tasks, "--jira": check_jira, "--export": check_export,
                                 "--whiteboard": check_whiteboard, "--notepad": check_notepad, "--diagram": check_diagram, "--tabs": check_tabs, "--actions": check_actions, "--sections": check_sections, "--split": check_split,
-                                "--chats": check_chats, "--settings": check_settings, "--archive": check_archive, "--stages": check_stages, "--review": check_review, "--commit": check_commit, "--mr": check_mr, "--mrs": check_mrs, "--pool": check_pool, "--suggestions": check_suggestions, "--decide": check_decide, "--validate": check_validate, "--intake": check_intake, "--loading": check_loading, "--launcher": check_launcher, "--modes": check_modes, "--debug": check_debug, "--diff": check_diff, "--qa": check_qa, "--documents": check_documents}[feature](p)
+                                "--chats": check_chats, "--settings": check_settings, "--archive": check_archive, "--stages": check_stages, "--review": check_review, "--commit": check_commit, "--mr": check_mr, "--mrs": check_mrs, "--pool": check_pool, "--suggestions": check_suggestions, "--decide": check_decide, "--validate": check_validate, "--intake": check_intake, "--loading": check_loading, "--launcher": check_launcher, "--modes": check_modes, "--debug": check_debug, "--diff": check_diff, "--qa": check_qa, "--documents": check_documents, "--brainstorm": check_brainstorm}[feature](p)
             print(json.dumps(out, indent=1))
             return 0
         wait(p, "document.querySelectorAll('#page-home .hcard, #page-hub .hub-card, #page-hub .hub-new').length > 0")

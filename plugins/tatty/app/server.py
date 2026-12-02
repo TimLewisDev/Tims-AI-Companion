@@ -66,6 +66,7 @@ import reviewdoc  # noqa: E402  the Review Suggestions document
 import mrhost  # noqa: E402  a merge request read from its host
 import mrstate  # noqa: E402  what Tatty keeps about a feature's merge request
 import mrpost  # noqa: E402  the only writer to a merge request's host, after a confirm
+import brainstorm  # noqa: E402  a design-mode brainstorm's files, and their only writer
 import compact_chat  # noqa: E402  the compact window's chat, one per project
 import diagram as dg  # noqa: E402  reading C# into generated diagrams
 import worktreepool  # noqa: E402  ready worktrees to claim, so a feature starts on a branch switch
@@ -82,6 +83,7 @@ STATIC = {"index.html": "text/html", "app.js": "text/javascript", "modes.js": "t
           "whiteboard.js": "text/javascript", "whiteboard.css": "text/css", "whiteboards.js": "text/javascript",
           "notepad.js": "text/javascript", "notepad.css": "text/css",
           "documents.js": "text/javascript", "documents.css": "text/css",
+          "brainstorms.js": "text/javascript", "brainstorms.css": "text/css",
           "diagram.js": "text/javascript", "diagram-layout.js": "text/javascript", "diagram.css": "text/css",
           "ids.js": "text/javascript", "split.js": "text/javascript", "split.css": "text/css",
           "chat.js": "text/javascript", "chat.css": "text/css", "archive.js": "text/javascript", "archive.css": "text/css",
@@ -367,6 +369,8 @@ SETTINGS_DEFAULTS = {"autoUpdate": True,
                      "qaModel": "claude:haiku", "qaPlanModel": "claude:haiku",
                      # the Documents area's design review (see "documents (design review)"): a stronger model finds more
                      "docReviewModel": "claude:sonnet",
+                     # the Brainstorm area's planning sessions (see "brainstorm"): they write a feature's sections
+                     "brainstormModel": "claude:sonnet",
                      # per provider (claude, copilot, codex): false once switched off in Tatty; no key means on
                      "providerEnabled": {},
                      # set once the model choices above and the old helper environment variables were carried over
@@ -398,7 +402,8 @@ def load_settings():
 
 
 QUALIFIED_MODEL = re.compile(r"(claude|copilot|codex):[A-Za-z0-9._:/-]+\Z")
-MODEL_KEYS = ("chatModel", "jiraModel", "storiesModel", "tasksModel", "qaModel", "qaPlanModel", "docReviewModel")
+MODEL_KEYS = ("chatModel", "jiraModel", "storiesModel", "tasksModel", "qaModel", "qaPlanModel", "docReviewModel",
+              "brainstormModel")
 
 
 def unresolved_models(settings):
@@ -9177,7 +9182,8 @@ def document_new(state, name, intake):
 
 def links_read(folder):
     got = read_json(links_path(folder), {})
-    return {k: [e for e in got.get(k, []) if isinstance(e, dict)] if isinstance(got.get(k), list) else [] for k in ("features", "boards")}
+    return {k: [e for e in got.get(k, []) if isinstance(e, dict)] if isinstance(got.get(k), list) else []
+            for k in ("features", "boards", "brainstorms")}
 
 
 def links_add(folder, kind, entry):
@@ -9477,6 +9483,350 @@ def watch_documents(state):
                 sig = tuple(p.stat().st_mtime if p.is_file() else 0 for p in (document_file(d), review_file(d), comments_path(d)))
                 if d.name in seen and seen[d.name] != sig:
                     state.emit("document", name=d.name, what="disk")
+                seen[d.name] = sig
+        except OSError:
+            pass
+
+
+# ---------------------------------------------------------------- brainstorm
+# Design mode's Brainstorm: a feature talked through with Tatty a section at a time. The feature is an Overview
+# and its sections, each mostly written text with a short summary and its open questions; each has planning
+# sessions (chats of kind "brainstorm", one headless turn at a time like every chat, read-only) that ask about
+# it, play back what they understood, and rewrite it once the person agrees. A session's reply ends with a
+# ```tatty-brainstorm block (and, after a yes, the whole new text in a ~~~~tatty-text fence), which the server
+# applies through app/brainstorm.py, the only writer of a brainstorm's files; the person can also edit a text
+# on the notepad. Export joins them into one document in Documents. One folder per brainstorm,
+# <root>/brainstorms/<name>/ (brainstorm.py's docstring has the layout).
+#   GET  /api/brainstorms                     -> {brainstorms: [...], root, isSet, claude, picker}
+#   GET  /api/brainstorm?name=                -> the brainstorm (brainstorm_view)
+#   GET  /api/brainstorm/text?name=&section=  -> {text, updated, exists} (the notepad's read)
+#   POST /api/brainstorms/new {name, files: [paths], documents: [names]}       -> 200 {name} | 400 | 409
+#   POST /api/brainstorm {name, action: add|accept|reject|remove|rename|status|reorder|undo, section, value}
+#   POST /api/brainstorm/text {name, section, text, expected, client}         -> 200 {updated} | 409 | 423
+#   POST /api/brainstorm/session {name, section, new}                         -> {chat, reused}
+#   POST /api/brainstorm/export {name, doc?, overwrite?}                      -> {doc} | 409 {error, doc}
+# Events: "brainstorm" {name, what: list|change|text|turn|export|disk, section, client}.
+
+BS_AREA = "brainstorms"
+BS_SOURCE_MAX = 512 * 1024   # bytes, one starting document
+BS_FACTS_TEXT = 24 * 1024    # characters of a section's text that go in front of a session's first message
+BS_SOURCE_TYPES = (".md", ".markdown", ".txt")
+
+
+def brainstorms_root():
+    return tatty_root()[0] / BS_AREA
+
+
+def brainstorm_dir(name):
+    d = area_dir(BS_AREA, name)
+    return d if d and (d / "brainstorm.json").is_file() else None
+
+
+def bs_part_name(data, sid):
+    return "Overview" if sid == brainstorm.OVERVIEW else data["sections"][sid]["title"]
+
+
+def bs_chat_running(state, name, sid=None):
+    """The chat answering now on this brainstorm (on this part of it, given sid), or None."""
+    for cid, run in list(state.chat_runs.items()):
+        on = run.get("brainstorm")
+        if on and on[0] == name and (sid is None or on[1] == sid):
+            return cid
+    return None
+
+
+def brainstorms_list(state):
+    base = brainstorms_root()
+    out = []
+    if base.is_dir():
+        for d in base.iterdir():
+            if not d.is_dir() or d.name.startswith("."):
+                continue
+            data = brainstorm.load(d)
+            if data is None:
+                continue
+            try:
+                updated = max([lp(p).stat().st_mtime for p in [d / "brainstorm.json", *d.glob("*.md"), *(d / "sections").glob("*.md")]
+                               if lp(p).is_file()] or [0])
+            except OSError:
+                updated = 0
+            last = data["exports"][-1] if data["exports"] else None
+            out.append({"name": d.name, "title": data["title"], "first": data["overview"]["summary"], "updated": updated,
+                        "statuses": [data["sections"][s]["status"] for s in data["order"]],
+                        "exported": ("" if not last else "stale" if last.get("rev", 0) < data["rev"] else "fresh"),
+                        "busy": bs_chat_running(state, d.name) is not None})
+    root, is_set = tatty_root()
+    return {"root": root.as_posix(), "isSet": is_set, "folder": base.as_posix(), "claude": claude_path() is not None,
+            "picker": picker_argv() is not None, "brainstorms": sorted(out, key=lambda b: -b["updated"])}
+
+
+def brainstorm_view(state, folder):
+    """A brainstorm as its pages draw it: the model, every part's text and words, its sessions, who is
+    answering now, and whether its export is out of date."""
+    data = brainstorm.load(folder)
+    sess = brainstorm.sessions(folder)
+    parts = {}
+    for sid in [brainstorm.OVERVIEW, *data["order"]]:
+        p = brainstorm.part(data, sid)
+        text = brainstorm.read_text(folder, sid)
+        try:
+            updated = lp(brainstorm.text_path(folder, sid)).stat().st_mtime
+        except OSError:
+            updated = 0
+        chats = [c for c in sess.get(sid, []) if read_chat(c)]
+        parts[sid] = {**p, "id": sid, "title": bs_part_name(data, sid), "status": p.get("status", "overview"),
+                      "text": text, "updatedFile": updated, "words": len(text.split()),
+                      "undo": bool(brainstorm.history(folder, sid)), "sessions": len(sess.get(sid, [])),
+                      "chat": chats[-1] if chats else "", "chats": chats,
+                      "busy": bs_chat_running(state, folder.name, sid) is not None}
+    last = data["exports"][-1] if data["exports"] else None
+    return {"name": folder.name, "title": data["title"], "rev": data["rev"], "order": data["order"], "parts": parts,
+            "sources": data["sources"], "exports": data["exports"],
+            "exported": "" if not last else "stale" if last.get("rev", 0) < data["rev"] else "fresh",
+            "claude": claude_path() is not None, "documents": [d["name"] for d in documents_list(state)["documents"]]}
+
+
+def brainstorm_new(state, b):
+    """Make <root>/brainstorms/<name>/ with its starting documents copied in: (http code, answer)."""
+    name = " ".join(str(b.get("name") or "").split())
+    if not name or NAME_REFUSED.search(name) or name.startswith("."):
+        return 400, {"error": "Not a usable name (no / \\ : * ? \" < > |)."}
+    root, is_set = tatty_root()
+    if not is_set or not root.is_dir():
+        return 400, {"error": "Set Tatty's root folder first."}
+    picked = []
+    for f in b.get("files") or [] if isinstance(b.get("files"), list) else []:
+        src = Path(str(f))
+        if not src.is_file() or src.suffix.lower() not in BS_SOURCE_TYPES:
+            return 400, {"error": f"Pick markdown or text documents: {src.name} isn't one."}
+        if src.stat().st_size > BS_SOURCE_MAX:
+            return 413, {"error": f"{src.name} is over {BS_SOURCE_MAX // 1024} KB."}
+        picked.append((src.name, src.read_bytes(), "file"))
+    for doc in b.get("documents") or [] if isinstance(b.get("documents"), list) else []:
+        folder = document_dir(str(doc))
+        if not folder or not lp(document_file(folder)).is_file():
+            return 400, {"error": f"There is no document {doc} in Documents."}
+        picked.append((folder.name + ".md", lp(document_file(folder)).read_bytes(), "document"))
+    d = brainstorms_root() / name
+    if d.exists():
+        return 409, {"error": f"{name} already exists."}
+    try:
+        d.mkdir(parents=True)
+        brainstorm.create(d, name)
+        for fname, data, origin in picked:
+            brainstorm.add_source(d, fname, data, origin)
+    except (OSError, brainstorm.BrainstormError, reviewdoc.DocError) as e:
+        return 500, {"error": f"couldn't make it: {e}"}
+    state.emit("brainstorm", name=name, what="list")
+    return 200, {"name": name}
+
+
+def brainstorm_action(state, folder, b):
+    """What the page does to a brainstorm without a model: (http code, the brainstorm)."""
+    action, sid = str(b.get("action", "")), str(b.get("section", ""))
+    try:
+        if action == "add":
+            sid = brainstorm.add_section(folder, b.get("value") or "New section")
+        elif action == "add-source":
+            src = Path(str(b.get("value") or ""))
+            if not src.is_file() or src.suffix.lower() not in BS_SOURCE_TYPES or src.stat().st_size > BS_SOURCE_MAX:
+                return 400, {"error": "Pick a markdown or text document (at most 512 KB)."}
+            brainstorm.add_source(folder, src.name, src.read_bytes(), "file")
+        elif action in ("accept", "reject", "remove", "rename", "status", "reorder", "undo"):
+            if action in ("undo", "remove", "reject") and bs_chat_running(state, folder.name, sid):
+                return 423, {"error": "Tatty is answering in this section's session; wait for it, or press Stop."}
+            brainstorm.section_op(folder, action, sid, b.get("value"))
+        else:
+            return 400, {"error": "action: add, add-source, accept, reject, remove, rename, status, reorder or undo"}
+    except (brainstorm.BrainstormError, reviewdoc.DocError, OSError) as e:
+        return 400, {"error": str(e)}
+    state.emit("brainstorm", name=folder.name, what="text" if action == "undo" else "change", section=sid,
+               client=str(b.get("client") or "")[:40])
+    return 200, {"brainstorm": brainstorm_view(state, folder), "section": sid}
+
+
+def brainstorm_part_ok(folder, sid):
+    data = brainstorm.load(folder)
+    return data is not None and brainstorm.part(data, sid) is not None
+
+
+def brainstorm_text_save(state, folder, b):
+    sid = str(b.get("section", ""))
+    if not brainstorm_part_ok(folder, sid):
+        return 404, {"error": "no such section"}
+    if bs_chat_running(state, folder.name, sid):
+        return 423, {"error": "Tatty is writing this section now; your change wasn't saved. Copy it, wait for the answer, then edit again."}
+    p = lp(brainstorm.text_path(folder, sid))
+    p.parent.mkdir(parents=True, exist_ok=True)
+    data = brainstorm.load(folder)
+    part = brainstorm.part(data, sid)
+    fresh = isinstance(b.get("expected"), (int, float)) and p.is_file() and abs(p.stat().st_mtime - float(b["expected"])) < 1e-6
+    if part.get("by") == "tatty" and fresh and isinstance(b.get("text"), str):  # the first edit after a rewrite: Undo takes it back to Tatty's
+        with contextlib.suppress(OSError):
+            brainstorm.keep_history(folder, sid, brainstorm.read_text(folder, sid), part["rev"])
+    code, answer = pad_write(p, b.get("text"), b.get("expected"), what="section")
+    if code == 200:
+        with contextlib.suppress(brainstorm.BrainstormError, reviewdoc.DocError, OSError):
+            brainstorm.text_saved(folder, sid)
+        state.emit("brainstorm", name=folder.name, what="text", section=sid, client=str(b.get("client") or "")[:40])
+    return code, answer
+
+
+def brainstorm_session(state, folder, b):
+    """The part's planning session: the open one again, or (new) a fresh one. (http code, {chat, reused})"""
+    sid = str(b.get("section", ""))
+    data = brainstorm.load(folder)
+    if data is None or brainstorm.part(data, sid) is None:
+        return 404, {"error": "no such section"}
+    if not b.get("new"):
+        for cid in reversed(brainstorm.sessions(folder).get(sid, [])):
+            c = read_chat(cid)
+            if c and not c.get("closed"):
+                return 200, {"chat": chat_view(state, c), "reused": True}
+    elif bs_chat_running(state, folder.name, sid):
+        return 409, {"error": "The session is still answering; wait for it, or press Stop."}
+    for cid in brainstorm.sessions(folder).get(sid, []):  # one open session per part
+        if (c := read_chat(cid)) and not c.get("closed"):
+            change_chat(state, cid, lambda c: c.update(closed=True))
+    code, view = chat_new(state, {"kind": "brainstorm", "project": folder.as_posix(),
+                                  "title": f"{data['title']}: {bs_part_name(data, sid)}"[:80],
+                                  "brainstorm": {"name": folder.name, "section": sid}})
+    if code != 200:
+        return code, view
+    with contextlib.suppress(OSError, reviewdoc.DocError):
+        brainstorm.add_session(folder, sid, view["id"])
+    if sid != brainstorm.OVERVIEW and data["sections"][sid]["status"] == "proposed":
+        with contextlib.suppress(brainstorm.BrainstormError, reviewdoc.DocError, OSError):
+            brainstorm.section_op(folder, "accept", sid)  # talking about it is keeping it
+    state.emit("brainstorm", name=folder.name, what="change", section=sid)
+    return 200, {"chat": view, "reused": False}
+
+
+def brainstorm_facts(folder, data, sid, lost=False):
+    """What goes in front of a session's first message: the feature, every part in a line, the sources, which
+    part this session is on and its text as it stands (other parts' texts the skill may Read)."""
+    rows = [f"Brainstorm: {data['title']}", f"Folder (the session works here): {folder.as_posix()}",
+            f"This session is on: {bs_part_name(data, sid)} (section id: {sid})"]
+    if lost:
+        rows.append("An earlier session on it is gone (its conversation wasn't kept); start from what is written below.")
+    ov = data["overview"]
+    rows += ["", "The Overview: " + (ov["summary"] or "(no summary yet)")]
+    rows += [f"  open: {q}" for q in ov["open"]]
+    rows += ["", "Sections, in order (id · title · status · summary; each one's text is sections/<id>.md):"]
+    rows += [f"  {s} · {data['sections'][s]['title']} · {data['sections'][s]['status']} · {data['sections'][s]['summary'] or '-'}"
+             for s in data["order"]] or ["  (none yet)"]
+    rows += ["", "Sources (the documents it started from):"] + ([f"  {s['file']}" for s in data["sources"]] or ["  (none)"])
+    p = brainstorm.part(data, sid)
+    text = brainstorm.read_text(folder, sid)
+    rows += ["", f"This part's summary: {p['summary'] or '(none yet)'}"] + [f"  open: {q}" for q in p["open"]]
+    rows += ["", "Its text as it stands now:" if text.strip() else "Its text: nothing written yet.",
+             *(["<text>", text[:BS_FACTS_TEXT].rstrip(), "</text>"] if text.strip() else [])]
+    return "<brainstorm>\n" + "\n".join(rows) + "\n</brainstorm>"
+
+
+def brainstorm_prompt(state, c, text):
+    """A brainstorm session's prompt, and the text hash it starts from: the skill and the facts when its
+    conversation isn't kept yet (the first turn, or one that is gone), else the person's words, with the
+    part's text in front when the person changed it since the session last saw it, and a word when the last
+    update couldn't be applied."""
+    on = c.get("brainstorm") or {}
+    folder = brainstorm_dir(on.get("name", ""))
+    data = brainstorm.load(folder) if folder else None
+    if not data or brainstorm.part(data, on.get("section", "")) is None:
+        return None, None, "This brainstorm or section isn't there any more."
+    sid = on["section"]
+    now = brainstorm.text_hash(brainstorm.read_text(folder, sid))
+    if not conversation_exists(c["claudeSession"]):
+        lost = any(m["role"] == "claude" for m in c["messages"])
+        return f"/tatty:brainstorm\n{brainstorm_facts(folder, data, sid, lost)}\n\n{text}\n", now, ""
+    pre = []
+    if on.get("seenHash") is not None and on["seenHash"] != now:
+        body = brainstorm.read_text(folder, sid)[:BS_FACTS_TEXT].rstrip()
+        pre.append("<brainstorm-now>\nThe person edited this part's text since you last saw it. It is now:\n"
+                   + (f"<text>\n{body}\n</text>" if body else "(empty)") + "\n</brainstorm-now>")
+    last = next((m for m in reversed(c["messages"]) if m["role"] == "claude"), None)
+    if last and last.get("blockError"):
+        pre.append(f"<tatty>Your last update couldn't be applied: {last['blockError']}. Send it again, as the skill "
+                   "says (one tatty-brainstorm block, and the whole text in a ~~~~tatty-text fence if you are rewriting it).</tatty>")
+    return ("\n\n".join(pre + [text]) + "\n"), now, ""
+
+
+def brainstorm_turn_end(state, c, reply, seen):
+    """Apply what a session's answer ends with: (the text to show, what to keep on the message)."""
+    on = c.get("brainstorm") or {}
+    folder = brainstorm_dir(on.get("name", ""))
+    shown = brainstorm.strip(reply) or "Done."
+    if not folder:
+        return shown, {"blockError": "the brainstorm isn't there any more"}
+    block, text, error = brainstorm.parse(reply)
+    if block is None:
+        return shown, {"blockError": error or "the answer had no tatty-brainstorm block"}
+    try:
+        said = brainstorm.apply(folder, on["section"], block, text, seen)
+    except (brainstorm.BrainstormError, reviewdoc.DocError, OSError) as e:
+        return shown, {"blockError": str(e)}
+    keep = {"picks": said["picks"]}
+    if said["what"]:
+        keep["applied"] = {"what": said["what"], "section": on["section"], "rev": said["rev"]}
+    if said["error"]:
+        keep["blockError"] = said["error"]
+    return shown, keep
+
+
+def brainstorm_export(state, folder, b):
+    """Write the feature design document into Documents (made the first time, written over after): (code, answer).
+    A document changed in Documents since the last export is a 409 unless overwrite."""
+    data = brainstorm.load(folder)
+    doc = " ".join(str(b.get("doc") or f"{data['title']} - Feature Design").split())
+    if not doc or NAME_REFUSED.search(doc) or doc.startswith("."):
+        return 400, {"error": "Not a usable document name."}
+    text = brainstorm.render_design(folder, data)
+    d = documents_root() / doc
+    p = lp(d / (doc + ".md"))
+    if p.is_file():
+        last = next((e for e in reversed(data["exports"]) if e.get("doc") == doc), None)
+        expected = p.stat().st_mtime if b.get("overwrite") else float(last["updated"]) if last else -1.0
+        if expected < 0:
+            return 409, {"error": f"There is already a document called {doc} in Documents that this brainstorm didn't write.", "doc": doc}
+        code, answer = pad_write(p, text, expected, what="document")
+        if code == 409:
+            return 409, {"error": f"{doc} was changed in Documents since the last export. Overwrite it, or export as a new document.",
+                         "doc": doc, "changed": True}
+    else:
+        try:
+            d.mkdir(parents=True, exist_ok=True)
+        except OSError as e:
+            return 500, {"error": f"couldn't make the document: {e}"}
+        code, answer = pad_write(p, text, 0, what="document")
+    if code != 200:
+        return code, answer
+    try:
+        brainstorm.record_export(folder, doc, answer["updated"])
+    except (brainstorm.BrainstormError, reviewdoc.DocError, OSError):
+        pass
+    links_add(d, "brainstorms", {"name": folder.name})
+    state.emit("document", name=doc, what="list")
+    state.emit("brainstorm", name=folder.name, what="export")
+    return 200, {"doc": doc, "brainstorm": brainstorm_view(state, folder)}
+
+
+def watch_brainstorms(state):
+    """Hand edits (in Obsidian, say) reach the page: a "brainstorm" event (what: disk) whenever a brainstorm's
+    files change on disk."""
+    seen = {}
+    while True:
+        time.sleep(1.5)
+        base = brainstorms_root()
+        if not base.is_dir():
+            continue
+        try:
+            for d in base.iterdir():
+                if not d.is_dir() or d.name.startswith("."):
+                    continue
+                files = [d / "brainstorm.json", d / "Overview.md", *sorted((d / "sections").glob("*.md"))]
+                sig = tuple(lp(p).stat().st_mtime if lp(p).is_file() else 0 for p in files)
+                if d.name in seen and seen[d.name] != sig:
+                    state.emit("brainstorm", name=d.name, what="disk")
                 seen[d.name] = sig
         except OSError:
             pass
@@ -12421,7 +12771,7 @@ def chats_open(state):
     out = []
     for f in sorted(chats_dir().glob("c-*.json")) if chats_dir().is_dir() else []:
         c = read_chat(f.stem)
-        if c and not c.get("closed") and c.get("kind") not in ("intake", "mr"):
+        if c and not c.get("closed") and c.get("kind") not in ("intake", "mr", "brainstorm"):
             out.append(chat_view(state, c, full=False))
     return sorted(out, key=lambda c: c.get("created", 0))
 
@@ -12487,8 +12837,12 @@ def context_block(ctx):
     return "<context>\n" + "\n".join(rows) + "\n</context>"
 
 
-def chat_model_choice(state, feature):
-    """Resolve the saved feature choice, or the chat setting when it has none."""
+def chat_model_choice(state, feature, kind=""):
+    """Resolve the saved feature choice, or the chat setting when it has none (a brainstorm's
+    planning session: the Brainstorm setting)."""
+    if kind == "brainstorm":
+        model, why = surface_model(state, "brainstormModel")
+        return (None, why) if why else model_choice(state, f"claude:{model}", "")
     started = feature_model(feature)
     if started and str(started.get("model") or "").strip() not in ("", "-"):
         return model_choice(state, started["model"], started.get("effort", ""))
@@ -12538,8 +12892,8 @@ def chat_new(state, b):
     workflow's, else its feature's; nothing runs until its first message."""
     import uuid
     kind = str(b.get("kind", ""))
-    if kind not in ("main", "side", "intake", "mr"):
-        return 400, {"error": "kind: main, side, intake or mr"}
+    if kind not in ("main", "side", "intake", "mr", "brainstorm"):
+        return 400, {"error": "kind: main, side, intake, mr or brainstorm"}
     tag = str(b.get("tag", ""))[:20]
     s = state.sessions.get(tag, {}) if tag else {}
     feature = text_of(b.get("feature"), 200) or s.get("feature", "")
@@ -12550,7 +12904,7 @@ def chat_new(state, b):
         project = intake_project(state)
     if not project or not os.path.isdir(project):
         return 400, {"error": "Choose the project this chat works in."}
-    flags, why = chat_model_choice(state, feature)
+    flags, why = chat_model_choice(state, feature, kind)
     if flags is None:
         return 409, {"error": why}
     ctx = None
@@ -12576,6 +12930,10 @@ def chat_new(state, b):
         c["mr"] = text_of(b.get("mr"), 200)
         c["mrContext"] = b.get("mrContext") if isinstance(b.get("mrContext"), dict) else {}
         c["title"] = text_of(b.get("title"), 80) or "Merge request"
+    if kind == "brainstorm":  # a planning session on one part of a brainstorm (see "brainstorm"): no tab of its own
+        on = b.get("brainstorm") if isinstance(b.get("brainstorm"), dict) else {}
+        c["brainstorm"] = {"name": text_of(on.get("name"), 200), "section": text_of(on.get("section"), 40), "seenHash": None}
+        c["title"] = text_of(b.get("title"), 80) or "Brainstorm"
     with state.chat_lock:
         write_chat(c)
     if ctx and load_settings()["chatSummary"] == "model":
@@ -12646,15 +13004,22 @@ def chat_say(state, b):
     claude = claude_path()
     if not claude:
         return 501, {"error": NO_CLAUDE}
-    model_flags, why = chat_model_choice(state, c.get("feature", ""))
+    model_flags, why = chat_model_choice(state, c.get("feature", ""), c.get("kind", ""))
     if model_flags is None:
         return 409, {"error": why}
     if not os.path.isdir(c["project"]):
         return 400, {"error": f"The chat's project isn't there any more: {c['project']}"}
+    bs_prompt = bs_seen = None
+    if c["kind"] == "brainstorm":  # the skill and the facts, or what changed since the session last looked
+        bs_prompt, bs_seen, why = brainstorm_prompt(state, c, text)
+        if bs_prompt is None:
+            return 409, {"error": why}
     with state.cond:
         if cid in state.chat_runs:
             return 409, {"error": "This chat is still answering."}
         state.chat_runs[cid] = {"step": "Starting", "proc": None, "cancelled": False}
+        if c["kind"] == "brainstorm":
+            state.chat_runs[cid].update(brainstorm=(c["brainstorm"]["name"], c["brainstorm"]["section"]), seenHash=bs_seen)
     first = not any(m["role"] == "you" for m in c["messages"])
     lead = c["kind"] == "side" and c.get("context") and first
     prompt = f"/tatty:side-chat\n{context_block(c['context'])}\n\n{text}\n" if lead else text + "\n"
@@ -12662,6 +13027,8 @@ def chat_say(state, b):
         prompt = f"/tatty:mr-review\n{mrs_facts(c)}\n\n{text}\n"
     if c["kind"] == "intake" and first:  # the skill, and the facts it can't see from the repo
         prompt = f"/tatty:intake\n{intake_facts(c)}\n\n{text}\n"
+    if bs_prompt is not None:
+        prompt = bs_prompt
 
     def said(c):
         c["messages"].append({"role": "you", "text": text, "ts": time.time(), "withContext": bool(lead)})
@@ -12671,6 +13038,8 @@ def chat_say(state, b):
     threading.Thread(target=chat_turn_work, args=(state, c, chat_argv(state, claude, c, model_flags), prompt),
                      daemon=True).start()
     state.emit("chat", id=cid, busy=True, step="Starting")
+    if c["kind"] == "brainstorm":  # its part is being written: the page locks its notepad
+        state.emit("brainstorm", name=c["brainstorm"]["name"], what="turn", section=c["brainstorm"]["section"])
     return 202, chat_view(state, c)
 
 
@@ -12747,17 +13116,26 @@ def chat_turn_work(state, c, argv, prompt):
     reply = str(final.get("result") or "").strip() if final and not error else ""
     reply = reply or "\n\n".join(texts)
     cost = float(final.get("total_cost_usd") or 0) if final else 0.0
+    bs_shown, bs_keep, bs_on = None, {}, c.get("brainstorm") if c.get("kind") == "brainstorm" else None
+    if bs_on and reply:  # applied before the chat is written, so the two locks are never held at once
+        bs_shown, bs_keep = brainstorm_turn_end(state, c, reply, run.get("seenHash"))
+        folder = brainstorm_dir(bs_on.get("name", ""))
+        bs_on = {**bs_on, "seenHash": brainstorm.text_hash(brainstorm.read_text(folder, bs_on["section"])) if folder else None}
 
     def keep(c):
+        if bs_on:
+            c["brainstorm"] = bs_on  # the text this session has now seen (its own rewrite included)
         if reply:
             shown = reply
+            if bs_shown is not None:
+                shown = bs_shown
             if c.get("kind") == "intake":
                 task = parse_intake_task(reply)
                 if task:  # the page draws the card; the block itself isn't text to read
                     c["task"] = task
                     shown = TASK_BLOCK.sub("", reply).strip() or "Here is what I understood."
             c["messages"].append({"role": "claude", "text": shown, "ts": time.time(), "steps": steps[:40],
-                                  "cost": round(cost, 4)})
+                                  "cost": round(cost, 4), **bs_keep})
         if error:
             c["messages"].append({"role": "error", "text": error, "ts": time.time()})
         c["cost"] = round(c.get("cost", 0) + cost, 4)
@@ -12765,6 +13143,9 @@ def chat_turn_work(state, c, argv, prompt):
     with state.cond:
         state.chat_runs.pop(cid, None)
     state.emit("chat", id=cid, busy=False, done=True, ok=not error, error=error)
+    if bs_on:
+        state.emit("brainstorm", name=bs_on.get("name", ""), what="turn", section=bs_on.get("section", ""),
+                   done=True, applied=bool(bs_keep.get("applied")))
 
 
 def chat_stop(state, cid):
@@ -14705,6 +15086,19 @@ class Handler(BaseHTTPRequestHandler):
             if not folder:
                 return self.send(404, {"error": "no such document"})
             return self.send(200, document_view(st, folder))
+        if path == "/api/brainstorms":
+            return self.send(200, brainstorms_list(st))
+        if path in ("/api/brainstorm", "/api/brainstorm/text"):
+            folder = brainstorm_dir(q.get("name", [""])[0])
+            if not folder:
+                return self.send(404, {"error": "no such brainstorm"})
+            if path == "/api/brainstorm":
+                return self.send(200, brainstorm_view(st, folder))
+            sid = q.get("section", [""])[0]
+            if not brainstorm_part_ok(folder, sid):
+                return self.send(404, {"error": "no such section"})
+            code, answer = pad_read(lp(brainstorm.text_path(folder, sid)))
+            return self.send(code, {**answer, "busy": bs_chat_running(st, folder.name, sid) is not None})
         if path == "/api/whiteboards":
             return self.send(200, wb_list())
         if path == "/api/whiteboard":
@@ -15133,6 +15527,22 @@ class Handler(BaseHTTPRequestHandler):
             else:
                 code, answer = review_change(st, folder, b)
             return self.send(code, answer)
+        if path == "/api/brainstorms/new":
+            code, answer = brainstorm_new(st, b)
+            return self.send(code, answer)
+        if path in ("/api/brainstorm", "/api/brainstorm/text", "/api/brainstorm/session", "/api/brainstorm/export"):
+            folder = brainstorm_dir(str(b.get("name", "")))
+            if not folder:
+                return self.send(404, {"error": "no such brainstorm"})
+            if path == "/api/brainstorm":
+                code, answer = brainstorm_action(st, folder, b)
+            elif path == "/api/brainstorm/text":
+                code, answer = brainstorm_text_save(st, folder, b)
+            elif path == "/api/brainstorm/session":
+                code, answer = brainstorm_session(st, folder, b)
+            else:
+                code, answer = brainstorm_export(st, folder, b)
+            return self.send(code, answer)
         if path == "/api/whiteboard":
             code, answer = wb_change(st, b)
             return self.send(code, answer)
@@ -15365,6 +15775,7 @@ def serve(cwd, bash):
     threading.Thread(target=watch_updates, args=(state,), daemon=True).start()
     threading.Thread(target=watch_designs, args=(state,), daemon=True).start()
     threading.Thread(target=watch_documents, args=(state,), daemon=True).start()
+    threading.Thread(target=watch_brainstorms, args=(state,), daemon=True).start()
     threading.Thread(target=watch_tasks, args=(state,), daemon=True).start()
     threading.Thread(target=watch_mrs, args=(state,), daemon=True).start()
     threading.Thread(target=watch_catalog, args=(state,), daemon=True).start()

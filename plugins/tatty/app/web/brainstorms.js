@@ -1,0 +1,447 @@
+// Design mode's Brainstorm (#brainstorms, #brainstorm/<name>, #brainstorm/<name>/<section>).
+// A brainstorm is a feature talked through with Tatty a section at a time (server.py, "brainstorm";
+// app/brainstorm.py writes its files). The feature is an Overview and its sections, each mostly written
+// text with a short summary and its open questions. Three pages, as the layout board chose
+// (docs/brainstorm/layouts.html): the list (Cards or Rows, the person's choice), the feature (a rail of
+// its parts, a preview of the one picked, the whole feature's planning session) and a section (the
+// contents rail, its text on the notepad, its planning session). A session's chat is chat.js's chatView;
+// its replies' quick picks are drawn here, and so is the note under a reply that changed the text
+// (brainstormNote, which chat.js calls). Nothing here writes a file: every change is a call to the server.
+// Uses app.js's el, api and mdNode, features.js's pageEls, ago, chip, copyable, pickRoot, openSidePanel
+// and closeSidePanel, stories.js's pickFile, documents.js's documentHref, notepad.js's makeNotepad and
+// chat.js's chatView.
+"use strict";
+
+const brainstormHref = (name, section) => "#brainstorm/" + encodeURIComponent(name) + (section ? "/" + encodeURIComponent(section) : "");
+const BS_STATUS = { proposed: "proposed", idea: "idea", drafting: "drafting", agreed: "agreed", overview: "" };
+const bsStatusChip = st => st && st !== "overview" ? el("span", { class: "chip bs-st-" + st }, BS_STATUS[st]) : "";
+const bsDot = st => el("span", { class: "bs-dot bs-st-" + st, title: BS_STATUS[st] || "the whole feature" });
+const bsMe = Math.random().toString(36).slice(2, 10); // this window: its own changes aren't news to it
+const bsUndone = new Set(); // the replies whose change was undone here (their Undo is gone)
+
+// The note under a planning session's reply (chat.js's chatMessage calls it): what was written, with Undo on
+// the newest rewrite, or why the update couldn't be applied.
+function brainstormNote(m, chat) {
+  const on = chat.brainstorm || {};
+  if (m.blockError) return el("div", { class: "bs-note bad small" }, "Couldn't apply this update: " + m.blockError);
+  if (!m.applied) return "";
+  const what = m.applied.what || [];
+  const words = [what.includes("text") ? "Text rewritten" : "", what.includes("summary") ? "summary" : "",
+    what.includes("questions") ? "open questions" : "", what.includes("status") ? "status" : "",
+    ...what.filter(w => /proposed$/.test(w))].filter(Boolean);
+  const last = [...chat.messages].reverse().find(x => x.applied && (x.applied.what || []).includes("text"));
+  const canUndo = what.includes("text") && last === m && !bsUndone.has(m.ts);
+  const undo = canUndo ? el("button", { type: "button", class: "bs-undo", onclick: async e => {
+    e.target.disabled = true;
+    try {
+      await api("/api/brainstorm", { name: on.name, action: "undo", section: on.section, client: bsMe });
+      bsUndone.add(m.ts);
+      e.target.replaceWith(el("span", { class: "dim" }, "Undone"));
+    } catch (err) { e.target.disabled = false; e.target.title = String(err.message || err); }
+  } }, "Undo") : "";
+  return el("div", { class: "bs-note small" }, el("span", { class: "bs-ok" }, "✓ " + (words.length ? words.join(", ") : "Updated")), undo);
+}
+
+const { renderBrainstorms, renderBrainstorm } = (() => {
+  let current = null; // the page drawn now: {name, section, reload()}
+
+  // ----------------------------------------------------------- the list
+
+  async function renderBrainstorms(box) {
+    current = { name: null, reload: () => renderBrainstorms(box) };
+    closeSidePanel();
+    box.replaceChildren(el("p", { class: "dim pad" }, "Looking for brainstorms…"));
+    let d;
+    try { d = await api("/api/brainstorms"); } catch (e) { box.replaceChildren(el("p", { class: "st missing pad" }, String(e.message || e))); return; }
+    if (!current || current.name !== null) return;
+    const view = localStorage.getItem("tt-brainstorms-view") === "rows" ? "rows" : "cards";
+    const open = () => openSidePanel("New brainstorm", msg => newForm(d, msg));
+    const seg = el("div", { class: "bs-seg", role: "group", "aria-label": "Show as" },
+      ...[["cards", "Cards"], ["rows", "Rows"]].map(([v, label]) => el("button", { type: "button", class: v === view ? "on" : "", "aria-pressed": String(v === view),
+        onclick: () => { localStorage.setItem("tt-brainstorms-view", v); renderBrainstorms(box); } }, label)));
+    const head = el("div", { class: "home-head" },
+      el("div", {}, el("h2", {}, "Brainstorm"),
+        el("div", { class: "dim small root-line" }, "Talk a feature through a section at a time, then export it as a design document. In ", copyable(d.folder))),
+      el("div", { class: "actions" }, seg,
+        el("button", { type: "button", class: "primary", id: "new-brainstorm", disabled: !d.isSet, onclick: open }, "New brainstorm…")));
+    const warn = !d.isSet
+      ? el("div", { class: "card toolbox-missing" }, el("strong", {}, "Choose Tatty's root folder first. "),
+        "Brainstorms live in its brainstorms folder. ", el("button", { type: "button", onclick: () => pickRoot(d) }, "Choose…"))
+      : !d.claude ? el("div", { class: "card toolbox-missing" }, "There's no claude command on this machine's PATH, so the planning sessions can't answer. Connect an LLM in the Hub.") : "";
+    const counts = b => ["agreed", "drafting", "idea", "proposed"].map(st => [st, b.statuses.filter(x => x === st).length]).filter(([, n]) => n)
+      .map(([st, n]) => el("span", { class: "chip bs-st-" + st }, `${n} ${st}`));
+    const exported = b => b.exported === "stale" ? el("span", { class: "chip bs-stale" }, "Exported · out of date")
+      : b.exported === "fresh" ? el("span", { class: "chip done" }, "Exported · up to date") : el("span", { class: "chip todo" }, "Not exported");
+    let list;
+    if (!d.brainstorms.length) {
+      list = el("div", { class: "card empty-state" }, el("p", {}, "No brainstorms yet. ", el("strong", {}, "New brainstorm…"),
+        " starts one, from nothing or from documents you have. Tatty asks about the feature, writes the Overview, and splits it into sections you talk through one at a time."),
+        d.isSet ? el("button", { type: "button", class: "primary", onclick: open }, "New brainstorm…") : "");
+    } else if (view === "rows") {
+      list = el("div", { class: "bs-rows" }, el("div", { class: "bs-row bs-row-head" }, el("span", {}, "Brainstorm"), el("span", {}, "What it is"),
+        el("span", {}, "Sections"), el("span", {}, "Export"), el("span", { class: "bs-when" }, "Changed")),
+        ...d.brainstorms.map(b => el("a", { class: "bs-row", href: brainstormHref(b.name) },
+          el("strong", {}, b.title), el("span", { class: "bs-first" }, b.first || "—"),
+          el("span", { class: "bs-dots" }, b.statuses.length ? [...b.statuses.map(bsDot), el("span", { class: "dim small" }, " " + b.statuses.length)] : el("span", { class: "dim" }, "none yet")),
+          exported(b), el("span", { class: "bs-when dim" }, b.busy ? "● answering" : ago(b.updated)))));
+    } else {
+      list = el("div", { class: "fgrid" }, ...d.brainstorms.map(b => el("a", { class: "fcard board-card bs-lcard", href: brainstormHref(b.name) },
+        el("div", { class: "fcard-top" }, el("strong", {}, b.title), b.busy ? chip("● Answering", "live") : ""),
+        el("div", { class: "bs-first" }, b.first || "Not started yet."),
+        el("div", {}, b.statuses.length ? counts(b) : el("span", { class: "dim small" }, "No sections yet")),
+        el("div", { class: "fcard-foot dim small" }, exported(b), " · changed ", ago(b.updated)))));
+    }
+    box.replaceChildren(warn, head, list);
+  }
+
+  function newForm(d, msg) {
+    const name = el("input", { placeholder: "the feature, e.g. Crafting queue", "aria-label": "Brainstorm name", id: "brainstorm-name" });
+    const files = [], docs = new Set();
+    const fileList = el("ul", { class: "bs-picked small", id: "brainstorm-files" });
+    const paintFiles = () => fileList.replaceChildren(...files.map((f, i) => el("li", {}, f, " ",
+      el("button", { type: "button", class: "linkish", onclick: () => { files.splice(i, 1); paintFiles(); } }, "remove"))));
+    const pick = el("button", { type: "button", onclick: async () => {
+      try {
+        const p = await pickFile("Choose a document to start from", files[files.length - 1] || "");
+        if (p && !files.includes(p)) {
+          files.push(p);
+          paintFiles();
+          if (!name.value) name.value = p.replace(/^.*[\\/]/, "").replace(/\.(md|markdown|txt)$/i, "");
+        }
+      } catch (e) { msg.textContent = String(e.message || e); }
+    } }, "Add a file…");
+    const docList = el("div", { class: "bs-docs small", id: "brainstorm-docs" }, el("span", { class: "dim" }, "Reading Documents…"));
+    api("/api/documents").then(r => {
+      docList.replaceChildren(...(r.documents.length ? r.documents.map(x => el("label", { class: "bs-doc" },
+        el("input", { type: "checkbox", onchange: e => { if (e.target.checked) docs.add(x.name); else docs.delete(x.name); } }), " ", x.name))
+        : [el("span", { class: "dim" }, "No documents in Documents.")]));
+    }, () => docList.replaceChildren(el("span", { class: "dim" }, "Couldn't read Documents.")));
+    const go = el("button", { type: "submit", class: "primary", id: "brainstorm-go" }, "Create");
+    return el("form", { class: "card new-feature", id: "new-brainstorm-form", onsubmit: async e => {
+      e.preventDefault();
+      go.disabled = true;
+      try {
+        const r = await api("/api/brainstorms/new", { name: name.value, files, documents: [...docs] });
+        closeSidePanel();
+        location.hash = brainstormHref(r.name);
+      } catch (err) { msg.textContent = String(err.message || err); go.disabled = false; }
+    } },
+      el("strong", {}, "New brainstorm"),
+      el("div", { class: "row" }, name),
+      el("div", { class: "bs-form-lbl small dim" }, "Start from (optional): Tatty reads these first"),
+      el("div", { class: "row" }, pick), fileList,
+      el("div", { class: "bs-form-lbl small dim" }, "From Documents"), docList,
+      el("div", { class: "row" }, go),
+      el("p", { class: "dim small" }, "Made in ", el("code", {}, d.folder + "/<name>"), ". The documents are copied in; the originals stay as they are."));
+  }
+
+  // ----------------------------------------------------------- shared parts
+
+  // The bar above both pages: where you are, and (on the feature) the sections' counts and the export.
+  function featureBar(B, onExport) {
+    const parts = B.order.map(id => B.parts[id]);
+    const n = st => parts.filter(p => p.status === st).length;
+    return el("div", { class: "bs-bar" },
+      el("span", { class: "bs-crumb" }, el("a", { href: "#brainstorms" }, "Brainstorm"), " › ", el("strong", {}, B.title)),
+      ...["agreed", "drafting", "idea", "proposed"].filter(st => n(st)).map(st => el("span", { class: "chip bs-st-" + st }, `${n(st)} ${st}`)),
+      el("span", { class: "spacer" }),
+      el("button", { type: "button", id: "bs-add", onclick: () => openSidePanel("New section", msg => addForm(B, msg)) }, "+ Section"),
+      el("button", { type: "button", id: "bs-sources", title: B.sources.map(s => s.name).join("\n"), onclick: () => openSidePanel("Sources", msg => sourcesPanel(B, msg)) },
+        `Sources (${B.sources.length})`),
+      B.exported === "stale" ? el("span", { class: "chip bs-stale", title: "Changed since the last export" }, "Exported · out of date")
+        : B.exported === "fresh" ? el("a", { class: "chip done", href: documentHref(B.exports[B.exports.length - 1].doc) }, "Exported · up to date") : "",
+      el("button", { type: "button", class: "primary", id: "bs-export", onclick: onExport }, "Export feature design"));
+  }
+  function sumbox(p) {
+    return el("div", { class: "bs-sumbox" },
+      el("div", { class: "bs-lbl" }, "Summary"),
+      el("div", { class: "bs-sum" }, p.summary || el("span", { class: "dim" }, "No summary yet: it is written as the session agrees things.")),
+      p.open.length ? el("ul", { class: "bs-qs" }, p.open.map(q => el("li", {}, q))) : "");
+  }
+  function addForm(B, msg) {
+    const title = el("input", { "aria-label": "The section's title", id: "bs-add-title", placeholder: "e.g. Notifications" });
+    const go = el("button", { type: "submit", class: "primary", id: "bs-add-go" }, "Add");
+    return el("form", { class: "card new-feature", onsubmit: async e => {
+      e.preventDefault();
+      go.disabled = true;
+      try {
+        const r = await api("/api/brainstorm", { name: B.name, action: "add", value: title.value, client: bsMe });
+        closeSidePanel();
+        location.hash = brainstormHref(B.name, r.section);
+      } catch (err) { msg.textContent = String(err.message || err); go.disabled = false; }
+    } }, el("strong", {}, "New section"), el("div", { class: "row" }, title), el("div", { class: "row" }, go),
+      el("p", { class: "dim small" }, "It starts empty; its planning session asks what it is for and writes it up as you agree things."));
+  }
+  function sourcesPanel(B, msg) {
+    const add = el("button", { type: "button", onclick: async () => {
+      try {
+        const p = await pickFile("Choose a document to add", "");
+        if (!p) return;
+        await api("/api/brainstorm", { name: B.name, action: "add-source", value: p, client: bsMe });
+        closeSidePanel();
+        current && current.reload();
+      } catch (e) { msg.textContent = String(e.message || e); }
+    } }, "Add a document…");
+    return el("div", { class: "card new-feature" }, el("strong", {}, "What it started from"),
+      B.sources.length ? el("ul", { class: "small" }, B.sources.map(s => el("li", {}, s.name, el("span", { class: "dim" }, ` (${s.from === "document" ? "from Documents" : "a file"})`))))
+        : el("p", { class: "dim small" }, "None: it started from the conversation."),
+      el("div", { class: "row" }, add),
+      el("p", { class: "dim small" }, "Copies kept in the brainstorm's sources folder. A session reads them when it starts."));
+  }
+  function partForm(B, p, msg) {
+    const title = el("input", { "aria-label": "The section's title", id: "bs-rename" });
+    title.value = p.title;
+    const save = el("button", { type: "submit", class: "primary" }, "Rename");
+    const remove = el("button", { type: "button", class: "danger", onclick: async () => {
+      if (!confirm(`Remove ${p.title}? Its text is kept in the brainstorm's history folder.`)) return;
+      try {
+        await api("/api/brainstorm", { name: B.name, action: "remove", section: p.id, client: bsMe });
+        closeSidePanel();
+        location.hash = brainstormHref(B.name);
+      } catch (e) { msg.textContent = String(e.message || e); }
+    } }, "Remove the section");
+    return el("form", { class: "card new-feature", onsubmit: async e => {
+      e.preventDefault();
+      try {
+        await api("/api/brainstorm", { name: B.name, action: "rename", section: p.id, value: title.value, client: bsMe });
+        closeSidePanel();
+        current && current.reload();
+      } catch (err) { msg.textContent = String(err.message || err); }
+    } }, el("strong", {}, "Section"), el("div", { class: "row" }, title, save), el("div", { class: "row" }, remove));
+  }
+  async function act(B, action, section, value) {
+    return api("/api/brainstorm", { name: B.name, action, section, value, client: bsMe });
+  }
+  async function exportIt(B, note) {
+    const send = async body => {
+      const r = await api("/api/brainstorm/export", { name: B.name, ...body });
+      note(el("span", {}, "Exported to Documents: ", el("a", { href: documentHref(r.doc) }, r.doc), "."));
+      current && current.reload();
+    };
+    try { await send({}); } catch (e) {
+      if (e.status === 409 && e.data && e.data.changed) {
+        if (confirm(`${e.data.doc} was changed in Documents since the last export.\n\nOK: overwrite it with this export.\nCancel: keep it, and export as a new document instead.`)) {
+          try { await send({ overwrite: true }); } catch (e2) { note(String(e2.message || e2), true); }
+        } else {
+          const doc = prompt("Export as a new document called:", `${B.title} - Feature Design (2)`);
+          if (doc) try { await send({ doc }); } catch (e2) { note(String(e2.message || e2), true); }
+        }
+      } else if (e.status === 409 && e.data && e.data.doc) {
+        const doc = prompt(`${e.message}\n\nExport as a document called:`, `${B.title} - Feature Design (2)`);
+        if (doc) try { await send({ doc }); } catch (e2) { note(String(e2.message || e2), true); }
+      } else note(String(e.message || e), true);
+    }
+  }
+
+  // The planning session's chat for a part, mounted once: chatView, with the quick picks under the last reply and,
+  // before the first message, a word on how to start.
+  // getB: the brainstorm as the page has it now (it is read again as things change)
+  async function mountChat(slot, getB, sid, opts = {}) {
+    const B = getB();
+    slot.replaceChildren(el("p", { class: "dim pad" }, "Opening the planning session…"));
+    let r;
+    try { r = await api("/api/brainstorm/session", { name: B.name, section: sid, new: !!opts.fresh }); } catch (e) {
+      slot.replaceChildren(el("p", { class: "st missing pad" }, String(e.message || e)));
+      return null;
+    }
+    const p = B.parts[sid];
+    const picks = el("div", { class: "bs-picks", id: "bs-picks" });
+    const starter = sid === "overview"
+      ? (B.sources.length ? "Read the sources and tell me what you understand the feature to be." : "Let's start: ask me about the feature.")
+      : (p.text.trim() ? `Let's carry on with ${p.title}. Where does it stand?` : `Let's write ${p.title}. Ask me about it.`);
+    let view = null, lastChat = null;
+    const vopts = { bare: true,
+      placeholder: "Say it in your own words…  (Enter sends, Shift+Enter for a new line)",
+      empty: sid === "overview"
+        ? "Tell Tatty what the feature is, in your own words, or press Start and it reads the sources first. It plays back what it understood, writes the Overview once you agree, and proposes the sections."
+        : "Tatty asks what this section is for, plays back what it understood, and writes it up once you say yes.",
+      onDraw: chat => {
+        lastChat = chat;
+        const last = chat.messages[chat.messages.length - 1];
+        const form = view && view.node.querySelector(".chat-form");
+        if (form && picks.parentNode !== view.node) view.node.insertBefore(picks, form);
+        if (!chat.messages.length && !chat.busy) {
+          picks.replaceChildren(el("button", { type: "button", class: "primary", id: "bs-start", onclick: () => view.send(starter) }, "Start"),
+            el("span", { class: "dim small" }, "or say it your way below"));
+        } else if (last && last.role === "claude" && (last.picks || []).length && !chat.busy) {
+          // on the whole feature's session, a pick that names a section opens that section's session instead
+          const partOf = t => sid === "overview" ? Object.values(getB().parts).find(x => x.id !== "overview" && x.title.toLowerCase() === t.toLowerCase()) : null;
+          picks.replaceChildren(...last.picks.map(t => el("button", { type: "button", class: "bs-pick", title: partOf(t) ? "Open its planning session" : null,
+            onclick: () => { const x = partOf(t); if (x) location.hash = brainstormHref(getB().name, x.id); else view.send(t); } }, partOf(t) ? t + " →" : t)),
+            el("span", { class: "dim small" }, "or say it your way below"));
+        } else picks.replaceChildren();
+      } };
+    view = chatView(r.chat.id, vopts);
+    // drawn again when the page reads the brainstorm again: a pick may name a section that has only just been proposed
+    slot.repaintPicks = () => { if (lastChat && view.node.isConnected) vopts.onDraw(lastChat); };
+    const head = el("div", { class: "bs-chat-head" }, el("strong", {}, sid === "overview" ? "The whole feature" : "Planning session"),
+      el("span", { class: "spacer" }),
+      el("button", { type: "button", id: "bs-new-session", title: "Close this session and start a fresh one (what is written stays)", onclick: async () => {
+        if (!confirm("Start a new session? This one is closed; what is written stays, and the new session starts from it.")) return;
+        mountChat(slot, getB, sid, { fresh: true });
+      } }, "New session"));
+    slot.replaceChildren(head, view.node);
+    return view;
+  }
+
+  // ----------------------------------------------------------- one brainstorm
+
+  async function renderBrainstorm(box, name, section) {
+    closeSidePanel();
+    const me = { name, section: section || "", reload: null };
+    current = me;
+    box.replaceChildren(el("p", { class: "dim pad" }, "Opening the brainstorm…"));
+    let B;
+    const read = async () => api(`/api/brainstorm?name=${encodeURIComponent(name)}`);
+    try { B = await read(); } catch (e) { box.replaceChildren(el("p", { class: "st missing pad" }, String(e.message || e))); return; }
+    if (current !== me) return;
+    if (section && !B.parts[section]) { location.hash = brainstormHref(name); return; }
+    const note = el("div", { class: "bs-note-line small", role: "status", hidden: true });
+    const say = (text, bad) => { note.hidden = !text; note.className = "bs-note-line small" + (bad ? " bad" : ""); note.replaceChildren(text || ""); };
+    const bar = el("div");
+    const rail = el("nav", { class: "bs-rail", "aria-label": "The feature's parts" });
+    const mid = el("div", { class: "bs-mid" });
+    const chatSlot = el("div", { class: "bs-chat" });
+    box.replaceChildren(el("div", { class: "bs-page" }, bar, note, el("div", { class: "bs-three" + (section ? " bs-section" : "") }, rail, mid, chatSlot)));
+    let pad = null, padKey = "";
+
+    const paintBar = () => bar.replaceChildren(section ? sectionBar() : featureBar(B, () => exportIt(B, say)));
+    function sectionBar() {
+      const p = B.parts[section];
+      return el("div", { class: "bs-bar" },
+        el("span", { class: "bs-crumb" }, el("a", { href: "#brainstorms" }, "Brainstorm"), " › ", el("a", { href: brainstormHref(name) }, B.title), " › ", el("strong", {}, p.title)),
+        bsStatusChip(p.status), p.busy ? chip("● Tatty is writing", "live") : "",
+        el("span", { class: "spacer" }),
+        p.status === "proposed" ? [el("button", { type: "button", onclick: () => act(B, "accept", section).then(reload) }, "✓ Keep this section"),
+          el("button", { type: "button", onclick: () => act(B, "reject", section).then(() => { location.hash = brainstormHref(name); }) }, "✕ Drop it")]
+          : section !== "overview" ? el("button", { type: "button", id: "bs-agree", onclick: () => act(B, "status", section, p.status === "agreed" ? "drafting" : "agreed").then(reload) },
+            p.status === "agreed" ? "Reopen" : "Mark agreed") : "",
+        section !== "overview" ? el("button", { type: "button", title: "Rename or remove", onclick: () => openSidePanel("Section", msg => partForm(B, p, msg)) }, "⋯") : "");
+    }
+
+    // the rail: the Overview, then the sections in order (drag to reorder on the feature page)
+    function paintRail() {
+      const pick = section || sessionStorage.getItem("tt-bs-pick:" + name) || "overview";
+      const item = (id, i) => {
+        const p = B.parts[id];
+        const a = el("a", { class: "bs-item" + (pick === id ? " on" : "") + (p.status === "proposed" ? " proposed" : ""), href: section ? brainstormHref(name, id) : "#",
+          "data-part": id, draggable: !section && id !== "overview" ? "true" : null,
+          onclick: section ? null : e => { e.preventDefault(); sessionStorage.setItem("tt-bs-pick:" + name, id); paintRail(); paintMid(); } },
+          el("div", { class: "bs-item-t" }, bsDot(p.status), el("span", { class: "bs-item-name" }, (i != null ? `${i + 1}. ` : "") + p.title),
+            p.busy ? el("span", { class: "bs-live", title: "Tatty is answering" }, "●") : "",
+            p.open.length ? el("span", { class: "bs-n", title: p.open.join("\n") }, `${p.open.length} ?`) : ""),
+          section ? "" : el("div", { class: "bs-item-s" }, p.summary || (id === "overview" ? "Not written yet." : "Not talked through yet.")));
+        if (!section && id !== "overview") {
+          a.addEventListener("dragstart", e => { e.dataTransfer.setData("text/plain", id); a.classList.add("dragging"); });
+          a.addEventListener("dragend", () => a.classList.remove("dragging"));
+          a.addEventListener("dragover", e => e.preventDefault());
+          a.addEventListener("drop", async e => {
+            e.preventDefault();
+            const from = e.dataTransfer.getData("text/plain");
+            if (!from || from === id) return;
+            const order = B.order.filter(x => x !== from);
+            order.splice(order.indexOf(id), 0, from);
+            try { await act(B, "reorder", "", order); reload(); } catch (err) { say(String(err.message || err), true); }
+          });
+        }
+        return a;
+      };
+      rail.replaceChildren(el("div", { class: "bs-rail-lbl" }, section ? B.title : "The feature"), item("overview"),
+        el("div", { class: "bs-rail-lbl" }, "Sections"), ...B.order.map((id, i) => item(id, i)),
+        el("button", { type: "button", class: "bs-add-row", onclick: () => openSidePanel("New section", msg => addForm(B, msg)) }, "+ Section"));
+    }
+
+    // the middle: on the feature page, a preview of the part picked; on a section, its text on the notepad
+    function paintMid() {
+      if (section) return paintText();
+      let pick = sessionStorage.getItem("tt-bs-pick:" + name) || "overview";
+      if (!B.parts[pick]) pick = "overview";
+      const p = B.parts[pick];
+      const body = p.text.trim() ? mdNode(p.text) : el("div", { class: "bs-empty" }, el("strong", {}, "Nothing written yet."),
+        pick === "overview" ? " Talk the feature through in the chat on the right." : " Open its planning session to write it.");
+      if (p.changed && p.changed.length) markChanged(body, p.changed);
+      mid.replaceChildren(el("div", { class: "bs-preview" },
+        el("h2", { class: "bs-title" }, p.title, bsStatusChip(p.status)),
+        el("div", { class: "bs-acts" },
+          p.status === "proposed"
+            ? [el("button", { type: "button", class: "primary", onclick: () => act(B, "accept", pick).then(reload) }, "✓ Keep"),
+               el("button", { type: "button", onclick: () => act(B, "reject", pick).then(() => { sessionStorage.removeItem("tt-bs-pick:" + name); reload(); }) }, "✕ Drop"),
+               el("span", { class: "dim small" }, "Proposed by Tatty")]
+            : el("a", { class: "go-btn", href: brainstormHref(name, pick), id: "bs-open" }, pick === "overview" ? "Open the Overview" : "Open the planning session"),
+          p.words ? el("span", { class: "dim small" }, `~${p.words} words`) : "",
+          p.updatedFile ? el("span", { class: "dim small" }, "· changed " + ago(p.updatedFile) + (p.by === "tatty" ? " by Tatty" : p.by === "you" ? " by you" : "")) : ""),
+        sumbox(p), el("div", { class: "bs-text md" }, body)));
+    }
+    function markChanged(view, changed) {
+      const want = new Set(changed.map(s => s.replace(/\s+/g, " ").trim()));
+      for (const n of view.querySelectorAll("h2, h3, h4, p, ul, ol, table, pre, blockquote")) {
+        if (n.parentElement !== view) continue;
+        if (want.has(n.textContent.replace(/\s+/g, " ").trim()) || [...want].some(w => w.replace(/[#*`_>-]/g, "").replace(/\s+/g, " ").trim() === n.textContent.replace(/\s+/g, " ").trim()))
+          n.classList.add("bs-chg");
+      }
+    }
+
+    // a section's text: the summary box above the notepad; read-only while its session writes
+    function paintText() {
+      const p = B.parts[section];
+      const key = String(!!p.busy);
+      const head = el("div", { class: "bs-text-head" },
+        el("span", { class: "dim small" }, p.busy ? "Tatty is writing this section: it can't be edited until the answer is in."
+          : p.updatedFile ? `Changed ${ago(p.updatedFile)}${p.by === "tatty" ? " by Tatty" : p.by === "you" ? " by you" : ""}` : "Nothing written yet"),
+        el("span", { class: "spacer" }),
+        p.undo && !p.busy ? el("button", { type: "button", id: "bs-undo", title: "Put the text back as it was before its last change", onclick: async () => {
+          try { await act(B, "undo", section); reload(); } catch (e) { say(String(e.message || e), true); }
+        } }, "↶ Undo last change") : "");
+      if (pad && padKey === key && mid.contains(pad.element)) {
+        // the same pad: a change made elsewhere (the session's rewrite, an Undo, another window) is read again,
+        // unless the person has something unsaved in it (the pad says so, and saves or shows the conflict itself)
+        mid.querySelector(".bs-text-head").replaceWith(head);
+        mid.querySelector(".bs-sumbox").replaceWith(sumbox(p));
+        if (pad.getText() !== p.text) pad.refresh();
+        else pad.redraw();
+        return;
+      }
+      if (pad) pad.destroy();
+      padKey = key;
+      const url = `/api/brainstorm/text?name=${encodeURIComponent(name)}&section=${encodeURIComponent(section)}`;
+      pad = makeNotepad({ id: "bspad", text: p.text, updated: p.updatedFile, mode: p.text.trim() ? "view" : "edit", readOnly: p.busy,
+        placeholder: p.busy ? "" : "Nothing written yet. Talk it through in the planning session, or write it here yourself.",
+        save: (text, expected) => api("/api/brainstorm/text", { name, section, text, expected, client: bsMe }),
+        reload: () => api(url),
+        marks: text => (B.parts[section].changed || []).map((c, i) => { const at = text.indexOf(c); return at >= 0 ? { from: at, to: at + c.length, id: "chg" + i } : null; }).filter(Boolean) });
+      mid.replaceChildren(el("div", { class: "bs-textpage" }, head, sumbox(p), pad.element));
+    }
+
+    async function reload() {
+      try { B = await read(); } catch (e) { say(String(e.message || e), true); return; }
+      if (current !== me) return;
+      if (section && !B.parts[section]) { location.hash = brainstormHref(name); return; }
+      paintBar();
+      paintRail();
+      paintMid();
+      if (chatSlot.repaintPicks) chatSlot.repaintPicks();
+    }
+    me.reload = reload;
+    paintBar();
+    paintRail();
+    paintMid();
+    mountChat(chatSlot, () => B, section || "overview");
+
+    let timer = 0;
+    const onEvent = e => {
+      const ev = e.detail;
+      if (current !== me) { document.removeEventListener("tt-event", onEvent); return; }
+      if (ev.type !== "brainstorm" || ev.name !== name) return;
+      clearTimeout(timer);
+      timer = setTimeout(reload, 250);
+    };
+    document.addEventListener("tt-event", onEvent);
+  }
+
+  return { renderBrainstorms, renderBrainstorm };
+})();
+
+// the list follows other windows' new brainstorms
+document.addEventListener("tt-event", e => {
+  if (e.detail.type === "brainstorm" && e.detail.what === "list" && parseRoute().page === "brainstorms") renderBrainstorms(pageEls.brainstorms);
+});

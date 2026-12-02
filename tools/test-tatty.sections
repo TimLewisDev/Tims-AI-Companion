@@ -47,6 +47,7 @@ models	features,project	324
 llms	features,project	289
 chats	features	33
 intake	features	40
+brainstorm	features	30
 compactchat	-	3
 archive	tasks	25
 restart	features,project,settings	34

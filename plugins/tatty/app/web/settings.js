@@ -484,7 +484,8 @@ function helperModelSettings(s) {
     ["tasksModel", "Tasks model", "The model used to write tasks."],
     ["qaModel", "QA model", "The model used to investigate QA findings."],
     ["qaPlanModel", "QA planning model", "The model used to plan QA work."],
-    ["docReviewModel", "Document review model", "The model that looks for what a design document is missing."]
+    ["docReviewModel", "Document review model", "The model that looks for what a design document is missing."],
+    ["brainstormModel", "Brainstorm model", "The model a brainstorm's planning sessions talk with and write the sections."]
   ];
   return el("section", { id: "helper-model-settings" },
     el("h3", {}, "Helper models"),

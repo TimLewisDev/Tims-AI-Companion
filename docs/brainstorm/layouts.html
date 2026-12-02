@@ -1,0 +1,48 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Tatty Brainstorm: layout board</title>
+<!--
+  A board for choosing the layout of design mode's Brainstorm pages (round 2: text first;
+  round 1's node maps were dropped as too visual). Nothing here is used by the app: it is
+  opened from disk, has no server and no model, and plays a scripted planning session. It
+  wears the app's real colours (theme.css), its shared parts (style.css: chips, buttons,
+  cards) and its shop looks (looks.css palettes). Whichever layout wins is rebuilt in
+  web/brainstorms.js under the app's CSP (no inline styles), with the notepad for the text.
+
+  Motion is driven by the Web Animations API, not gated on prefers-reduced-motion (this
+  machine reports "reduce" because the OS animation effects are off). The Motion switch
+  in the header turns it off.
+-->
+<link rel="stylesheet" href="../../plugins/tatty/app/web/theme.css">
+<link rel="stylesheet" href="../../plugins/tatty/app/web/style.css">
+<link rel="stylesheet" href="../../plugins/tatty/app/web/looks.css">
+<link rel="stylesheet" href="layouts.css">
+</head>
+<body class="bb" data-mode="design">
+
+<div class="bb-top">
+  <div class="bb-title">
+    <h1>Brainstorm: layout board</h1>
+    <span class="dim">Pick one layout per page, or ask for a mix. Everything is clickable: open sections, keep or drop proposals, press the quick picks, edit the text.</span>
+  </div>
+  <div class="bb-controls">
+    <div class="bb-ctl"><span>Page</span><div class="seg" id="ctl-page"></div></div>
+    <div class="bb-ctl"><span>Layout</span><div class="seg" id="ctl-opt"></div></div>
+    <div class="bb-ctl"><span>View</span><div class="seg" id="ctl-view"></div></div>
+    <div class="bb-ctl"><span>Shade</span><div class="seg" id="ctl-shade"></div></div>
+    <div class="bb-ctl"><span>Theme</span><div class="seg" id="ctl-look"></div></div>
+    <label class="bb-chk"><input type="checkbox" id="ctl-motion" checked> Motion</label>
+    <button id="ctl-reset" title="Put the sample back as it started">Reset sample</button>
+  </div>
+  <div class="bb-pitch" id="pitch"></div>
+</div>
+
+<div class="bb-stage" id="stage"></div>
+
+<script src="layouts-data.js"></script>
+<script src="layouts.js"></script>
+</body>
+</html>
