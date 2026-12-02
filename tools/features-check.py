@@ -3348,6 +3348,22 @@ def brainstorm_steps(p, res):
     ck["the bar counts them"] = p.js("[...document.querySelectorAll('.bs-bar .chip')].some(c => c.textContent === '3 proposed')")
     ck["a quick pick that names a section is a way to it"] = wait(p, has_pick("Queue slots →"))
 
+    # the Overview's open question: talked through, answered, then set aside
+    last_you = "([...document.querySelectorAll('.bs-chat .chat-msg.you .text')].pop() || {textContent: ''}).textContent"
+    press(".bs-item[data-part=overview]")
+    ck["an open question in the summary can be acted on"] = wait(p, "[...document.querySelectorAll('.bs-preview .bs-qi')].some(li => li.querySelector('.bs-q').textContent === 'Does VIP add slots?' && li.querySelectorAll('.bs-q-acts button').length === 3)")
+    press(".bs-preview .bs-qi .bs-q-talk")
+    ck["Talk it through sends it to the session"] = wait(p, f"{last_you} === 'Let\\'s talk through the open question: \"Does VIP add slots?\"'", 60)
+    ck["which dives into it"] = wait(p, has_pick("Both"), 120)
+    press(".bs-preview .bs-qi .bs-q-answer")
+    ck["Answer opens a box under the question"] = wait(p, "!!document.querySelector('.bs-preview .bs-qa textarea')")
+    p.js("document.querySelector('.bs-preview .bs-qa textarea').value = 'Two more slots'; 1")
+    press(".bs-preview .bs-qa button[type=submit]")
+    ck["and the answer goes to the session"] = wait(p, f"{last_you} === 'About the open question \"Does VIP add slots?\": Two more slots'", 60)
+    ck["which plays it back"] = wait(p, has_pick("Not quite"), 120)
+    press(".bs-preview .bs-qi .bs-q-dismiss")
+    ck["Not helpful sets it aside"] = wait(p, "!document.querySelector('.bs-preview .bs-qi') && (document.querySelector('.bs-preview .bs-set-aside') || {}).textContent === '1 set aside as not helpful'", 40)
+
     # a proposal, kept from the preview
     press(".bs-item[data-part=queue]")
     ck["a proposed section previews with Keep and Drop"] = wait(p, "document.querySelector('.bs-title').textContent.startsWith('Queue slots') && [...document.querySelectorAll('.bs-acts button')].map(b => b.textContent).join('|') === '✓ Keep|✕ Drop'")
@@ -3374,6 +3390,12 @@ def brainstorm_steps(p, res):
     press("#bs-undo")
     ck["Undo puts the text back"] = wait(p, f"!{view_text}.includes('Reordering') && {view_text}.includes('five slots')", 60)
 
+    # renamed in place, from the ✎ beside its name
+    press(".bs-crumb .bs-rename")
+    ck["the ✎ beside its name opens a box"] = wait(p, "(document.querySelector('.bs-rename-box') || {}).value === 'Queue slots'")
+    p.js("(() => { const b = document.querySelector('.bs-rename-box'); b.value = 'Queue and slots'; b.dispatchEvent(new KeyboardEvent('keydown', {key: 'Enter', bubbles: true})); return 1; })()")
+    ck["Enter renames it, in the bar and the rail"] = wait(p, "(document.querySelector('.bs-crumb .bs-name') || {}).textContent === 'Queue and slots' && document.querySelector('.bs-item[data-part=queue]').textContent.includes('Queue and slots')", 40)
+
     # the person's own edit, on the notepad
     press("#bspad .np-top [data-mode=edit]" if p.js("!!document.querySelector('#bspad .np-top [data-mode=edit]')") else ".bs-textpage .np-top [data-mode=edit]")
     ok = wait(p, "!!document.querySelector('#bspad-edit') && !document.querySelector('#bspad-edit').hidden")
@@ -3387,7 +3409,7 @@ def brainstorm_steps(p, res):
     press("#bs-export")
     ck["Export writes a document in Documents"] = wait(p, "!!document.querySelector('.bs-note-line a')", 60)
     doc = name + " - Feature Design"
-    ck["with the Overview and the section in it"] = p.js(f"(async () => {{ const d = await api('/api/document?name=' + encodeURIComponent({json.dumps(doc)})); return d.text.includes('## Overview') && d.text.includes('## Queue slots') && d.text.includes('My own line.'); }})()")
+    ck["with the Overview and the section in it"] = p.js(f"(async () => {{ const d = await api('/api/document?name=' + encodeURIComponent({json.dumps(doc)})); return d.text.includes('## Overview') && d.text.includes('## Queue and slots') && d.text.includes('My own line.'); }})()")
     ck["and the export is up to date"] = wait(p, "[...document.querySelectorAll('.bs-bar .chip')].some(c => c.textContent === 'Exported · up to date')")
 
     # the list, as Cards and as Rows

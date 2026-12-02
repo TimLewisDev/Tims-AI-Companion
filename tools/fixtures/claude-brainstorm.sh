@@ -19,7 +19,12 @@ B = "```"
 def block(d): return f"\n\n{B}tatty-brainstorm\n{json.dumps(d)}\n{B}"
 def text(t): return f"\n\n~~~~tatty-text\n{t}\n~~~~"
 said = p.strip()
-if "section id: overview" in p:
+ov_open = {"section": "overview", "summary": "Players line up crafts and come back later to collect them.", "open": ["Does VIP add slots?"]}
+if "Let's talk through the open question" in p:  # (from the summary box's Talk it through)
+    r = "Does VIP add queue slots, make crafts faster, or both?" + block({**ov_open, "picks": ["Slots", "Speed", "Both"]})
+elif "About the open question" in p:  # (from the summary box's Answer)
+    r = "So VIP adds two more slots. Is that right?" + block({**ov_open, "picks": ["Right", "Not quite"]})
+elif "section id: overview" in p:
     r = ("I've read the sources. As I understand it:\n- players line up several crafts\n- each takes real time; gems skip it\n- finished crafts wait to be collected\n\nIs that right?"
          + block({"section": "overview", "summary": "Players line up crafts and come back later to collect them.", "open": [], "picks": ["Yes", "Mostly", "No"]}))
 elif said == "Yes" and not os.path.exists(mark):

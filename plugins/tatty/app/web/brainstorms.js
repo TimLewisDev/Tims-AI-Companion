@@ -152,11 +152,81 @@ const { renderBrainstorms, renderBrainstorm } = (() => {
         : B.exported === "fresh" ? el("a", { class: "chip done", href: documentHref(B.exports[B.exports.length - 1].doc) }, "Exported · up to date") : "",
       el("button", { type: "button", class: "primary", id: "bs-export", onclick: onExport }, "Export feature design"));
   }
-  function sumbox(p) {
+  // The summary box: the part's summary, and its open questions. q (optional) makes each question something to act on:
+  // q.talk(question) and q.answer(question, text) send it to the part's planning session, q.dismiss(question) sets it aside.
+  function sumbox(p, q) {
+    const item = text => {
+      if (!q) return el("li", {}, el("span", { class: "bs-q" }, text));
+      const li = el("li", { class: "bs-qi" });
+      // an answer being written survives the page drawing again (a session's reply, another window): q.drafts holds it
+      const key = p.id + "|" + text;
+      const answerBox = () => {
+        const input = el("textarea", { class: "bs-qa-text", rows: 2, placeholder: "Your answer, in your own words…", "aria-label": "Your answer" });
+        input.value = q.drafts.get(key) || "";
+        const send = el("button", { type: "submit", class: "primary" }, "Send");
+        const close = () => { q.drafts.delete(key); form.remove(); };
+        const form = el("form", { class: "bs-qa", onsubmit: e => { e.preventDefault(); if (input.value.trim()) { const a = input.value.trim(); close(); q.answer(text, a); } } },
+          input, el("div", { class: "bs-qa-acts" }, send, el("button", { type: "button", onclick: close }, "Cancel")));
+        input.addEventListener("input", () => q.drafts.set(key, input.value));
+        input.addEventListener("focus", () => { q.focus.key = key; });
+        // (a box taken away by the page drawing again keeps its focus for the box drawn in its place)
+        input.addEventListener("blur", () => setTimeout(() => { if (input.isConnected && q.focus.key === key) q.focus.key = ""; }));
+        input.addEventListener("keydown", e => { if (e.key === "Enter" && !e.shiftKey) { e.preventDefault(); form.requestSubmit(); } if (e.key === "Escape") close(); });
+        return { form, input };
+      };
+      li.append(el("span", { class: "bs-q" }, text),
+        el("span", { class: "bs-q-acts" },
+          el("button", { type: "button", class: "linkish bs-q-talk", title: "Dive into it in the planning session", onclick: () => q.talk(text) }, "Talk it through"),
+          el("button", { type: "button", class: "linkish bs-q-answer", title: "Answer it here; the session plays it back and writes it in", onclick: () => {
+            const had = li.querySelector(".bs-qa");
+            if (had) { q.drafts.delete(key); had.remove(); return; }
+            q.drafts.set(key, "");
+            const { form, input } = answerBox();
+            li.append(form);
+            input.focus();
+          } }, "Answer…"),
+          el("button", { type: "button", class: "linkish bs-q-dismiss", title: "Not helpful: set it aside (Tatty won't ask it again)", onclick: () => { q.drafts.delete(key); q.dismiss(text); } }, "✕ Not helpful")));
+      if (q.drafts.has(key)) {
+        const { form, input } = answerBox();
+        li.append(form);
+        if (q.focus.key === key) requestAnimationFrame(() => { input.focus(); input.setSelectionRange(input.value.length, input.value.length); });
+      }
+      return li;
+    };
     return el("div", { class: "bs-sumbox" },
       el("div", { class: "bs-lbl" }, "Summary"),
       el("div", { class: "bs-sum" }, p.summary || el("span", { class: "dim" }, "No summary yet: it is written as the session agrees things.")),
-      p.open.length ? el("ul", { class: "bs-qs" }, p.open.map(q => el("li", {}, q))) : "");
+      p.open.length ? el("ul", { class: "bs-qs" }, p.open.map(item)) : "",
+      (p.dismissed || []).length ? el("div", { class: "bs-set-aside dim small", title: p.dismissed.join("\n") }, `${p.dismissed.length} set aside as not helpful`) : "");
+  }
+  // A title that can be renamed in place (sections only): the ✎ beside it turns it into a box; Enter saves, Escape leaves it.
+  function titleNode(tag, cls, B, p, after) {
+    const node = el(tag, { class: cls }, el("span", { class: "bs-name" }, p.title), ...(after || []));
+    if (p.id === "overview") return node;
+    const edit = el("button", { type: "button", class: "linkish bs-rename", title: "Rename the section", "aria-label": "Rename the section", onclick: () => {
+      const box = el("input", { class: "bs-rename-box", "aria-label": "The section's name" });
+      box.value = p.title;
+      let finished = false;
+      const done = async save => {
+        if (finished) return;
+        finished = true;
+        const v = box.value.trim();
+        if (save && v && v !== p.title) {
+          box.disabled = true;
+          try { await act(B, "rename", p.id, v); } catch (e) { box.disabled = false; box.title = String(e.message || e); finished = false; return; }
+          node.querySelector(".bs-name").textContent = v;
+        }
+        box.replaceWith(node);
+        if (save && v && v !== p.title) current && current.reload();
+      };
+      box.addEventListener("keydown", e => { if (e.key === "Enter") { e.preventDefault(); done(true); } if (e.key === "Escape") done(false); });
+      box.addEventListener("blur", () => done(true));
+      node.replaceWith(box);
+      box.focus();
+      box.select();
+    } }, "✎");
+    node.insertBefore(edit, node.children[1] || null);
+    return node;
   }
   function addForm(B, msg) {
     const title = el("input", { "aria-label": "The section's title", id: "bs-add-title", placeholder: "e.g. Notifications" });
@@ -250,6 +320,7 @@ const { renderBrainstorms, renderBrainstorm } = (() => {
       ? (B.sources.length ? "Read the sources and tell me what you understand the feature to be." : "Let's start: ask me about the feature.")
       : (p.text.trim() ? `Let's carry on with ${p.title}. Where does it stand?` : `Let's write ${p.title}. Ask me about it.`);
     let view = null, lastChat = null;
+    const pendKey = `tt-bs-send:${B.name}:${sid}`; // a message waiting to go, from an open question (it goes once the session is free)
     const vopts = { bare: true,
       placeholder: "Say it in your own words…  (Enter sends, Shift+Enter for a new line)",
       empty: sid === "overview"
@@ -257,6 +328,8 @@ const { renderBrainstorms, renderBrainstorm } = (() => {
         : "Tatty asks what this section is for, plays back what it understood, and writes it up once you say yes.",
       onDraw: chat => {
         lastChat = chat;
+        const pend = sessionStorage.getItem(pendKey);
+        if (pend && !chat.busy && view) { sessionStorage.removeItem(pendKey); setTimeout(() => view.send(pend)); }
         const last = chat.messages[chat.messages.length - 1];
         const form = view && view.node.querySelector(".chat-form");
         if (form && picks.parentNode !== view.node) view.node.insertBefore(picks, form);
@@ -274,6 +347,8 @@ const { renderBrainstorms, renderBrainstorm } = (() => {
     view = chatView(r.chat.id, vopts);
     // drawn again when the page reads the brainstorm again: a pick may name a section that has only just been proposed
     slot.repaintPicks = () => { if (lastChat && view.node.isConnected) vopts.onDraw(lastChat); };
+    // send text in this session: now, or when the answer it is giving is in
+    slot.queue = text => { sessionStorage.setItem(pendKey, text); if (lastChat && view.node.isConnected) vopts.onDraw(lastChat); };
     const head = el("div", { class: "bs-chat-head" }, el("strong", {}, sid === "overview" ? "The whole feature" : "Planning session"),
       el("span", { class: "spacer" }),
       el("button", { type: "button", id: "bs-new-session", title: "Close this session and start a fresh one (what is written stays)", onclick: async () => {
@@ -309,7 +384,7 @@ const { renderBrainstorms, renderBrainstorm } = (() => {
     function sectionBar() {
       const p = B.parts[section];
       return el("div", { class: "bs-bar" },
-        el("span", { class: "bs-crumb" }, el("a", { href: "#brainstorms" }, "Brainstorm"), " › ", el("a", { href: brainstormHref(name) }, B.title), " › ", el("strong", {}, p.title)),
+        el("span", { class: "bs-crumb" }, el("a", { href: "#brainstorms" }, "Brainstorm"), " › ", el("a", { href: brainstormHref(name) }, B.title), " › ", titleNode("strong", "bs-crumb-name", B, p)),
         bsStatusChip(p.status), p.busy ? chip("● Tatty is writing", "live") : "",
         el("span", { class: "spacer" }),
         p.status === "proposed" ? [el("button", { type: "button", onclick: () => act(B, "accept", section).then(reload) }, "✓ Keep this section"),
@@ -361,7 +436,7 @@ const { renderBrainstorms, renderBrainstorm } = (() => {
         pick === "overview" ? " Talk the feature through in the chat on the right." : " Open its planning session to write it.");
       if (p.changed && p.changed.length) markChanged(body, p.changed);
       mid.replaceChildren(el("div", { class: "bs-preview" },
-        el("h2", { class: "bs-title" }, p.title, bsStatusChip(p.status)),
+        titleNode("h2", "bs-title", B, p, [bsStatusChip(p.status)]),
         el("div", { class: "bs-acts" },
           p.status === "proposed"
             ? [el("button", { type: "button", class: "primary", onclick: () => act(B, "accept", pick).then(reload) }, "✓ Keep"),
@@ -370,7 +445,7 @@ const { renderBrainstorms, renderBrainstorm } = (() => {
             : el("a", { class: "go-btn", href: brainstormHref(name, pick), id: "bs-open" }, pick === "overview" ? "Open the Overview" : "Open the planning session"),
           p.words ? el("span", { class: "dim small" }, `~${p.words} words`) : "",
           p.updatedFile ? el("span", { class: "dim small" }, "· changed " + ago(p.updatedFile) + (p.by === "tatty" ? " by Tatty" : p.by === "you" ? " by you" : "")) : ""),
-        sumbox(p), el("div", { class: "bs-text md" }, body)));
+        sumbox(p, questions(pick)), el("div", { class: "bs-text md" }, body)));
     }
     function markChanged(view, changed) {
       const want = new Set(changed.map(s => s.replace(/\s+/g, " ").trim()));
@@ -379,6 +454,25 @@ const { renderBrainstorms, renderBrainstorm } = (() => {
         if (want.has(n.textContent.replace(/\s+/g, " ").trim()) || [...want].some(w => w.replace(/[#*`_>-]/g, "").replace(/\s+/g, " ").trim() === n.textContent.replace(/\s+/g, " ").trim()))
           n.classList.add("bs-chg");
       }
+    }
+
+    // an open question's actions: talk it through or answer it in the part's planning session (here, when this page
+    // holds it; else on the part's own page, where it is sent once the session opens), or set it aside
+    const qaDrafts = new Map(), qaFocus = { key: "" }; // answers being written, kept as the page draws again
+    function questions(sid) {
+      const ask = text => {
+        if ((section || "overview") === sid && chatSlot.queue) { chatSlot.queue(text); say(""); return; }
+        sessionStorage.setItem(`tt-bs-send:${name}:${sid}`, text);
+        location.hash = brainstormHref(name, sid);
+      };
+      return {
+        drafts: qaDrafts, focus: qaFocus,
+        talk: q => ask(`Let's talk through the open question: "${q}"`),
+        answer: (q, a) => ask(`About the open question "${q}": ${a}`),
+        dismiss: async q => {
+          try { await act(B, "dismiss", sid, q); reload(); } catch (e) { say(String(e.message || e), true); }
+        },
+      };
     }
 
     // a section's text: the summary box above the notepad; read-only while its session writes
@@ -396,7 +490,7 @@ const { renderBrainstorms, renderBrainstorm } = (() => {
         // the same pad: a change made elsewhere (the session's rewrite, an Undo, another window) is read again,
         // unless the person has something unsaved in it (the pad says so, and saves or shows the conflict itself)
         mid.querySelector(".bs-text-head").replaceWith(head);
-        mid.querySelector(".bs-sumbox").replaceWith(sumbox(p));
+        mid.querySelector(".bs-sumbox").replaceWith(sumbox(p, questions(section)));
         if (pad.getText() !== p.text) pad.refresh();
         else pad.redraw();
         return;
@@ -409,16 +503,18 @@ const { renderBrainstorms, renderBrainstorm } = (() => {
         save: (text, expected) => api("/api/brainstorm/text", { name, section, text, expected, client: bsMe }),
         reload: () => api(url),
         marks: text => (B.parts[section].changed || []).map((c, i) => { const at = text.indexOf(c); return at >= 0 ? { from: at, to: at + c.length, id: "chg" + i } : null; }).filter(Boolean) });
-      mid.replaceChildren(el("div", { class: "bs-textpage" }, head, sumbox(p), pad.element));
+      mid.replaceChildren(el("div", { class: "bs-textpage" }, head, sumbox(p, questions(section)), pad.element));
     }
 
     async function reload() {
       try { B = await read(); } catch (e) { say(String(e.message || e), true); return; }
       if (current !== me) return;
       if (section && !B.parts[section]) { location.hash = brainstormHref(name); return; }
-      paintBar();
+      // (a name being typed in a rename box is never drawn over: that part is drawn again once it is saved)
+      const renaming = n => !!n.querySelector(".bs-rename-box");
+      if (!renaming(bar)) paintBar();
       paintRail();
-      paintMid();
+      if (!renaming(mid)) paintMid();
       if (chatSlot.repaintPicks) chatSlot.repaintPicks();
     }
     me.reload = reload;

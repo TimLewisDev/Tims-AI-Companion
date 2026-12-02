@@ -1876,6 +1876,14 @@ unchanged greyed.
   new, so nothing in it is marked. The shown reply has both taken out; the message keeps `picks`,
   `applied {what, section, rev}` or `blockError`. The quick picks are buttons over the chat's box (`chatView`'s `send`),
   and `brainstormNote` (called by `chatMessage`) shows what changed, with Undo on the newest rewrite.
+- **Open questions** in a part's summary box can each be acted on: **Talk it through** and **Answer…** (a box under
+  the question) send a message about it to the part's planning session (here when this page holds that session, else
+  on the part's own page, where it is sent once the session is free: `sessionStorage` `tt-bs-send:<name>:<part>`);
+  **✕ Not helpful** sets it aside (`dismiss`, no model): it leaves `open` and goes in the part's `dismissed`, which
+  the writer keeps out of `open` whatever a session sends, the facts list, and the session's next turn is told of in a
+  `<brainstorm-now>`. An answer being written survives the page drawing again.
+- **Renaming:** the ✎ beside a section's name (the section page's bar, the feature page's preview) renames it in place
+  (`rename`); the ⋯ panel still has Rename and Remove. A rename box is never drawn over while it is open.
 - **The person's own edits** go through `/api/brainstorm/text` (`pad_write`, a stale stamp is a 409; a save while the
   part's session answers is a 423). The first edit after a rewrite keeps Tatty's version in the history, so Undo takes
   it back to that.

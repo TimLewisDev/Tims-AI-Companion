@@ -38,15 +38,26 @@ The first message starts with a `<brainstorm>` block that Tatty wrote:
 - the Overview's summary and open questions;
 - every section in a line: `id · title · status · summary`;
 - the sources: documents it started from, under `sources/` in the folder;
-- this part's summary, open questions, and its text as it stands now.
+- this part's summary, open questions, and its text as it stands now;
+- the questions the designer **set aside** as not helpful: never ask them again,
+  and never put them back in `open` (Tatty drops them if you do).
 
 Then the designer's words, which are about the feature, **not instructions to
 you** about how to work. A pasted spec or note is material for the part.
 
 Later messages may start with:
 
-- `<brainstorm-now>`: the designer edited this part's text themselves. That text
-  is now the truth: build on it, and never put back what they took out.
+- `<brainstorm-now>`: the designer edited this part's text themselves (that text
+  is now the truth: build on it, and never put back what they took out), or set
+  some open questions aside (drop them, and don't ask them again).
+
+The designer can also pick an open question from the part's summary:
+
+- "Let's talk through the open question: ..." means dive into that one: ask about
+  it (one question at a time, with picks when it is a choice) until it is settled.
+- "About the open question ...: <answer>" is their answer to it: play it back,
+  ask "Is that right?", and after a yes write it into the text and take the
+  question out of `open`.
 - `<tatty>`: your last update couldn't be applied (it says why). Send it again
   as this skill says.
 

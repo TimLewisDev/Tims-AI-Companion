@@ -9501,7 +9501,8 @@ def watch_documents(state):
 #   GET  /api/brainstorm?name=                -> the brainstorm (brainstorm_view)
 #   GET  /api/brainstorm/text?name=&section=  -> {text, updated, exists} (the notepad's read)
 #   POST /api/brainstorms/new {name, files: [paths], documents: [names]}       -> 200 {name} | 400 | 409
-#   POST /api/brainstorm {name, action: add|accept|reject|remove|rename|status|reorder|undo, section, value}
+#   POST /api/brainstorm {name, action: add|accept|reject|remove|rename|status|reorder|undo|dismiss, section, value}
+#        (dismiss: value is an open question the person set aside as not helpful; it stays out of the list)
 #   POST /api/brainstorm/text {name, section, text, expected, client}         -> 200 {updated} | 409 | 423
 #   POST /api/brainstorm/session {name, section, new}                         -> {chat, reused}
 #   POST /api/brainstorm/export {name, doc?, overwrite?}                      -> {doc} | 409 {error, doc}
@@ -9632,12 +9633,12 @@ def brainstorm_action(state, folder, b):
             if not src.is_file() or src.suffix.lower() not in BS_SOURCE_TYPES or src.stat().st_size > BS_SOURCE_MAX:
                 return 400, {"error": "Pick a markdown or text document (at most 512 KB)."}
             brainstorm.add_source(folder, src.name, src.read_bytes(), "file")
-        elif action in ("accept", "reject", "remove", "rename", "status", "reorder", "undo"):
+        elif action in ("accept", "reject", "remove", "rename", "status", "reorder", "undo", "dismiss"):
             if action in ("undo", "remove", "reject") and bs_chat_running(state, folder.name, sid):
                 return 423, {"error": "Tatty is answering in this section's session; wait for it, or press Stop."}
             brainstorm.section_op(folder, action, sid, b.get("value"))
         else:
-            return 400, {"error": "action: add, add-source, accept, reject, remove, rename, status, reorder or undo"}
+            return 400, {"error": "action: add, add-source, accept, reject, remove, rename, status, reorder, undo or dismiss"}
     except (brainstorm.BrainstormError, reviewdoc.DocError, OSError) as e:
         return 400, {"error": str(e)}
     state.emit("brainstorm", name=folder.name, what="text" if action == "undo" else "change", section=sid,
@@ -9719,6 +9720,8 @@ def brainstorm_facts(folder, data, sid, lost=False):
     p = brainstorm.part(data, sid)
     text = brainstorm.read_text(folder, sid)
     rows += ["", f"This part's summary: {p['summary'] or '(none yet)'}"] + [f"  open: {q}" for q in p["open"]]
+    if p.get("dismissed"):
+        rows += ["Questions the designer set aside as not helpful (don't ask them again):"] + [f"  set aside: {q}" for q in p["dismissed"]]
     rows += ["", "Its text as it stands now:" if text.strip() else "Its text: nothing written yet.",
              *(["<text>", text[:BS_FACTS_TEXT].rstrip(), "</text>"] if text.strip() else [])]
     return "<brainstorm>\n" + "\n".join(rows) + "\n</brainstorm>"
@@ -9744,6 +9747,11 @@ def brainstorm_prompt(state, c, text):
         body = brainstorm.read_text(folder, sid)[:BS_FACTS_TEXT].rstrip()
         pre.append("<brainstorm-now>\nThe person edited this part's text since you last saw it. It is now:\n"
                    + (f"<text>\n{body}\n</text>" if body else "(empty)") + "\n</brainstorm-now>")
+    part = brainstorm.part(data, sid)
+    fresh = [q for q in part.get("dismissed", []) if q not in (on.get("seenDismissed") or [])]
+    if fresh and on.get("seenDismissed") is not None:
+        pre.append("<brainstorm-now>\nThe designer set these open questions aside as not helpful: drop them, and don't ask them "
+                   "again:\n" + "\n".join(f"- {q}" for q in fresh) + "\n</brainstorm-now>")
     last = next((m for m in reversed(c["messages"]) if m["role"] == "claude"), None)
     if last and last.get("blockError"):
         pre.append(f"<tatty>Your last update couldn't be applied: {last['blockError']}. Send it again, as the skill "
@@ -13120,7 +13128,10 @@ def chat_turn_work(state, c, argv, prompt):
     if bs_on and reply:  # applied before the chat is written, so the two locks are never held at once
         bs_shown, bs_keep = brainstorm_turn_end(state, c, reply, run.get("seenHash"))
         folder = brainstorm_dir(bs_on.get("name", ""))
-        bs_on = {**bs_on, "seenHash": brainstorm.text_hash(brainstorm.read_text(folder, bs_on["section"])) if folder else None}
+        bs_data = brainstorm.load(folder) if folder else None
+        bs_part = brainstorm.part(bs_data, bs_on["section"]) if bs_data else None
+        bs_on = {**bs_on, "seenHash": brainstorm.text_hash(brainstorm.read_text(folder, bs_on["section"])) if folder else None,
+                 "seenDismissed": list(bs_part.get("dismissed", [])) if bs_part else []}
 
     def keep(c):
         if bs_on:

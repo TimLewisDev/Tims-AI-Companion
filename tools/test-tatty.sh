@@ -5612,6 +5612,23 @@ hasnt "nor the text fence" "$T/f" "~~~~"
 [ "$(bcode /api/brainstorm '{"name":"Craft","action":"add","value":"Collecting"}')" = 200 ] && [ "$(pick "$T/bj" "d['section']")" = collecting ] && ok "a section added by hand" || bad "a section added by hand" "$(head -c 300 "$T/bj")"
 [ "$(bcode /api/brainstorm '{"name":"Craft","action":"reorder","value":["collecting","queue"]}')" = 200 ] && [ "$(pick "$T/bj" "d['brainstorm']['order']")" = "['collecting', 'queue']" ] && ok "reordered" || bad "reordered" "$(head -c 300 "$T/bj")"
 [ "$(bcode /api/brainstorm '{"name":"Craft","action":"reorder","value":["queue"]}')" = 400 ] && ok "an order that leaves one out is refused" || bad "an order that leaves one out is refused"
+# an open question set aside as not helpful: it leaves the list, stays out of it, and the session is told
+[ "$(bcode /api/brainstorm '{"name":"Craft","action":"dismiss","section":"overview","value":"Not a question here"}')" = 400 ] && ok "only an open question can be set aside" || bad "only an open question can be set aside" "$(cat "$T/bj")"
+[ "$(bcode /api/brainstorm '{"name":"Craft","action":"dismiss","section":"overview","value":"VIP slots?"}')" = 200 ] &&
+	[ "$(pick "$T/bj" "(d['brainstorm']['parts']['overview']['open'], d['brainstorm']['parts']['overview']['dismissed'])")" = "([], ['VIP slots?'])" ] &&
+	ok "a question set aside leaves the list" || bad "a question set aside leaves the list" "$(head -c 400 "$T/bj")"
+bs_reply "$(printf '%s\n' 'Noted.' '' '```tatty-brainstorm' '{"section": "overview", "summary": "Queue crafts and come back later.", "open": ["vip slots", "Who owns gem prices?"]}' '```')"
+bs_turn "$B0" 2 "go on" && ok "the next turn of its session" || bad "the next turn of its session"
+has "is told it was set aside" "$T/chat.prompt" "set these open questions aside as not helpful"
+has "and which" "$T/chat.prompt" "- VIP slots?"
+bsget
+[ "$(pick "$T/bv" "d['parts']['overview']['open']")" = "['Who owns gem prices?']" ] && ok "listed again, it stays out" || bad "listed again, it stays out" "$(pick "$T/bv" "d['parts']['overview']")"
+bs_reply "$(printf '%s\n' 'Ok.' '' '```tatty-brainstorm' '{"section": "overview", "summary": "Queue crafts and come back later."}' '```')"
+bs_turn "$B0" 3 "and then" && hasnt "told only once" "$T/chat.prompt" "set these open questions aside" || bad "told only once"
+bcode /api/brainstorm/session '{"name":"Craft","section":"overview","new":true}' >/dev/null
+B0N=$(pick "$T/bj" "d['chat']['id']")
+bs_reply "$(printf '%s\n' 'Hello again.' '' '```tatty-brainstorm' '{"section": "overview", "summary": "Queue crafts and come back later."}' '```')"
+bs_turn "$B0N" 1 "where were we" && has "a new session's facts list what was set aside" "$T/chat.prompt" "set aside: VIP slots?" || bad "a new session's facts list what was set aside" "$(head -c 600 "$T/chat.prompt")"
 # a section's session: a question, then the text after a yes
 bcode /api/brainstorm/session '{"name":"Craft","section":"queue"}' >/dev/null
 S1=$(pick "$T/bj" "d['chat']['id']")

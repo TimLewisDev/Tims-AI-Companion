@@ -13,13 +13,14 @@ One folder per brainstorm, <root>/brainstorms/<name>/:
 brainstorm.json:
 
     {"version": 1, "title", "rev", "created",
-     "overview": {"summary", "open": [...], "rev", "hash", "updated", "by", "changed": [...]},
+     "overview": {"summary", "open": [...], "dismissed": [...], "rev", "hash", "updated", "by", "changed": [...]},
      "order": ["<id>", ...],
      "sections": {"<id>": {"title", "status": proposed|idea|drafting|agreed, "summary", "open": [...],
                            "rev", "hash", "updated", "by": tatty|you, "changed": [...]}},
      "sources": [{"file", "from": file|document, "name"}],
      "exports": [{"doc", "updated", "rev", "at"}]}
 
+`dismissed` is the open questions the person set aside as not helpful: they leave `open` and stay out of it.
 `changed` is the paragraphs (as written) that Tatty's last rewrite added or changed, so the page can mark
 them; it is cleared when the person edits the text. A planning session's reply ends with a JSON block
 
@@ -62,6 +63,7 @@ MAX_OPEN, OPEN_CAP = 12, 160
 SUMMARY_CAP, TITLE_CAP = 240, 60
 MAX_PICKS, PICK_CAP = 4, 60
 MAX_CHANGED = 40
+MAX_DISMISSED = 40
 HISTORY_KEEP = 20
 
 
@@ -92,7 +94,12 @@ def sessions_path(folder):
 
 
 def blank_part():
-    return {"summary": "", "open": [], "rev": 0, "hash": "", "updated": 0, "by": "", "changed": []}
+    return {"summary": "", "open": [], "dismissed": [], "rev": 0, "hash": "", "updated": 0, "by": "", "changed": []}
+
+
+def same_question(a, b):
+    norm = lambda q: " ".join(str(q).lower().split()).rstrip("?. ")
+    return norm(a) == norm(b)
 
 
 def blank(title):
@@ -332,9 +339,12 @@ def apply(folder, session, block, text, seen_hash=None):
         if "summary" in block and block["summary"] != p["summary"]:
             p["summary"] = block["summary"]
             said["what"].append("summary")
-        if "open" in block and block["open"] != p["open"]:
-            p["open"] = block["open"]
-            said["what"].append("questions")
+        if "open" in block:
+            # a question the person set aside as not helpful stays out, even when the session lists it again
+            kept = [q for q in block["open"] if not any(same_question(q, d) for d in p["dismissed"])]
+            if kept != p["open"]:
+                p["open"] = kept
+                said["what"].append("questions")
         if "status" in block and session != OVERVIEW and p.get("status") != block["status"]:
             p["status"] = block["status"]
             said["what"].append("status")
@@ -393,9 +403,19 @@ def add_section(folder, title, summary=""):
 
 def section_op(folder, op, sid, value=None):
     """accept (keep a proposed section), reject / remove (drop it; its text goes to the history),
-    rename, status, reorder (value: the full order), undo (the text back to its previous version)."""
+    rename, status, reorder (value: the full order), undo (the text back to its previous version),
+    dismiss (value: an open question, set aside as not helpful: it leaves the list and stays out of it)."""
     def how(data):
-        if op == "reorder":
+        if op == "dismiss":
+            p = part(data, sid)
+            if p is None:
+                raise BrainstormError(f"no section {sid}")
+            q = one_line(value, OPEN_CAP)
+            if not any(same_question(q, x) for x in p["open"]):
+                raise BrainstormError("that question isn't open on this part")
+            p["open"] = [x for x in p["open"] if not same_question(q, x)]
+            p["dismissed"] = ([x for x in p["dismissed"] if not same_question(q, x)] + [q])[-MAX_DISMISSED:]
+        elif op == "reorder":
             order = [s for s in value or [] if s in data["sections"]]
             if sorted(order) != sorted(data["sections"]):
                 raise BrainstormError("the order must name every section once")
