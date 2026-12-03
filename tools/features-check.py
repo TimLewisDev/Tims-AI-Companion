@@ -3337,6 +3337,27 @@ def brainstorm_steps(p, res):
     ck["in three panes: the parts, a preview, the whole feature's session"] = p.js("!!document.querySelector('.bs-three .bs-rail') && !!document.querySelector('.bs-three .bs-mid .bs-preview') && !!document.querySelector('.bs-three .bs-chat .chat')")
     ck["the Overview is picked, with nothing written yet"] = p.js("document.querySelector('.bs-item.on').dataset.part === 'overview' && !!document.querySelector('.bs-preview .bs-empty')")
 
+    # the planning session's width: dragged wider by the divider on its left edge, kept, and reset by a double-click
+    chat_w = "Math.round(document.querySelector('.bs-three .bs-chat').getBoundingClientRect().width)"
+    p.js("localStorage.removeItem('tt-bs-chat-w'); 1")
+    w0 = p.js(chat_w)
+    x, y = where(".bs-three .bs-div")
+    drag(p, x, y, x - 300, y)
+    time.sleep(0.3)
+    w1 = p.js(chat_w)
+    ck["dragging the divider gives the session more of the page"] = abs(w1 - (w0 + 300)) <= 8
+    ck["and the width is kept"] = abs(int(p.js("localStorage.getItem('tt-bs-chat-w') || 0")) - w1) <= 8
+    x, y = where(".bs-three .bs-div")
+    drag(p, x, y, 40, y)
+    time.sleep(0.3)
+    ck["but never so wide the text has no room"] = p.js("document.querySelector('.bs-three .bs-mid').getBoundingClientRect().width >= 295")
+    p.js("(() => { const d = document.querySelector('.bs-three .bs-div'); d.focus(); d.dispatchEvent(new KeyboardEvent('keydown', {key: 'End', bubbles: true})); return 1; })()")
+    time.sleep(0.2)
+    ck["the arrow and End keys move it too"] = abs(p.js(chat_w) - 300) <= 4
+    p.js("document.querySelector('.bs-three .bs-div').dispatchEvent(new MouseEvent('dblclick', {bubbles: true})); 1")
+    time.sleep(0.3)
+    ck["a double-click puts it back"] = abs(p.js(chat_w) - w0) <= 4 and not p.js("localStorage.getItem('tt-bs-chat-w')")
+
     # the whole feature's session: Start, the playback, Yes
     press("#bs-start")
     ck["Start sends the first message, and the playback comes back with quick picks"] = wait(p, has_pick("Mostly"), 120)

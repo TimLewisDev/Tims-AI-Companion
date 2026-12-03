@@ -359,6 +359,54 @@ const { renderBrainstorms, renderBrainstorm } = (() => {
     return view;
   }
 
+  // The divider on the planning session's left edge: drag it to give the session more of the page (or less), the arrow
+  // keys move it, a double-click puts it back. The width is the person's, kept in localStorage for both pages, and
+  // set through the grid's --bs-chat-w (the CSS keeps it between 300px and what leaves the text room).
+  const BS_CHAT_W = "tt-bs-chat-w", BS_CHAT_DEFAULT = 380;
+  function chatDivider(three) {
+    const setW = (w, keep) => {
+      // (at most what leaves the middle 300px, after the rail and the divider itself)
+      const most = Math.max(300, three.clientWidth - (three.firstChild ? three.firstChild.offsetWidth : 0) - d.offsetWidth - 300);
+      w = Math.round(Math.min(most, Math.max(300, w)));
+      three.style.setProperty("--bs-chat-w", w + "px"); // (through the CSSOM: the CSP refuses inline styles)
+      d.setAttribute("aria-valuenow", String(w));
+      if (keep) localStorage.setItem(BS_CHAT_W, String(w));
+      return w;
+    };
+    const d = el("div", { class: "bs-div", role: "separator", "aria-orientation": "vertical", tabindex: "0",
+      "aria-label": "Resize the planning session", title: "Drag to resize the planning session · double-click to reset" });
+    const saved = parseInt(localStorage.getItem(BS_CHAT_W) || "", 10);
+    if (saved > 0) three.style.setProperty("--bs-chat-w", saved + "px");
+    let dragging = false;
+    const widthAt = e => three.getBoundingClientRect().right - e.clientX;
+    d.addEventListener("pointerdown", e => {
+      if (e.button !== 0) return;
+      dragging = true;
+      d.setPointerCapture(e.pointerId);
+      three.classList.add("bs-dragging");
+      e.preventDefault();
+    });
+    d.addEventListener("pointermove", e => { if (dragging) setW(widthAt(e), false); });
+    const stop = (e, keep) => {
+      if (!dragging) return;
+      dragging = false;
+      three.classList.remove("bs-dragging");
+      if (keep) setW(widthAt(e), true);
+    };
+    d.addEventListener("pointerup", e => stop(e, true));
+    d.addEventListener("pointercancel", e => stop(e, false));
+    d.addEventListener("dblclick", () => { localStorage.removeItem(BS_CHAT_W); three.style.removeProperty("--bs-chat-w"); });
+    d.addEventListener("keydown", e => {
+      const now = chatSlotWidth(three);
+      const moves = { ArrowLeft: now + 40, ArrowRight: now - 40, Home: 10000, End: 300 };
+      if (!(e.key in moves)) return;
+      e.preventDefault();
+      setW(moves[e.key], true);
+    });
+    return d;
+  }
+  const chatSlotWidth = three => (three.lastChild && three.lastChild.offsetWidth) || BS_CHAT_DEFAULT;
+
   // ----------------------------------------------------------- one brainstorm
 
   async function renderBrainstorm(box, name, section) {
@@ -377,7 +425,9 @@ const { renderBrainstorms, renderBrainstorm } = (() => {
     const rail = el("nav", { class: "bs-rail", "aria-label": "The feature's parts" });
     const mid = el("div", { class: "bs-mid" });
     const chatSlot = el("div", { class: "bs-chat" });
-    box.replaceChildren(el("div", { class: "bs-page" }, bar, note, el("div", { class: "bs-three" + (section ? " bs-section" : "") }, rail, mid, chatSlot)));
+    const three = el("div", { class: "bs-three" + (section ? " bs-section" : "") });
+    three.append(rail, mid, chatDivider(three), chatSlot);
+    box.replaceChildren(el("div", { class: "bs-page" }, bar, note, three));
     let pad = null, padKey = "";
 
     const paintBar = () => bar.replaceChildren(section ? sectionBar() : featureBar(B, () => exportIt(B, say)));

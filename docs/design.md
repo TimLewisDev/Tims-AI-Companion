@@ -1861,6 +1861,9 @@ unchanged greyed.
   questions, its text; Keep/Drop on a proposal; Open the planning session) and the whole feature's session. A section's
   page is the contents rail, its text (the summary box over `makeNotepad`, read-only while its session answers, the
   paragraphs Tatty's last rewrite changed marked through `marks`, Undo last change) and its planning session.
+  The planning session's width is the person's: the divider on its left edge drags (arrow keys, Home and End move it,
+  a double-click puts it back), kept in `localStorage` `tt-bs-chat-w` for both pages and set through the grid's
+  `--bs-chat-w`; the CSS keeps it between 300px and what leaves the middle 300px.
 - **Planning sessions** are chats of kind `brainstorm` (see "Chats": headless, read-only, one turn at a time), working in
   the brainstorm's folder, with no tab; `brainstorm_session` reopens a part's open one (like `mrs_chat`), New session
   closes it and starts another. The model is `brainstormModel` (`claude:sonnet`). The prompt starts `/tatty:brainstorm`

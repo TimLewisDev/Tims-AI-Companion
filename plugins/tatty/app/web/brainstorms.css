@@ -46,8 +46,15 @@ button.linkish { border: 0; background: none; padding: 0; color: var(--accent); 
 .bs-note-line { padding: 6px 18px; background: var(--accent-soft); border-bottom: 1px solid var(--line); }
 .bs-note-line.bad { color: var(--bad); }
 .bs-note-line[hidden] { display: none; }
-.bs-three { flex: 1; min-height: 0; display: grid; grid-template-columns: minmax(220px, 290px) minmax(0, 1fr) minmax(320px, 380px); }
-.bs-three.bs-section { grid-template-columns: minmax(190px, 240px) minmax(0, 1fr) minmax(320px, 380px); }
+/* the planning session's width is the person's (--bs-chat-w, set by dragging the divider, brainstorms.js), kept
+   between 300px and what leaves the middle 300px */
+.bs-three { --bs-chat: max(300px, min(var(--bs-chat-w, 380px), calc(100% - 596px)));
+  flex: 1; min-height: 0; display: grid; grid-template-columns: minmax(220px, 290px) minmax(0, 1fr) 6px var(--bs-chat); }
+.bs-three.bs-section { --bs-chat: max(300px, min(var(--bs-chat-w, 380px), calc(100% - 546px)));
+  grid-template-columns: minmax(190px, 240px) minmax(0, 1fr) 6px var(--bs-chat); }
+.bs-div { cursor: col-resize; background: var(--line); touch-action: none; }
+.bs-div:hover, .bs-div:focus-visible, .bs-dragging .bs-div { background: var(--accent); outline: none; }
+.bs-dragging { user-select: none; cursor: col-resize; }
 
 /* the rail */
 .bs-rail { border-right: 1px solid var(--line); overflow: auto; padding: 10px 10px 16px; background: var(--panel); display: flex; flex-direction: column; gap: 3px; }
@@ -87,7 +94,7 @@ button.linkish { border: 0; background: none; padding: 0; color: var(--accent); 
 .bs-textpage > .np { flex: 1; min-height: 320px; }
 
 /* the planning session */
-.bs-chat { border-left: 1px solid var(--line); min-width: 0; min-height: 0; display: flex; flex-direction: column; background: var(--panel); }
+.bs-chat { min-width: 0; min-height: 0; display: flex; flex-direction: column; background: var(--panel); }
 .bs-chat-head { display: flex; align-items: center; gap: 8px; padding: 8px 12px; border-bottom: 1px solid var(--line); font-size: 13px; }
 .bs-chat-head .spacer { flex: 1; }
 .bs-chat-head button { font-size: 12px; padding: 2px 8px; }
