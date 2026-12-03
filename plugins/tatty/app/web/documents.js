@@ -175,20 +175,22 @@ const { renderDocuments, renderDocument } = (() => {
     function featureForm(msg) {
       const title = el("input", { id: "doc-feature-title", "aria-label": "The feature's title" });
       title.value = S.D.name;
+      const number = el("input", { id: "doc-feature-number", "aria-label": "The task number (optional)", placeholder: "Task number, e.g. ELE-4234 (blank = next ID)" });
+      api("/api/features").then(d => { if (d && d.nextId) number.placeholder = `Task number, e.g. ELE-4234 (blank = ${d.nextId})`; }).catch(() => {});
       const go = el("button", { type: "submit", class: "primary", id: "doc-feature-go" }, "Make the feature");
       return el("form", { class: "card new-feature", id: "doc-feature-form", onsubmit: async e => {
         e.preventDefault();
         go.disabled = true;
         try {
           await pad.flush();
-          const r = await api("/api/documents/to-feature", { name, title: title.value, client: me });
+          const r = await api("/api/documents/to-feature", { name, title: title.value, number: number.value.trim(), client: me });
           closeSidePanel();
           location.hash = featureHref(r.feature);
         } catch (err) { msg.textContent = String(err.message || err); go.disabled = false; }
       } },
         el("strong", {}, "Take to a feature"),
-        el("div", { class: "row" }, title), el("div", { class: "row" }, go),
-        el("p", { class: "dim small" }, "Makes a new feature (the next ID of this project) and copies the document into it as its Ticket. ",
+        el("div", { class: "row" }, title), el("div", { class: "row" }, number), el("div", { class: "row" }, go),
+        el("p", { class: "dim small" }, "Makes a new feature (named by the task number, or the next ID of this project) and copies the document into it as its Ticket. ",
           "The document here stays as it is. Nothing is started: the feature's page offers Start Workflow."));
     }
     function storiesForm(msg) {

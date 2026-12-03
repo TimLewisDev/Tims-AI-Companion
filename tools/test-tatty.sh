@@ -4317,6 +4317,13 @@ get "/api/document?name=Bag" >"$T/j"
 get /api/events >"$T/ev"
 [ "$(pick "$T/ev" "any(e.get('type') == 'document' and e.get('what') == 'links' for e in d)")" = True ] && ok "to feature: other windows are told" || bad "to feature: other windows are told"
 rm -rf "$FD"
+# a task number typed on the form names the feature (upper-cased); a bad one, or a taken one, is refused and leaves nothing
+[ "$(dcode /api/documents/to-feature '{"name":"Bag","title":"Bag pickup","number":"ele-4234"}')" = 200 ] && ok "to feature: a typed task number is taken" || bad "to feature: a typed task number is taken" "$(cat "$T/dj")"
+[ "$(pick "$T/dj" "d['feature']")" = "ELE-4234" ] && ok "to feature: the feature is named by it, upper-cased" || bad "to feature: the feature is named by it" "$(cat "$T/dj")"
+has "to feature: its Ticket heading carries the number" "$FX/features/ELE-4234/ELE-4234 - Ticket.md" "# ELE-4234: Bag pickup"
+[ "$(dcode /api/documents/to-feature '{"name":"Bag","number":"ELE-4234"}')" = 409 ] && ok "to feature: a number already used is refused" || bad "to feature: a number already used is refused" "$(cat "$T/dj")"
+[ "$(dcode /api/documents/to-feature '{"name":"Bag","number":"not a number"}')" = 400 ] && ok "to feature: a malformed number is refused" || bad "to feature: a malformed number is refused" "$(cat "$T/dj")"
+rm -rf "$FX/features/ELE-4234"
 STORIES_SH=""
 for c in "$TATTY_TOOLBOX/plugins/design" "$TATTY_TOOLBOX/../design"; do
 	[ -f "$c/skills/tt-user-stories/scripts/stories.sh" ] && { STORIES_SH="$c/skills/tt-user-stories/scripts/stories.sh"; break; }
@@ -5462,6 +5469,8 @@ get "/api/chat?id=$I1" >"$T/c"
 get "/api/intake/branch?project=$(qs "$IR")&title=Retry%20button" >"$T/c"
 case "$(pick "$T/c" "d['branch']")" in feature/*-[0-9][0-9][0-9][0-9]-retry-button) ok "the card proposes a branch: the ID and the title's words" ;; *) bad "the card proposes a branch: the ID and the title's words" "$(head -c 300 "$T/c")" ;; esac
 [ "$(pick "$T/c" "d['base']")" = main ] && ok "from the branch the repo is on" || bad "from the branch the repo is on"
+get "/api/intake/branch?project=$(qs "$IR")&title=Retry%20button&name=ELE-4234" >"$T/c"
+[ "$(pick "$T/c" "d['branch']")" = "feature/ELE-4234-retry-button" ] && ok "a typed feature ID names the proposed branch" || bad "a typed feature ID names the proposed branch" "$(head -c 300 "$T/c")"
 get "/api/intake/branch?project=$(qs "$T")&title=x" >"$T/c"
 [ "$(pick "$T/c" "d['repo']")" = "" ] && ok "no repository, no branch to propose" || bad "no repository, no branch to propose" "$(head -c 300 "$T/c")"
 # confirming the card

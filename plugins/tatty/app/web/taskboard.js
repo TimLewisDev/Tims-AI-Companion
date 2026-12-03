@@ -574,27 +574,42 @@ function makeTaskBoard(o) {
       poolNote.textContent = ch.has ? `${ch.free} of ${ch.total} slots free.` + (ch.free === 0 ? " Start needs a free slot: add one on the Worktrees page." : "") : "";
       if (!touched) own.checked = !!ch.has;
     };
+    // The branch's name: proposed from the feature folder (a task number or Jira key becomes the branch's ID) and the title's
+    // first words, editable until the workflow starts (a repo may need a certain form). Only an edited name is sent.
+    const branchBox = el("input", { id: o.item + "-branch", class: "branch-name", size: 36, "aria-label": "branch name", title: "The new branch's name; blank = proposed by Tatty" });
+    let branchEdited = false, branchSeq = 0, branchTimer = 0;
+    branchBox.addEventListener("input", () => { branchEdited = true; });
+    const proposeBranch = async () => {
+      const seq = ++branchSeq;
+      if (!project) { if (!branchEdited) branchBox.value = ""; return; }
+      try {
+        const b = await api("/api/intake/branch?project=" + encodeURIComponent(project) + (workdir ? "&workdir=" + encodeURIComponent(workdir) : "")
+          + "&name=" + encodeURIComponent(name.value.trim()) + "&title=" + encodeURIComponent(c.label || ""));
+        if (seq === branchSeq && !branchEdited) branchBox.value = b.branch || "";
+      } catch { /* the server says so at Start */ }
+    };
     const drawWhere = () => {
       where.replaceChildren(project ? copyable(project) : el("strong", { class: "st missing" }, "no project chosen yet"));
       whereWork.replaceChildren(workdir ? copyable(workdir) : el("span", { class: "dim" }, "the project itself"));
       go.disabled = goLite.disabled = !project || !name.value.trim();
     };
+    const redrawBranch = () => { clearTimeout(branchTimer); branchTimer = setTimeout(proposeBranch, 300); };
     const choose = el("button", { type: "button", onclick: async () => {
-      try { const p = await pickFolder(`Choose the project (repo) for ${c.id}`, project); if (p) { project = p; drawWhere(); loadPool(); } }
+      try { const p = await pickFolder(`Choose the project (repo) for ${c.id}`, project); if (p) { project = p; drawWhere(); loadPool(); proposeBranch(); } }
       catch (e) { alert(e.message || e); }
     } }, "Choose…");
     const chooseWork = el("button", { type: "button", id: o.item + "-workdir", onclick: async () => {
-      try { const p = await pickFolder(`Choose the folder ${c.id} is worked on in`, workdir || project); if (p) { workdir = p; drawWhere(); loadPool(); } }
+      try { const p = await pickFolder(`Choose the folder ${c.id} is worked on in`, workdir || project); if (p) { workdir = p; drawWhere(); loadPool(); proposeBranch(); } }
       catch (e) { alert(e.message || e); }
     } }, "Choose…");
-    const clearWork = el("button", { type: "button", onclick: () => { workdir = ""; drawWhere(); loadPool(); } }, "Clear");
-    name.addEventListener("input", drawWhere);
+    const clearWork = el("button", { type: "button", onclick: () => { workdir = ""; drawWhere(); loadPool(); proposeBranch(); } }, "Clear");
+    name.addEventListener("input", () => { drawWhere(); redrawBranch(); });
     const begin = mode => async () => {
       go.disabled = goLite.disabled = true;
       result.replaceChildren(el("span", { class: "dim small" }, "Making the feature and opening a session…"));
       tell("allow-foreground");
       try {
-        const r = await c.send({ id: c.id, project, workdir, mode, feature: name.value.trim(), ...(own.checked ? { isolate: true, ...(slotSel.value && !slotRow.hidden ? { slot: slotSel.value } : {}) } : {}), ...picker.fields() });
+        const r = await c.send({ id: c.id, project, workdir, mode, feature: name.value.trim(), ...(branchEdited && branchBox.value.trim() ? { branchName: branchBox.value.trim() } : {}), ...(own.checked ? { isolate: true, ...(slotSel.value && !slotRow.hidden ? { slot: slotSel.value } : {}) } : {}), ...picker.fields() });
         if (r.ok) {
           c.close(true);
           location.hash = featureHref(r.feature); // its page shows the session as it runs
@@ -612,9 +627,12 @@ function makeTaskBoard(o) {
     goLite.addEventListener("click", begin("lite"));
     drawWhere();
     loadPool();
+    proposeBranch();
     return el("div", { class: "start-panel" },
       el("div", { class: "start-title" }, `Start a workflow from this ${o.noun}`),
       el("label", { class: "jname" }, el("span", { class: "dim small" }, "Feature folder"), name),
+      el("div", { class: "small dim" }, "A task number or Jira key here (ELE-4234) names the feature and its branch."),
+      el("label", { class: "jname" }, el("span", { class: "dim small" }, "Branch name"), branchBox),
       el("div", { class: "project-line small" }, "Linked project (the session runs here) ", where, " ", choose),
       el("div", { class: "project-line small" }, "Works in ", whereWork, " ", chooseWork, " ", clearWork),
       el("div", { class: "own-worktree small" }, el("label", {}, own, " Own worktree (a branch in a free slot of the worktree pool, so other workflows can run at the same time)"), slotRow),

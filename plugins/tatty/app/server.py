@@ -9215,7 +9215,15 @@ def document_to_feature(state, folder, b):
     if not got["text"].strip():
         return 400, {"error": "Write something in the document first."}
     title = clean_title(b.get("title")) or clean_title(folder.name)
-    code, made = new_numbered_feature(title)
+    number = " ".join(str(b.get("number") or "").split()).upper()
+    if number:  # the person's own task number (ELE-4234) names the feature instead of the next ID
+        if not TASK_ID.match(number):
+            return 400, {"error": "A task number looks like ELE-4234 (letters, a dash, digits)."}
+        if archive_dir(number) is not None:
+            return 409, {"error": f"{number} is already an archived feature."}
+        code, made = new_feature(number, title)
+    else:
+        code, made = new_numbered_feature(title)
     if code != 200:
         return code, made
     feature = feature_dir(made["name"])
@@ -13985,13 +13993,17 @@ def intake_info(state):
             "nextId": next_feature_id(peek=True), "toolbox": toolbox_core() is not None}
 
 
-def intake_branch(project, workdir, title):
+def intake_branch(project, workdir, title, name=""):
     """The branch the card proposes for the task: the repo it would go in, its name (the ID it would get
-    and the title's first words), and the branch the repo is on now (what a new branch starts from)."""
+    and the title's first words), and the branch the repo is on now (what a new branch starts from).
+    `name` is a feature ID the person typed (a task number, a Jira key); blank = the next ID."""
     repo = repo_of(project, workdir)
     if not repo:
         return {"repo": "", "branch": "", "base": ""}
-    return {"repo": repo, "branch": branch_name(repo, next_feature_id(peek=True), title or ""), "base": current_branch(repo) or ""}
+    name = " ".join(str(name or "").split())
+    if not name or NAME_REFUSED.search(name):
+        name = next_feature_id(peek=True)
+    return {"repo": repo, "branch": branch_name(repo, name, title or ""), "base": current_branch(repo) or ""}
 
 
 def intake_ticket_md(name, task, said, work=""):
@@ -14958,7 +14970,7 @@ class Handler(BaseHTTPRequestHandler):
             return self.send(200, intake_info(st))
         if path == "/api/intake/branch":
             project = q.get("project", [""])[0].strip() or intake_project(st)
-            return self.send(200, intake_branch(project, q.get("workdir", [""])[0].strip(), q.get("title", [""])[0]))
+            return self.send(200, intake_branch(project, q.get("workdir", [""])[0].strip(), q.get("title", [""])[0], q.get("name", [""])[0]))
         if path == "/api/compact-chat":
             code, answer = st.compact.get(q.get("project", [""])[0])
             return self.send(code, answer)

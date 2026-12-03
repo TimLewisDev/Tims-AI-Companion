@@ -1337,7 +1337,13 @@ function startPanel(f, row, index, close, begin) {
       for (const n of start && !bases.includes(start) ? [start, ...bases] : bases) base.append(el("option", { value: n }, n));
       base.value = start;
       base.addEventListener("change", () => { wt.base = base.value; });
-      wt.fields = () => (on() ? { isolate: true, ...(base.value ? { base: base.value } : {}), ...(choices.has && slotSel.value ? { slot: slotSel.value } : {}) } : {});
+      // The branch's name, editable until it is made (a repo may need a certain form). Only a name the person typed is sent;
+      // otherwise the server proposes it. A feature that already has a branch shows it as it is.
+      const nameBox = el("input", { id: "branch-name", class: "branch-name", "aria-label": "branch name", title: "The new branch's name", size: 36 });
+      nameBox.value = wt.name !== undefined ? wt.name : (b.newBranch || b.create || "");
+      nameBox.addEventListener("input", () => { wt.name = nameBox.value; });
+      const named = () => (!b.branch && wt.name !== undefined && wt.name.trim() ? { branchName: wt.name.trim() } : {});
+      wt.fields = () => ({ ...(on() ? { isolate: true, ...(base.value ? { base: base.value } : {}), ...(choices.has && slotSel.value ? { slot: slotSel.value } : {}) } : {}), ...named() });
       const detail = el("div", {});
       const paint = () => {
         const shared = b.others.length ? el("div", { class: "st missing" }, `Other workflows have branches in this repo (${b.others.join(", ")}): they share its working tree, so run one at a time.`) : "";
@@ -1350,7 +1356,7 @@ function startPanel(f, row, index, close, begin) {
             try { await api("/api/pool/add", { repo: b.repo }); await showBranch(); } catch (e) { note.textContent = " " + String(e.message || e); addBtn.disabled = false; }
           });
           detail.replaceChildren(
-            el("div", {}, "A ready slot from the worktree pool is taken for a new branch ", code(b.newBranch), " from ", base, ". The repo's own checkout is left as it is."),
+            el("div", {}, "A ready slot from the worktree pool is taken for a new branch ", b.branch ? code(b.newBranch) : nameBox, " from ", base, ". The repo's own checkout is left as it is."),
             el("div", {}, "Slot ", slotSel),
             el("div", { class: pool.free ? "dim" : "st missing" }, `${pool.free} of ${pool.total} slots free.`,
               pool.free === 0 ? " Start needs a free slot: add one" + (pool.canAdd ? "." : ` (the pool is at its most, ${pool.max}: raise max with pool.sh config).`) : pool.free === 1 ? " That is the last free slot: add one before the next Start." : "",
@@ -1363,7 +1369,7 @@ function startPanel(f, row, index, close, begin) {
         } else {
           detail.replaceChildren(b.protected && b.branch ? el("div", { class: "dim" }, `${b.branch} is a shared branch. If the repo can't switch to it (another folder has it checked out), tick Own worktree to give this feature a branch of its own.`) : "", el("span", {},
             b.branch ? ["On branch ", code(b.branch), b.current && b.current !== b.branch ? [" (the repo is on ", code(b.current), ": Tatty switches it)"] : ""]
-              : b.create ? ["A new branch ", code(b.create), " is made in the repo's own checkout from ", code(b.current || "the detached HEAD")]
+              : b.create ? ["A new branch ", nameBox, " is made in the repo's own checkout from ", code(b.current || "the detached HEAD")]
                 : ["Works on the branch the repo is on, ", code(b.current || "(detached HEAD)")]),
             branchPicker(f, b, f.project, showBranch), shared);
         }
