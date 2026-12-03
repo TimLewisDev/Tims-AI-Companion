@@ -1884,7 +1884,14 @@ unchanged greyed.
   on the part's own page, where it is sent once the session is free: `sessionStorage` `tt-bs-send:<name>:<part>`);
   **✕ Not helpful** sets it aside (`dismiss`, no model): it leaves `open` and goes in the part's `dismissed`, which
   the writer keeps out of `open` whatever a session sends, the facts list, and the session's next turn is told of in a
-  `<brainstorm-now>`. An answer being written survives the page drawing again.
+  `<brainstorm-now>`. An answer being written survives the page drawing again. The questions set aside fold under
+  their count (struck through), each with **↺ Restore** (`restore`): it is open again, and the next turn is told.
+- **Each open question is on the part it is about.** A part's list is what still needs settling before it is agreed
+  (Mark agreed asks first when it isn't empty), so a session sends a question about another part in the block's
+  `for` (`{section, question}`: the one thing a session may add to another part), and `route_questions` (run on
+  every write) moves one written the old way, "For <part>: ...", to that part with the prefix taken off. A session is
+  told of questions other sessions found for its part (`seenOpen`), and one that arrives while its turn runs stays even
+  though its answer's list leaves it out.
 - **Renaming:** the ✎ beside a section's name (the section page's bar, the feature page's preview) renames it in place
   (`rename`); the ⋯ panel still has Rename and Remove. A rename box is never drawn over while it is open.
 - **The person's own edits** go through `/api/brainstorm/text` (`pad_write`, a stale stamp is a 409; a save while the

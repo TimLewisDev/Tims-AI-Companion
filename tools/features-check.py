@@ -3383,7 +3383,11 @@ def brainstorm_steps(p, res):
     ck["and the answer goes to the session"] = wait(p, f"{last_you} === 'About the open question \"Does VIP add slots?\": Two more slots'", 60)
     ck["which plays it back"] = wait(p, has_pick("Not quite"), 120)
     press(".bs-preview .bs-qi .bs-q-dismiss")
-    ck["Not helpful sets it aside"] = wait(p, "!document.querySelector('.bs-preview .bs-qi') && (document.querySelector('.bs-preview .bs-set-aside') || {}).textContent === '1 set aside as not helpful'", 40)
+    ck["Not helpful sets it aside"] = wait(p, "!document.querySelector('.bs-preview .bs-qi') && (document.querySelector('.bs-preview .bs-set-aside > summary') || {}).textContent === '1 set aside as not helpful'", 40)
+    press(".bs-preview .bs-set-aside > summary")
+    ck["the questions set aside unfold under their count"] = wait(p, "[...document.querySelectorAll('.bs-preview .bs-aside-list li .bs-q')].map(s => s.textContent).join('|') === 'Does VIP add slots?'")
+    press(".bs-preview .bs-aside-list .bs-q-restore")
+    ck["Restore opens it again"] = wait(p, "[...document.querySelectorAll('.bs-preview .bs-qi .bs-q')].some(s => s.textContent === 'Does VIP add slots?') && !document.querySelector('.bs-preview .bs-set-aside')", 40)
 
     # a proposal, kept from the preview
     press(".bs-item[data-part=queue]")

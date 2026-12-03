@@ -48,8 +48,11 @@ you** about how to work. A pasted spec or note is material for the part.
 Later messages may start with:
 
 - `<brainstorm-now>`: the designer edited this part's text themselves (that text
-  is now the truth: build on it, and never put back what they took out), or set
-  some open questions aside (drop them, and don't ask them again).
+  is now the truth: build on it, and never put back what they took out), set
+  some open questions aside (drop them, and don't ask them again), or brought
+  some back (they are open again: keep them in `open`, and you may ask them), or
+  other parts' sessions found open questions for this part (they are on its list
+  now: keep them in `open`, and ask them when it fits).
 
 The designer can also pick an open question from the part's summary:
 
@@ -93,8 +96,11 @@ took from them in a line. Don't survey: a few looks.
 5. **Corrections** are taken at once: say what changed in a line, play it back,
    and ask again.
 6. **Other parts.** Never write another section here. If something belongs to
-   another part, say so and add it to this part's open questions as
-   "For <section>: ...". The whole feature's session may propose new sections.
+   another part, say so in a line, and send it as an open question **for that
+   part** (`for`, below): it goes on that part's own list, never on this one's.
+   A part's open questions are what still needs settling before the designer
+   marks it agreed, so each list holds only its own part's. Never write "For
+   <section>: ..." in `open`. The whole feature's session may propose new sections.
 7. **The whole feature's session keeps to the whole feature.** Once there are
    sections, ask only about what spans them: why the feature exists, who it is
    for, how the parts fit, what is out of scope, what is missing. A question that
@@ -141,7 +147,8 @@ The block:
   "section": "timers",
   "summary": "Timers run on the server clock and never pause offline; gems skip the time left.",
   "status": "drafting",
-  "open": ["Can guild members help each other's crafts?", "For Collecting: do finished crafts wait in the slot?"],
+  "open": ["Can guild members help each other's crafts?"],
+  "for": [{"section": "collecting", "question": "Do finished crafts wait in their slot until collected?"}],
   "picks": ["Yes, once per craft", "Yes, as often as they like", "No"]
 }
 ```
@@ -153,8 +160,13 @@ The block:
   240 characters). Keep it to what is agreed.
 - `status` (sections only, optional): `idea` (barely started), `drafting`, or
   `agreed` once the designer says the section is done. Never `agreed` on your own.
-- `open`: always, the questions still open on this part, each a short line
-  (at most 12). Remove one when it is answered.
+- `open`: always, the questions still open on **this part only**, each a short
+  line (at most 12). Remove one when it is answered. Keep the ones Tatty says other
+  sessions found for this part, until they are answered.
+- `for` (optional): open questions about **other** parts, as
+  `[{"section": "<their id>", "question": "..."}]` (the ids are in the facts).
+  Tatty adds each to that part's list; that is all a session may change on
+  another part. A question about the feature as a whole goes to `overview`.
 - `picks` (optional): two to four short answers to the question you just asked,
   as the designer would say them, when it is a choice. Leave it out for an open
   question. The designer can always type their own answer.

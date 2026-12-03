@@ -126,7 +126,8 @@ Tatty is for when you'd rather see it laid out, and be told when it needs you.
 - Brainstorm a feature with Tatty, a section at a time: it asks about it in plain
   words, plays back what it understood, and writes each section up once you say
   yes. Rename sections in place, and dive into, answer or set aside each open
-  question. Export the lot as one feature design document.
+  question (and bring back one you set aside). Each section's open questions are its
+  own. Export the lot as one feature design document.
 - Turn a design document into user stories, laid out as sticky notes you can
   rearrange, group, accept, reject or ask to have rewritten.
 - Whiteboards for planning on their own, or beside a feature's documents, with

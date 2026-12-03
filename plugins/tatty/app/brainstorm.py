@@ -20,13 +20,14 @@ brainstorm.json:
      "sources": [{"file", "from": file|document, "name"}],
      "exports": [{"doc", "updated", "rev", "at"}]}
 
-`dismissed` is the open questions the person set aside as not helpful: they leave `open` and stay out of it.
+`dismissed` is the open questions the person set aside as not helpful: they leave `open` and stay out of it until
+the person restores one.
 `changed` is the paragraphs (as written) that Tatty's last rewrite added or changed, so the page can mark
 them; it is cleared when the person edits the text. A planning session's reply ends with a JSON block
 
     ```tatty-brainstorm
     {"section": "<id>|overview", "summary": "...", "status": "...", "open": [...], "picks": [...],
-     "propose": [{"id", "title", "summary"}]}
+     "propose": [{"id", "title", "summary"}], "for": [{"section": "<id or title>", "question": "..."}]}
     ```
 
 and, only once the person has agreed, the section's whole new text in a fence of four (or more) tildes:
@@ -36,7 +37,8 @@ and, only once the person has agreed, the section's whole new text in a fence of
     ~~~~
 
 The server applies them through `apply`; nothing else here is touched by a model. A section's session
-writes only that section; the whole feature's session writes the Overview and may propose sections. The
+writes only that section, except that `for` adds open questions to the parts they are about (every open question
+lives on its own part's list: `route_questions` moves one written as "For <part>: ..." there too); the whole feature's session writes the Overview and may propose sections. The
 command line (`brainstorm.sh check|apply|render|undo ...`) is for tests and people.
 """
 import difflib
@@ -102,6 +104,53 @@ def same_question(a, b):
     return norm(a) == norm(b)
 
 
+# "For Guild help: who can help?" written in one part's list is about another part (the way the skill used to file them)
+FOR_PART = re.compile(r"^\s*for\s+(?:the\s+)?(.+?)\s*:\s*(.+?)\s*$", re.I | re.S)
+
+
+def part_named(data, name):
+    """The part a name means: a section's id or title (any case), or the Overview; None when it is none of them."""
+    want = " ".join(str(name or "").lower().split())
+    if want in (OVERVIEW, "the overview", "the whole feature", "whole feature"):
+        return OVERVIEW
+    for sid, s in data["sections"].items():
+        if want in (sid, " ".join(s["title"].lower().split())):
+            return sid
+    return None
+
+
+def add_question(data, sid, q):
+    """An open question added to a part (from another part's session): True when it was added (not there already,
+    not set aside, and the part has room)."""
+    p = part(data, sid)
+    q = one_line(q, OPEN_CAP)
+    if p is None or not q or len(p["open"]) >= MAX_OPEN:
+        return False
+    if any(same_question(q, x) for x in p["open"] + p["dismissed"]):
+        return False
+    p["open"].append(q)
+    return True
+
+
+def route_questions(data):
+    """Every open question on the part it is about: one written as "For <part>: ..." on another part's list moves to
+    that part's (its prefix taken off). The page shows a part only its own questions, so what still needs settling
+    before a section is agreed is that section's list. Run on every write, so older brainstorms are put right too."""
+    for sid in [OVERVIEW, *data["order"]]:
+        p = part(data, sid)
+        keep = []
+        for q in p["open"]:
+            m = FOR_PART.match(q)
+            to = part_named(data, m.group(1)) if m else None
+            if to is None:
+                keep.append(q)
+            elif to == sid:
+                keep.append(one_line(m.group(2), OPEN_CAP))  # its own name in front: only the prefix goes
+            elif not add_question(data, to, m.group(2)) and part(data, to) and len(part(data, to)["open"]) >= MAX_OPEN:
+                keep.append(q)  # no room there: it stays where it was rather than be lost
+        p["open"] = keep
+
+
 def blank(title):
     return {"version": 1, "title": title, "rev": 0, "created": time.time(), "overview": blank_part(),
             "order": [], "sections": {}, "sources": [], "exports": []}
@@ -140,6 +189,7 @@ def change(folder, how):
         if data is None:
             raise BrainstormError(f"no brainstorm in {folder}")
         got = how(data)
+        route_questions(data)
         save(folder, data)
         return got
 
@@ -256,6 +306,11 @@ def clean(block):
             props.append({"id": str(p.get("id") or "").strip().lower(), "title": one_line(p.get("title"), TITLE_CAP),
                           "summary": one_line(p.get("summary"), SUMMARY_CAP)})
     out["propose"] = props[:MAX_SECTIONS]
+    elsewhere = []  # questions this session found that are about other parts
+    for f in block.get("for") or [] if isinstance(block.get("for"), list) else []:
+        if isinstance(f, dict) and str(f.get("section") or "").strip() and one_line(f.get("question"), OPEN_CAP):
+            elsewhere.append({"section": str(f["section"]).strip(), "question": one_line(f["question"], OPEN_CAP)})
+    out["for"] = elsewhere[:MAX_OPEN]
     return out
 
 
@@ -312,11 +367,13 @@ def changed(old, new):
     return got[:MAX_CHANGED]
 
 
-def apply(folder, session, block, text, seen_hash=None):
+def apply(folder, session, block, text, seen_hash=None, seen_open=None):
     """Apply a planning session's reply (a cleaned block, and the section's new text or None) for the
     session's own part (a section id, or "overview"): what happened,
     {what: [...], section, rev, picks, error}. `seen_hash` is the text's hash when the turn started:
-    a text changed since then (the person edited it) is not overwritten."""
+    a text changed since then (the person edited it) is not overwritten. `seen_open` is the part's open questions
+    as the session knew them: one that has arrived since (from another part's session) stays, though the session's
+    list leaves it out, since it couldn't have known of it."""
     block = clean(block or {})
     said = {"what": [], "section": session, "picks": block["picks"], "error": "", "rev": 0}
 
@@ -342,6 +399,9 @@ def apply(folder, session, block, text, seen_hash=None):
         if "open" in block:
             # a question the person set aside as not helpful stays out, even when the session lists it again
             kept = [q for q in block["open"] if not any(same_question(q, d) for d in p["dismissed"])]
+            if seen_open is not None:
+                kept += [q for q in p["open"] if not any(same_question(q, s) for s in seen_open)
+                         and not any(same_question(q, k) for k in kept)]
             if kept != p["open"]:
                 p["open"] = kept
                 said["what"].append("questions")
@@ -362,6 +422,14 @@ def apply(folder, session, block, text, seen_hash=None):
                     said["what"].append("text")
                     if session != OVERVIEW and p.get("status") in ("idea", "proposed"):
                         p["status"] = "drafting"
+        if block["for"]:  # the one thing a session may add to another part: an open question about it
+            sent = 0
+            for f in block["for"]:
+                to = part_named(data, f["section"])
+                if to is not None and add_question(data, to, f["question"]):
+                    sent += to != session
+            if sent:
+                said["what"].append(f"{sent} question{'s' if sent > 1 else ''} for other sections")
         if block["propose"] and session == OVERVIEW:
             added = 0
             for prop in block["propose"]:
@@ -404,7 +472,8 @@ def add_section(folder, title, summary=""):
 def section_op(folder, op, sid, value=None):
     """accept (keep a proposed section), reject / remove (drop it; its text goes to the history),
     rename, status, reorder (value: the full order), undo (the text back to its previous version),
-    dismiss (value: an open question, set aside as not helpful: it leaves the list and stays out of it)."""
+    dismiss (value: an open question, set aside as not helpful: it leaves the list and stays out of it),
+    restore (value: a question set aside: it is open again)."""
     def how(data):
         if op == "dismiss":
             p = part(data, sid)
@@ -415,6 +484,18 @@ def section_op(folder, op, sid, value=None):
                 raise BrainstormError("that question isn't open on this part")
             p["open"] = [x for x in p["open"] if not same_question(q, x)]
             p["dismissed"] = ([x for x in p["dismissed"] if not same_question(q, x)] + [q])[-MAX_DISMISSED:]
+        elif op == "restore":  # a question set aside, found helpful after all: open again
+            p = part(data, sid)
+            if p is None:
+                raise BrainstormError(f"no section {sid}")
+            q = next((x for x in p["dismissed"] if same_question(value or "", x)), None)
+            if q is None:
+                raise BrainstormError("that question wasn't set aside on this part")
+            if len(p["open"]) >= MAX_OPEN and not any(same_question(q, x) for x in p["open"]):
+                raise BrainstormError(f"this part has {MAX_OPEN} open questions already: answer or set one aside first")
+            p["dismissed"] = [x for x in p["dismissed"] if not same_question(q, x)]
+            if not any(same_question(q, x) for x in p["open"]):
+                p["open"] = p["open"] + [q]
         elif op == "reorder":
             order = [s for s in value or [] if s in data["sections"]]
             if sorted(order) != sorted(data["sections"]):

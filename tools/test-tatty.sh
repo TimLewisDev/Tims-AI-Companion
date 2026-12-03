@@ -5629,6 +5629,18 @@ bcode /api/brainstorm/session '{"name":"Craft","section":"overview","new":true}'
 B0N=$(pick "$T/bj" "d['chat']['id']")
 bs_reply "$(printf '%s\n' 'Hello again.' '' '```tatty-brainstorm' '{"section": "overview", "summary": "Queue crafts and come back later."}' '```')"
 bs_turn "$B0N" 1 "where were we" && has "a new session's facts list what was set aside" "$T/chat.prompt" "set aside: VIP slots?" || bad "a new session's facts list what was set aside" "$(head -c 600 "$T/chat.prompt")"
+# a question set aside, found helpful after all: restored, it is open again, and the session is told
+[ "$(bcode /api/brainstorm '{"name":"Craft","action":"restore","section":"overview","value":"Never set aside"}')" = 400 ] && ok "only a question set aside can be restored" || bad "only a question set aside can be restored" "$(cat "$T/bj")"
+[ "$(bcode /api/brainstorm '{"name":"Craft","action":"restore","section":"overview","value":"vip slots"}')" = 200 ] &&
+	[ "$(pick "$T/bj" "(d['brainstorm']['parts']['overview']['open'], d['brainstorm']['parts']['overview']['dismissed'])")" = "(['Who owns gem prices?', 'VIP slots?'], [])" ] &&
+	ok "restored, it is open again" || bad "restored, it is open again" "$(head -c 400 "$T/bj")"
+bs_reply "$(printf '%s\n' 'Back again.' '' '```tatty-brainstorm' '{"section": "overview", "summary": "Queue crafts and come back later.", "open": ["Who owns gem prices?", "VIP slots?"]}' '```')"
+bs_turn "$B0N" 2 "carry on" && has "the session is told it is back" "$T/chat.prompt" "brought these questions back" || bad "the session is told it is back" "$(head -c 400 "$T/chat.prompt")"
+has "and which" "$T/chat.prompt" "- VIP slots?"
+bsget
+[ "$(pick "$T/bv" "d['parts']['overview']['open']")" = "['Who owns gem prices?', 'VIP slots?']" ] && ok "and may list it again" || bad "and may list it again" "$(pick "$T/bv" "d['parts']['overview']")"
+bs_reply "$(printf '%s\n' 'Ok.' '' '```tatty-brainstorm' '{"section": "overview", "summary": "Queue crafts and come back later."}' '```')"
+bs_turn "$B0N" 3 "next" && hasnt "told only once" "$T/chat.prompt" "brought these questions back" || bad "told only once"
 # a section's session: a question, then the text after a yes
 bcode /api/brainstorm/session '{"name":"Craft","section":"queue"}' >/dev/null
 S1=$(pick "$T/bj" "d['chat']['id']")
@@ -5681,6 +5693,32 @@ has "with the text as it stands" "$T/chat.prompt" "seven"
 bs_reply "$(printf '%s
 ' 'Changed.' '' '~~~~tatty-text' '## Slots' 'Five, **seven** with VIP.' '' '## Order' 'Drag them.' '~~~~' '```tatty-brainstorm' '{"section": "queue", "summary": "Seven."}' '```')"
 bs_turn "$S1" 8 "drag them" && bsget && [ "$(pick "$T/bv" "d['parts']['queue']['changed']")" = "['Drag them.']" ] && ok "a rewrite marks only what it changed" || bad "a rewrite marks only what it changed" "$(pick "$T/bv" "d['parts']['queue']")"
+# every open question on the part it is about: sent with "for", or written the old way ("For <part>: ...")
+bs_reply "$(printf '%s\n' 'Two for Collecting.' '' '```tatty-brainstorm' '{"section": "queue", "summary": "Seven.", "open": ["Own q?", "For Collecting: full bag?"], "for": [{"section": "collecting", "question": "Auto-collect on login?"}, {"section": "nowhere", "question": "Lost?"}]}' '```')"
+bs_turn "$S1" 9 "what about collecting" && bsget && ok "a turn that finds questions for another part" || bad "a turn that finds questions for another part"
+[ "$(pick "$T/bv" "d['parts']['queue']['open']")" = "['Own q?']" ] && ok "they aren't on this part's list" || bad "they aren't on this part's list" "$(pick "$T/bv" "d['parts']['queue']['open']")"
+[ "$(pick "$T/bv" "sorted(d['parts']['collecting']['open'])")" = "['Auto-collect on login?', 'full bag?']" ] && ok "they are on the part they are about, the old way's prefix taken off" || bad "they are on the part they are about" "$(pick "$T/bv" "d['parts']['collecting']['open']")"
+get "/api/chat?id=$S1" >"$T/c"
+case "$(pick "$T/c" "d['messages'][-1]['applied']['what']")" in *"1 question for other sections"*) ok "the reply says it sent one elsewhere" ;; *) bad "the reply says it sent one elsewhere" "$(pick "$T/c" "d['messages'][-1]")" ;; esac
+bcode /api/brainstorm/session '{"name":"Craft","section":"collecting"}' >/dev/null
+S3=$(pick "$T/bj" "d['chat']['id']")
+bs_reply "$(printf '%s\n' 'One for the queue.' '' '```tatty-brainstorm' '{"section": "collecting", "summary": "Collect.", "open": ["Auto-collect on login?", "full bag?"], "for": [{"section": "Queue slots", "question": "Can a queued craft be collected early?"}]}' '```')"
+bs_turn "$S3" 1 "let's write it" && has "a session's facts list its part's own questions" "$T/chat.prompt" "open: Auto-collect on login?" || bad "a session's facts list its part's own questions"
+bs_reply "$(printf '%s\n' 'Noted.' '' '```tatty-brainstorm' '{"section": "queue", "summary": "Seven.", "open": ["Own q?", "Can a queued craft be collected early?"]}' '```')"
+bs_turn "$S1" 10 "go on" && has "the part's session is told what other sessions found for it" "$T/chat.prompt" "Other sessions found these open questions for this part" || bad "the part's session is told what other sessions found for it" "$(head -c 400 "$T/chat.prompt")"
+has "and which" "$T/chat.prompt" "- Can a queued craft be collected early?"
+# a question that arrives while a session's turn runs stays, though that session's list leaves it out
+printf '%s\n' '```tatty-brainstorm' '{"section": "queue", "summary": "Seven.", "open": ["Own q?"]}' '```' >"$T/r.txt"
+SEEN=$(bash "$BSH" check "$BD" >/dev/null; $PY -c "import json, sys; d = json.load(open(sys.argv[1], encoding='utf-8')); print(json.dumps(d['sections']['queue']['open']))" "$BD/brainstorm.json")
+$PY -c "
+import json, sys
+sys.path.insert(0, sys.argv[1])
+import brainstorm as b
+b.change(sys.argv[2], lambda d: b.add_question(d, 'queue', 'Arrived meanwhile?'))
+block, text, _ = b.parse(open(sys.argv[3], encoding='utf-8').read())
+said = b.apply(sys.argv[2], 'queue', block, text, None, json.loads(sys.argv[4]))
+print(json.dumps(b.load(sys.argv[2])['sections']['queue']['open']))" "$root/plugins/tatty/app" "$BD" "$T/r.txt" "$SEEN" >"$T/c"
+[ "$(cat "$T/c")" = '["Own q?", "Arrived meanwhile?"]' ] && ok "a question that arrived during the turn is kept" || bad "a question that arrived during the turn is kept" "$(cat "$T/c")"
 # a new session closes the old one
 [ "$(bcode /api/brainstorm/session '{"name":"Craft","section":"queue","new":true}')" = 200 ] && [ "$(pick "$T/bj" "d['chat']['id'] != '$S1' and not d['reused']")" = True ] && ok "a new session" || bad "a new session" "$(head -c 300 "$T/bj")"
 get "/api/chat?id=$S1" >"$T/c"

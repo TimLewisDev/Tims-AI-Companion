@@ -28,7 +28,7 @@ function brainstormNote(m, chat) {
   const what = m.applied.what || [];
   const words = [what.includes("text") ? "Text rewritten" : "", what.includes("summary") ? "summary" : "",
     what.includes("questions") ? "open questions" : "", what.includes("status") ? "status" : "",
-    ...what.filter(w => /proposed$/.test(w))].filter(Boolean);
+    ...what.filter(w => /proposed$|for other sections$/.test(w))].filter(Boolean);
   const last = [...chat.messages].reverse().find(x => x.applied && (x.applied.what || []).includes("text"));
   const canUndo = what.includes("text") && last === m && !bsUndone.has(m.ts);
   const undo = canUndo ? el("button", { type: "button", class: "bs-undo", onclick: async e => {
@@ -197,7 +197,20 @@ const { renderBrainstorms, renderBrainstorm } = (() => {
       el("div", { class: "bs-lbl" }, "Summary"),
       el("div", { class: "bs-sum" }, p.summary || el("span", { class: "dim" }, "No summary yet: it is written as the session agrees things.")),
       p.open.length ? el("ul", { class: "bs-qs" }, p.open.map(item)) : "",
-      (p.dismissed || []).length ? el("div", { class: "bs-set-aside dim small", title: p.dismissed.join("\n") }, `${p.dismissed.length} set aside as not helpful`) : "");
+      (p.dismissed || []).length ? setAside(p, q) : "");
+  }
+  // The questions set aside as not helpful, folded under a line that counts them: each can be restored (open again).
+  function setAside(p, q) {
+    const box = el("details", { class: "bs-set-aside" },
+      el("summary", { class: "dim small" }, `${p.dismissed.length} set aside as not helpful`),
+      el("ul", { class: "bs-aside-list" }, p.dismissed.map(text => el("li", {},
+        el("span", { class: "bs-q" }, text),
+        q ? el("button", { type: "button", class: "linkish bs-q-restore", title: "Helpful after all: open it again", onclick: () => q.restore(text) }, "↺ Restore") : ""))));
+    if (q) {
+      box.open = q.aside.has(p.id);
+      box.addEventListener("toggle", () => { if (box.open) q.aside.add(p.id); else q.aside.delete(p.id); });
+    }
+    return box;
   }
   // A title that can be renamed in place (sections only): the ✎ beside it turns it into a box; Enter saves, Escape leaves it.
   function titleNode(tag, cls, B, p, after) {
@@ -439,7 +452,12 @@ const { renderBrainstorms, renderBrainstorm } = (() => {
         el("span", { class: "spacer" }),
         p.status === "proposed" ? [el("button", { type: "button", onclick: () => act(B, "accept", section).then(reload) }, "✓ Keep this section"),
           el("button", { type: "button", onclick: () => act(B, "reject", section).then(() => { location.hash = brainstormHref(name); }) }, "✕ Drop it")]
-          : section !== "overview" ? el("button", { type: "button", id: "bs-agree", onclick: () => act(B, "status", section, p.status === "agreed" ? "drafting" : "agreed").then(reload) },
+          : section !== "overview" ? el("button", { type: "button", id: "bs-agree", onclick: () => {
+            // a section with questions still open isn't settled: agreeing it anyway is the person's call, made knowingly
+            const list = p.open.map(q => "• " + q).join("\n");
+            if (p.status !== "agreed" && p.open.length && !confirm(`${p.title} still has ${p.open.length} open question${p.open.length > 1 ? "s" : ""}:\n\n${list}\n\nMark it agreed anyway?`)) return;
+            act(B, "status", section, p.status === "agreed" ? "drafting" : "agreed").then(reload);
+          }, title: p.open.length ? `${p.open.length} open question${p.open.length > 1 ? "s" : ""} still to settle` : null },
             p.status === "agreed" ? "Reopen" : "Mark agreed") : "",
         section !== "overview" ? el("button", { type: "button", title: "Rename or remove", onclick: () => openSidePanel("Section", msg => partForm(B, p, msg)) }, "⋯") : "");
     }
@@ -508,7 +526,7 @@ const { renderBrainstorms, renderBrainstorm } = (() => {
 
     // an open question's actions: talk it through or answer it in the part's planning session (here, when this page
     // holds it; else on the part's own page, where it is sent once the session opens), or set it aside
-    const qaDrafts = new Map(), qaFocus = { key: "" }; // answers being written, kept as the page draws again
+    const qaDrafts = new Map(), qaFocus = { key: "" }, qaAside = new Set(); // answers being written and lists unfolded, kept as the page draws again
     function questions(sid) {
       const ask = text => {
         if ((section || "overview") === sid && chatSlot.queue) { chatSlot.queue(text); say(""); return; }
@@ -522,6 +540,10 @@ const { renderBrainstorms, renderBrainstorm } = (() => {
         dismiss: async q => {
           try { await act(B, "dismiss", sid, q); reload(); } catch (e) { say(String(e.message || e), true); }
         },
+        restore: async q => {
+          try { await act(B, "restore", sid, q); reload(); } catch (e) { say(String(e.message || e), true); }
+        },
+        aside: qaAside, // the parts whose list of set-aside questions is unfolded (kept as the page draws again)
       };
     }
 
