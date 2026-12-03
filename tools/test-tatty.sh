@@ -5719,6 +5719,15 @@ block, text, _ = b.parse(open(sys.argv[3], encoding='utf-8').read())
 said = b.apply(sys.argv[2], 'queue', block, text, None, json.loads(sys.argv[4]))
 print(json.dumps(b.load(sys.argv[2])['sections']['queue']['open']))" "$root/plugins/tatty/app" "$BD" "$T/r.txt" "$SEEN" >"$T/c"
 [ "$(cat "$T/c")" = '["Own q?", "Arrived meanwhile?"]' ] && ok "a question that arrived during the turn is kept" || bad "a question that arrived during the turn is kept" "$(cat "$T/c")"
+# a proposed section's page is only looked at: its session's first message is what keeps it
+bs_reply "$(printf '%s\n' 'One more part.' '' '```tatty-brainstorm' '{"section": "overview", "summary": "Queue crafts and come back later.", "propose": [{"id": "notify", "title": "Notifications", "summary": "Telling the player."}]}' '```')"
+bs_turn "$B0N" 4 "anything missing?" && bsget && [ "$(pick "$T/bv" "d['parts']['notify']['status']")" = proposed ] && ok "a section proposed later" || bad "a section proposed later" "$(pick "$T/bv" "d['order']")"
+bcode /api/brainstorm/session '{"name":"Craft","section":"notify"}' >/dev/null
+S4=$(pick "$T/bj" "d['chat']['id']")
+bsget
+[ "$(pick "$T/bv" "d['parts']['notify']['status']")" = proposed ] && ok "opening its session doesn't keep it" || bad "opening its session doesn't keep it" "$(pick "$T/bv" "d['parts']['notify']")"
+bs_reply "$(printf '%s\n' 'Who gets them?' '' '```tatty-brainstorm' '{"section": "notify", "summary": "Telling the player."}' '```')"
+bs_turn "$S4" 1 "let's write it" && bsget && [ "$(pick "$T/bv" "d['parts']['notify']['status']")" = idea ] && ok "its first message does" || bad "its first message does" "$(pick "$T/bv" "d['parts']['notify']")"
 # a new session closes the old one
 [ "$(bcode /api/brainstorm/session '{"name":"Craft","section":"queue","new":true}')" = 200 ] && [ "$(pick "$T/bj" "d['chat']['id'] != '$S1' and not d['reused']")" = True ] && ok "a new session" || bad "a new session" "$(head -c 300 "$T/bj")"
 get "/api/chat?id=$S1" >"$T/c"

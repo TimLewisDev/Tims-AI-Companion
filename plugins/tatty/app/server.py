@@ -9696,9 +9696,7 @@ def brainstorm_session(state, folder, b):
         return code, view
     with contextlib.suppress(OSError, reviewdoc.DocError):
         brainstorm.add_session(folder, sid, view["id"])
-    if sid != brainstorm.OVERVIEW and data["sections"][sid]["status"] == "proposed":
-        with contextlib.suppress(brainstorm.BrainstormError, reviewdoc.DocError, OSError):
-            brainstorm.section_op(folder, "accept", sid)  # talking about it is keeping it
+    # (a proposed section is kept when its session's first message is sent, in chat_say: opening its page is only looking)
     state.emit("brainstorm", name=folder.name, what="change", section=sid)
     return 200, {"chat": view, "reused": False}
 
@@ -13033,6 +13031,13 @@ def chat_say(state, b):
         bs_prompt, bs_seen, why = brainstorm_prompt(state, c, text)
         if bs_prompt is None:
             return 409, {"error": why}
+        bs_folder = brainstorm_dir(c["brainstorm"]["name"])
+        bs_data = brainstorm.load(bs_folder) if bs_folder else None
+        bs_sec = bs_data["sections"].get(c["brainstorm"]["section"]) if bs_data else None
+        if bs_sec and bs_sec["status"] == "proposed":  # talking about it is keeping it
+            with contextlib.suppress(brainstorm.BrainstormError, reviewdoc.DocError, OSError):
+                brainstorm.section_op(bs_folder, "accept", c["brainstorm"]["section"])
+            state.emit("brainstorm", name=bs_folder.name, what="change", section=c["brainstorm"]["section"])
     with state.cond:
         if cid in state.chat_runs:
             return 409, {"error": "This chat is still answering."}

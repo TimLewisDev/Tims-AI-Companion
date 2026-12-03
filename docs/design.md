@@ -1863,10 +1863,14 @@ unchanged greyed.
   paragraphs Tatty's last rewrite changed marked through `marks`, Undo last change) and its planning session.
   The planning session's width is the person's: the divider on its left edge drags (arrow keys, Home and End move it,
   a double-click puts it back), kept in `localStorage` `tt-bs-chat-w` for both pages and set through the grid's
-  `--bs-chat-w`; the CSS keeps it between 300px and what leaves the middle 300px.
+  `--bs-chat-w`; the CSS keeps it between 300px and what leaves the middle 300px. A message half written in a
+  session's box is kept per brainstorm part in `localStorage` (`tt-bs-draft:<name>:<part>`), so going to another
+  section, another page or closing Tatty loses nothing; it goes once sent or emptied. An answer half written under an
+  open question is kept too, while the window is open.
 - **Planning sessions** are chats of kind `brainstorm` (see "Chats": headless, read-only, one turn at a time), working in
   the brainstorm's folder, with no tab; `brainstorm_session` reopens a part's open one (like `mrs_chat`), New session
-  closes it and starts another. The model is `brainstormModel` (`claude:sonnet`). The prompt starts `/tatty:brainstorm`
+  closes it and starts another. A proposed section is kept when its session's first message is sent (`chat_say`), not
+  when its page is opened. The model is `brainstormModel` (`claude:sonnet`). The prompt starts `/tatty:brainstorm`
   and a `<brainstorm>` block of facts (`brainstorm_facts`: every part in a line, the sources, which part this is, its
   text) whenever Claude Code has no conversation for it yet, so a lost one starts again from what is written. Later
   turns carry `<brainstorm-now>` with the text when the person edited it since the session last saw it, and a `<tatty>`

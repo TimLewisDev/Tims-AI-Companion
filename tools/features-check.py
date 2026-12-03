@@ -3399,11 +3399,23 @@ def brainstorm_steps(p, res):
     ck["the contents rail marks where you are"] = p.js("document.querySelector('.bs-section .bs-item.on').dataset.part === 'queue'")
     ck["the text is on the notepad"] = p.js("!!document.querySelector('.bs-textpage .np')")
 
+    # a message half written in the session's box is kept while you go to another section and back
+    p.js("(() => { const b = document.querySelector('.bs-chat .chat-box'); b.value = 'Half a thought'; b.dispatchEvent(new Event('input', {bubbles: true})); return 1; })()")
+    press(".bs-item[data-part=timers]")
+    ck["another section opens"] = wait(p, f"location.hash === {json.dumps(href + '/timers')} && !!document.querySelector('.bs-chat .chat-box')", 60)
+    ck["with its own box, empty"] = wait(p, "document.querySelector('.bs-chat .chat-box').value === ''")
+    ck["looking at a proposed section doesn't keep it"] = p.js("document.querySelector('.bs-item[data-part=timers]').classList.contains('proposed')")
+    press(".bs-item[data-part=queue]")
+    ck["back again, the half-written message is still there"] = wait(p, f"location.hash === {json.dumps(href + '/queue')} && (document.querySelector('.bs-chat .chat-box') || {{}}).value === 'Half a thought'", 60)
+    p.js("(() => { const b = document.querySelector('.bs-chat .chat-box'); b.value = ''; b.dispatchEvent(new Event('input', {bubbles: true})); return 1; })()")
+    ck["emptied, it is forgotten"] = p.js(f"!localStorage.getItem('tt-bs-draft:' + {json.dumps(name)} + ':queue')")
+
     # the section's session: a question, a pick, the playback, yes
     press("#bs-start")
     ck["it asks a question, with quick picks"] = wait(p, has_pick("Five"), 120)
     pick("Five")
     ck["the answer is played back"] = wait(p, has_pick("Not quite"), 120)
+    ck["a message sent leaves no draft behind"] = p.js(f"!localStorage.getItem('tt-bs-draft:' + {json.dumps(name)} + ':queue') && document.querySelector('.bs-chat .chat-box').value === ''")
     pick("Yes")
     ck["after a yes, the section is written"] = wait(p, f"{view_text}.includes('five slots')", 120)
     ck["it can be undone, from the chat and above the text"] = wait(p, "!!document.querySelector('#bs-undo') && !!document.querySelector('.bs-note .bs-undo')")

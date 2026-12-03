@@ -44,6 +44,9 @@ function brainstormNote(m, chat) {
 
 const { renderBrainstorms, renderBrainstorm } = (() => {
   let current = null; // the page drawn now: {name, section, reload()}
+  // answers being written under open questions ("<brainstorm>|<part>|<question>" -> the text), kept while you go to
+  // another section and back (for as long as the window is open)
+  const bsAnswerDrafts = new Map();
 
   // ----------------------------------------------------------- the list
 
@@ -159,7 +162,7 @@ const { renderBrainstorms, renderBrainstorm } = (() => {
       if (!q) return el("li", {}, el("span", { class: "bs-q" }, text));
       const li = el("li", { class: "bs-qi" });
       // an answer being written survives the page drawing again (a session's reply, another window): q.drafts holds it
-      const key = p.id + "|" + text;
+      const key = q.name + "|" + p.id + "|" + text;
       const answerBox = () => {
         const input = el("textarea", { class: "bs-qa-text", rows: 2, placeholder: "Your answer, in your own words…", "aria-label": "Your answer" });
         input.value = q.drafts.get(key) || "";
@@ -334,6 +337,7 @@ const { renderBrainstorms, renderBrainstorm } = (() => {
       : (p.text.trim() ? `Let's carry on with ${p.title}. Where does it stand?` : `Let's write ${p.title}. Ask me about it.`);
     let view = null, lastChat = null;
     const pendKey = `tt-bs-send:${B.name}:${sid}`; // a message waiting to go, from an open question (it goes once the session is free)
+    const draftKey = `tt-bs-draft:${B.name}:${sid}`; // the message being written in this part's session box
     const vopts = { bare: true,
       placeholder: "Say it in your own words…  (Enter sends, Shift+Enter for a new line)",
       empty: sid === "overview"
@@ -341,6 +345,8 @@ const { renderBrainstorms, renderBrainstorm } = (() => {
         : "Tatty asks what this section is for, plays back what it understood, and writes it up once you say yes.",
       onDraw: chat => {
         lastChat = chat;
+        const typed = view && view.node.querySelector(".chat-box");
+        if (typed && !typed.value) localStorage.removeItem(draftKey); // (sent, or emptied: nothing to keep)
         const pend = sessionStorage.getItem(pendKey);
         if (pend && !chat.busy && view) { sessionStorage.removeItem(pendKey); setTimeout(() => view.send(pend)); }
         const last = chat.messages[chat.messages.length - 1];
@@ -358,6 +364,14 @@ const { renderBrainstorms, renderBrainstorm } = (() => {
         } else picks.replaceChildren();
       } };
     view = chatView(r.chat.id, vopts);
+    // A message half written is kept while you go elsewhere (another section, another page, Tatty closed): in
+    // localStorage, per brainstorm part, so a New session keeps it too. It goes once it is sent or emptied.
+    const box = view.node.querySelector(".chat-box");
+    if (box) {
+      const kept = localStorage.getItem(draftKey);
+      if (kept && !box.value) box.value = kept;
+      box.addEventListener("input", () => { if (box.value.trim()) localStorage.setItem(draftKey, box.value); else localStorage.removeItem(draftKey); });
+    }
     // drawn again when the page reads the brainstorm again: a pick may name a section that has only just been proposed
     slot.repaintPicks = () => { if (lastChat && view.node.isConnected) vopts.onDraw(lastChat); };
     // send text in this session: now, or when the answer it is giving is in
@@ -526,7 +540,7 @@ const { renderBrainstorms, renderBrainstorm } = (() => {
 
     // an open question's actions: talk it through or answer it in the part's planning session (here, when this page
     // holds it; else on the part's own page, where it is sent once the session opens), or set it aside
-    const qaDrafts = new Map(), qaFocus = { key: "" }, qaAside = new Set(); // answers being written and lists unfolded, kept as the page draws again
+    const qaDrafts = bsAnswerDrafts, qaFocus = { key: "" }, qaAside = new Set(); // answers being written and lists unfolded, kept as the page draws again
     function questions(sid) {
       const ask = text => {
         if ((section || "overview") === sid && chatSlot.queue) { chatSlot.queue(text); say(""); return; }
@@ -534,7 +548,7 @@ const { renderBrainstorms, renderBrainstorm } = (() => {
         location.hash = brainstormHref(name, sid);
       };
       return {
-        drafts: qaDrafts, focus: qaFocus,
+        name, drafts: qaDrafts, focus: qaFocus,
         talk: q => ask(`Let's talk through the open question: "${q}"`),
         answer: (q, a) => ask(`About the open question "${q}": ${a}`),
         dismiss: async q => {
