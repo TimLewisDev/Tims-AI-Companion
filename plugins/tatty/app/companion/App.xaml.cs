@@ -30,6 +30,11 @@ namespace TtCompanion
     public partial class App : Application
     {
         private Mutex? single;
+
+        // A dev build: Tatty run from a checkout beside the release (--dev, given by server.py when
+        // TATTY_DEV=1). It has its own mutex, wake and quit events, its own taskbar identity, an
+        // orange face with a DEV band, and "DEV" in every title, so it can't be taken for the release.
+        public static bool Dev;
         private EventWaitHandle? wake, leave;
         private TattyWindow tatty = null!;
         private BubbleWindow bubble = null!;
@@ -62,6 +67,7 @@ namespace TtCompanion
         protected override void OnStartup(StartupEventArgs e)
         {
             base.OnStartup(e);
+            Dev = Array.IndexOf(e.Args, "--dev") >= 0;
             if (Array.IndexOf(e.Args, "--pick-folder") >= 0) { PickFolderAndExit(e.Args); return; }
             if (Array.IndexOf(e.Args, "--pick-file") >= 0) { PickFileAndExit(e.Args); return; }
             project = Arg(e.Args, "--project") ?? "";
@@ -72,7 +78,7 @@ namespace TtCompanion
             // named after the plugin's version, so without a name of our own the
             // shell would call this a different application after every update
             // and lose the taskbar button's place and history with it.
-            Native.NameThisApp("TimsAICompanion.Tatty");
+            Native.NameThisApp(Dev ? "TimsAICompanion.Tatty.Dev" : "TimsAICompanion.Tatty");
 
             home = Arg(e.Args, "--home") ?? DefaultHome();
             var info = ReadServer(home, project);
@@ -101,6 +107,7 @@ namespace TtCompanion
             tatty.Icon = bubble.Icon = WindowIcon();
             // The button that is always there, whether or not anything is on screen.
             proxy = new TaskbarProxy(WindowIcon());
+            if (Dev) tatty.Title = bubble.Title = proxy.Title = "Tatty (DEV)";
             proxy.Chosen += OnProxyChosen;
             proxy.Dismissed += HideEverything;
             bubble.PanelOwnsButton += panelHasOne => { if (panelHasOne) proxy.HideButton(); else proxy.ShowAsButton(); };
@@ -165,7 +172,7 @@ namespace TtCompanion
         }
 
         // The names that are this project's alone ("" for the Hub's, which keep the names they always had).
-        private string Suffix => project.Length > 0 ? "-" + project : "";
+        private string Suffix => (project.Length > 0 ? "-" + project : "") + (Dev ? ".dev" : "");
 
         // Where the project's server wrote how to reach it: servers/<id>.json, the Hub's server.json.
         private static (int, string)? ReadServer(string home, string project)
@@ -208,6 +215,7 @@ namespace TtCompanion
             if (project.Length == 0) return;
             var title = number > 0 ? $"Tatty - {projectName} ({number})" : $"Tatty - {projectName}";
             tatty.SetNumber(number);
+            if (Dev) title += " (DEV)";
             tatty.Title = bubble.Title = proxy.Title = title;
             if (tray != null) tray.Text = title.Length > 63 ? title.Substring(0, 63) : title;
         }
@@ -850,7 +858,7 @@ namespace TtCompanion
 
         private Forms.NotifyIcon MakeTray(Drawing.Icon face)
         {
-            var icon = new Forms.NotifyIcon { Icon = face, Text = "Tatty", ContextMenuStrip = menu, Visible = true };
+            var icon = new Forms.NotifyIcon { Icon = face, Text = Dev ? "Tatty (DEV)" : "Tatty", ContextMenuStrip = menu, Visible = true };
             icon.MouseClick += (_, e) => { if (e.Button == Forms.MouseButtons.Left) ToggleBubble(); };
             return icon;
         }
@@ -933,7 +941,10 @@ namespace TtCompanion
         // Tatty's face is a file, assets/tatty.ico (drawn by tools/make-icon), built
         // into the exe as a resource and as its file icon, so the shell shows the
         // same face when he isn't running.
-        private static Stream FaceStream() => typeof(App).Assembly.GetManifestResourceStream("tatty.ico")!;
+        // A dev build's is the orange one with the DEV band (the plain one when this exe has none).
+        private static Stream FaceStream() =>
+            (Dev ? typeof(App).Assembly.GetManifestResourceStream("tatty-dev.ico") : null)
+            ?? typeof(App).Assembly.GetManifestResourceStream("tatty.ico")!;
 
         // The tray's own copy, at the size the tray asks for.
         private static Drawing.Icon MakeIcon()

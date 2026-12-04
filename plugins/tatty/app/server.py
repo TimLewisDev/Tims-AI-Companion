@@ -133,11 +133,40 @@ def plugin_version():
         return "0"
 
 
+def is_dev():
+    """True for a dev build: Tatty run from a checkout on purpose (TATTY_DEV=1, which the
+    "Tatty (dev)" shortcut and `tatty.sh dev` set), beside the release and never in its place. It
+    keeps its own state folder (TATTY_HOME, default <claude>/tatty-dev), its own tray app
+    and taskbar button, never looks for an update, and starts sessions with --plugin-dir
+    on this checkout. It is shown by an orange icon, a DEV title and a chip on the page."""
+    return os.environ.get("TATTY_DEV", "").strip().lower() in ("1", "true", "yes", "on")
+
+
+def dev_info():
+    """What /api/status says of a dev build ({branch, commit, root}); None for the release."""
+    if not is_dev():
+        return None
+    root = PLUGIN.resolve()
+    out = {"root": root.as_posix(), "version": plugin_version(), "branch": "", "commit": ""}
+    for key, args in (("branch", ["rev-parse", "--abbrev-ref", "HEAD"]), ("commit", ["rev-parse", "--short", "HEAD"])):
+        try:
+            p = subprocess.run(["git", "-C", str(root), *args], capture_output=True, timeout=10, stdin=subprocess.DEVNULL,
+                               encoding="utf-8", errors="replace", creationflags=NO_WINDOW)
+            if p.returncode == 0:
+                out[key] = p.stdout.strip()
+        except (OSError, subprocess.TimeoutExpired):
+            pass
+    return out
+
+
 def installed():
     """True when every session already loads Tatty: it runs from Claude Code's
     plugin cache, or it is installed at user scope (a folder marketplace is read
     in place, so its plugin runs from the checkout yet is installed). Only
-    otherwise do the sessions Start opens need --plugin-dir."""
+    otherwise do the sessions Start opens need --plugin-dir. A dev build is never
+    installed: its sessions must load this checkout, not the release."""
+    if is_dev():
+        return False
     if "/plugins/cache/" in PLUGIN.as_posix().lower():
         return True
     try:
@@ -886,6 +915,9 @@ def update_work(state, apply, auto=False):
     if not state.update_lock.acquire(blocking=False):
         return  # one at a time
     try:
+        if is_dev():
+            return set_update(state, status="checkout", checked=time.time(), installed="", available="", plugins=[],
+                              message="This is a dev build, run from a checkout: it never updates itself. Pull the branch you are testing instead.")
         targets = install_records()
         if not targets and standalone_install():
             return update_standalone(state, apply, auto)
@@ -14916,7 +14948,7 @@ class Handler(BaseHTTPRequestHandler):
             return self.send(200, {"open": True, "mod": st.mod_attached(), "cwd": st.cwd,
                                    "session": st.mod_session, "modes": installed_modes(),
                                    "hub": {"pending": st.hub_pending}, "project": project_status(),
-                                   **wallet_glance()})
+                                   "dev": dev_info(), **wallet_glance()})
         if path == "/api/hub":
             return self.send(200, hub_view(st))
         if path == "/api/wallet":
@@ -15945,12 +15977,14 @@ def start_detached(cwd, bash, project=None):
 COMPANION = HERE / "companion"  # its sources, shipped with the plugin
 # Built outside the plugin's folder (an install is Claude Code's cache, which an
 # update replaces): the sources are copied there and built there, per version.
-BUILD = Path(os.environ.get("LOCALAPPDATA") or home()) / "Tatty" / "companion" / plugin_version()
+# A dev build has a folder of its own ("dev"), so it never overwrites a running release's exe.
+BUILD = Path(os.environ.get("LOCALAPPDATA") or home()) / "Tatty" / "companion" / ("dev" if is_dev() else plugin_version())
 COMPANION_EXE = BUILD / "bin" / "TtCompanion.exe"
 SOURCES = (".cs", ".xaml", ".csproj", ".manifest")
 
 
 ICON = PLUGIN / "assets" / "tatty.ico"  # Tatty's face, drawn by tools/make-icon; built into both exes
+DEV_ICON = PLUGIN / "assets" / "tatty-dev.ico"  # the same face in orange with a DEV band: a dev build's, built into the tray app
 
 
 def build_stale(sources, exe):
@@ -15958,7 +15992,7 @@ def build_stale(sources, exe):
     if not exe.exists():
         return True
     built = exe.stat().st_mtime
-    files = [p for p in sources.iterdir() if p.suffix in SOURCES] + [ICON]
+    files = [p for p in sources.iterdir() if p.suffix in SOURCES] + [ICON] + ([DEV_ICON] if DEV_ICON.exists() else [])
     return any(p.stat().st_mtime > built for p in files)
 
 
@@ -15976,6 +16010,8 @@ def build_exe(sources, build, exe, what):
         if p.suffix in SOURCES:
             shutil.copy2(p, src / p.name)
     shutil.copy2(ICON, src / ICON.name)
+    if DEV_ICON.exists():
+        shutil.copy2(DEV_ICON, src / DEV_ICON.name)
     home().mkdir(parents=True, exist_ok=True)
     with open(home() / "server.log", "ab") as log:
         try:
@@ -16039,7 +16075,7 @@ def companion_names(project=None):
     that asks it to leave. The Hub's (project '') keep the names Tatty always had; project None:
     this process's own."""
     pid = instance_id() if project is None else project
-    suffix = f"-{pid}" if pid else ""
+    suffix = (f"-{pid}" if pid else "") + (".dev" if is_dev() else "")  # a dev build's tray app is its own
     return f"Local\\tatty-companion{suffix}", f"Local\\tatty-companion-show{suffix}", f"Local\\tatty-companion-quit{suffix}"
 
 
@@ -16215,7 +16251,7 @@ def show_ui(info, project=None):
         flags = subprocess.DETACHED_PROCESS | subprocess.CREATE_NEW_PROCESS_GROUP  # a GUI app: no console wanted
         kw = {"stdin": subprocess.DEVNULL, "stdout": subprocess.DEVNULL, "stderr": subprocess.DEVNULL, "close_fds": True}
         pid = instance_id() if project is None else project
-        argv = [str(COMPANION_EXE), "--home", str(home())] + (["--project", pid] if pid else [])
+        argv = [str(COMPANION_EXE), "--home", str(home())] + (["--project", pid] if pid else []) + (["--dev"] if is_dev() else [])
         try:
             subprocess.Popen(argv, creationflags=flags | subprocess.CREATE_BREAKAWAY_FROM_JOB, **kw)
         except OSError:
@@ -16388,9 +16424,9 @@ def boot(bash, project, no_ui, no_claude=False, no_hub=False):
         print(f"boot: {e}", file=sys.stderr)
         return 2
     show_hub = not project and not no_hub and not os.environ.get("TATTY_ROOT")
-    if BOOT_JSON.exists():
+    if BOOT_JSON.exists() and not is_dev():  # a dev boot never repoints the release's launcher
         write_boot_json(bash)
-    pinned = bool(read_boot().get("pin"))
+    pinned = is_dev() or bool(read_boot().get("pin"))  # a dev build never looks for an update
     info = alive("")  # the Hub's own server: a boot is the Hub's start, whichever window ran it
     if not info:
         newer = None if pinned else update_at_launch(bash, cwd)
@@ -16433,17 +16469,29 @@ def boot_project_window(bash, p, no_ui):
     return 0
 
 
-def install(bash, pin=False):
+def install(bash, pin=False, dev=False):
     """Put Tatty on the Desktop and in the Start menu: build the launcher, tell it
     where the plugin is, and make the shortcuts. The shortcut runs the Tatty Claude Code
     has installed, and looks for an update each time; with pin it runs this checkout
-    instead (for working on Tatty itself). 0 ok, 2 when it can't."""
+    instead (for working on Tatty itself). With dev it makes "Tatty (dev)" shortcuts that
+    run this checkout as a dev build beside the release (the release's shortcuts and
+    boot.json are left alone). 0 ok, 2 when it can't."""
     if os.name != "nt":
         print("install: the desktop app is Windows-only; elsewhere Tatty opens in a browser tab.", file=sys.stderr)
         return 2
     if build_stale(LAUNCHER, LAUNCHER_EXE) and not build_or_prebuilt(LAUNCHER, LAUNCHER_BUILD, LAUNCHER_EXE, "Tatty.exe", "Tatty's launcher"):
         print(f"install: couldn't build the launcher (it needs the .NET 9 SDK); see {home() / 'server.log'}", file=sys.stderr)
         return 2
+    if dev:
+        p = subprocess.run([str(LAUNCHER_EXE), "--make-dev-shortcuts", str(PLUGIN.resolve())], stdin=subprocess.DEVNULL,
+                           capture_output=True, encoding="utf-8", errors="replace", timeout=60)
+        if p.returncode != 0:
+            print(f"install: the dev shortcuts weren't made: {(p.stderr or p.stdout).strip()}", file=sys.stderr)
+            return 2
+        print(p.stdout.strip())
+        print(f"\"Tatty (dev)\" runs this checkout ({PLUGIN.resolve().as_posix()}) with its own state in "
+              f"{(config_dir() / 'tatty-dev').as_posix()}. Whatever branch the checkout is on is what it runs; the release's shortcuts are untouched.")
+        return 0
     write_boot_json(bash, pin=pin)
     if pin and PLUGIN.resolve() == (APP / "plugin").resolve():
         print(f"The launcher runs the copy of Tatty the installer made ({PLUGIN.as_posix()}). Tatty and the toolbox update themselves from inside the app.")
@@ -16581,7 +16629,7 @@ def main(argv):
     if cmd == "hub":
         return hub_cli(args, cwd, bash)
     if cmd == "install":
-        return install(bash, flag(args, "--pin"))
+        return install(bash, flag(args, "--pin"), flag(args, "--dev"))
     if cmd == "uninstall":
         return uninstall()
     if cmd == "status" and every:

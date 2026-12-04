@@ -2740,6 +2740,41 @@ expect "boot still takes --no-claude" 0 bash "$W" boot --no-browser --no-claude
 [ "$(code -H "X-TT-Token: $K" -H 'Content-Type: application/json' -d '{}' "$U/api/claude/show")" = 404 ] &&
 	ok "there's no Claude terminal to show" || bad "there's no Claude terminal to show"
 
+# A dev build is Tatty run from a checkout beside the release (TATTY_DEV=1: the "Tatty (dev)" shortcut and
+# `tatty.sh dev`): it says so in /api/status, is never "installed" (its sessions load this checkout), and its tray
+# app, taskbar identity and build folder are its own.
+get /api/status >"$T/st"
+hasnt "the release's status carries no dev block" "$T/st" '"dev": {'
+$PY - "$SRV" >"$T/dev" 2>&1 <<'EOF'
+import importlib.util, os, sys
+os.environ.pop("TATTY_DEV", None)
+sys.dont_write_bytecode = True
+def load(name):
+    spec = importlib.util.spec_from_file_location(name, sys.argv[1]); m = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(m); return m
+rel = load("srv_rel")
+print("release dev:", rel.is_dev(), rel.dev_info())
+print("release names:", rel.companion_names("")[0])
+os.environ["TATTY_DEV"] = "1"
+dev = load("srv_dev")
+info = dev.dev_info()
+print("dev on:", dev.is_dev())
+print("dev info keys:", sorted(info))
+print("dev installed:", dev.installed())
+print("dev names:", all(n.endswith(".dev") for n in dev.companion_names("")))
+print("dev build folder:", dev.BUILD.name)
+print("release build folder differs:", rel.BUILD.name != dev.BUILD.name)
+print("dev icon beside the face:", dev.DEV_ICON.is_file())
+EOF
+has "the release is not a dev build" "$T/dev" "release dev: False None"
+has "a dev build says so" "$T/dev" "dev on: True"
+has "and where it runs from" "$T/dev" "dev info keys: ['branch', 'commit', 'root', 'version']"
+has "a dev build is never installed" "$T/dev" "dev installed: False"
+has "its tray app has names of its own" "$T/dev" "dev names: True"
+has "and a build folder of its own" "$T/dev" "dev build folder: dev"
+has "which is not the release's" "$T/dev" "release build folder differs: True"
+has "the orange face is shipped" "$T/dev" "dev icon beside the face: True"
+
 fi
 if section milestones; then
 echo "# milestones"

@@ -97,6 +97,23 @@ from the toolbox, and [history.md](history.md) for how it was worked out.
     (`relaunch_restart_ok`: no open question, no chat or Jira run going; the
     sessions are kept as for any restart), else Settings says to restart.
     `TATTY_NO_LAUNCH_UPDATE=1` turns the look off.
+  - **A dev build** is Tatty run from a checkout beside the release, to test a branch from GitHub
+    without touching the installed one. `tatty.sh install --dev` makes "Tatty (dev)" shortcuts (Desktop
+    and Start menu) that run `Tatty.exe --dev "<this checkout's plugins/tatty>"`; `tatty.sh dev` boots it
+    from a shell. Whatever branch the checkout is on is what runs, so `git switch` it, then launch. Both
+    set `TATTY_DEV=1` (`is_dev()`), and a dev build differs from the release in these ways, none of which
+    can reach the release:
+    - **Looks:** the tray app wears `assets/tatty-dev.ico` (orange, a DEV band; `tools/make-icon` writes it
+      beside the plain one and the build embeds it), every title reads "Tatty (DEV)", and the page shows an
+      orange `DEV · <branch> @ <commit>` chip (`/api/status` `dev`, `setDev` in app.js) with an orange top edge.
+    - **Apart from the release:** its own state folder (`~/.claude/tatty-dev`, so its own Hub, projects and
+      wallet: add a project there to try it), its own server and tray app (mutex and events end `.dev`), its
+      own taskbar identity (`TimsAICompanion.Tatty.Dev`, so a separate button) and its own build folder
+      (`%LOCALAPPDATA%\Tatty\companion\dev`, since the version number is usually the release's).
+    - **Never installed or updated:** `installed()` is false, so the sessions it starts load this checkout with
+      `--plugin-dir` and not the release; it never looks for an update (`update_work`, `boot`); and its boot
+      never writes `boot.json`, so the release's launcher is left alone. `tatty.sh uninstall` removes both
+      shortcuts.
   - The icon is `assets/tatty.ico`, drawn natively at each size by
     `tools/make-icon` (which also writes the plugin's `icon.png`) from the same
     geometry as `TattyWindow.xaml`'s head. It is built into both exes as their file

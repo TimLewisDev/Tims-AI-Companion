@@ -20,6 +20,9 @@ usage: tatty.sh open [--no-browser]     start Tatty (if needed) and show it; pri
        tatty.sh hub open <id|name>      open a project in a window of its own
        tatty.sh install [--pin]         Desktop and Start menu shortcuts for Tatty (Windows); they run the
                                         installed Tatty, or with --pin this checkout (no update look)
+       tatty.sh install --dev           "Tatty (dev)" shortcuts that run this checkout as a dev build beside the
+                                        release (orange icon, DEV title; own state in ~/.claude/tatty-dev)
+       tatty.sh dev [--project P]       boot this checkout as that dev build from a shell
        tatty.sh uninstall               take them away
        tatty.sh status                  attached | attached (claude mod) | not open
        tatty.sh url                     the window's URL
@@ -82,6 +85,12 @@ open)
 	exec $PY "$(winpath "$SERVER")" open --cwd "$(winpath "$PWD")" --bash "$(winpath "${BASH:-$(command -v bash)}")" "$@" ;;
 boot | install | hub)
 	exec $PY "$(winpath "$SERVER")" "$cmd" --bash "$(winpath "${BASH:-$(command -v bash)}")" "$@" ;;
+dev)
+	# This checkout as a dev build, beside the release: its own state, tray app and taskbar button.
+	export TATTY_DEV=1
+	: "${TATTY_HOME:=${CLAUDE_CONFIG_DIR:-$HOME/.claude}/tatty-dev}"
+	export TATTY_HOME TATTY_NO_LAUNCH_UPDATE=1
+	exec $PY "$(winpath "$SERVER")" boot --bash "$(winpath "${BASH:-$(command -v bash)}")" "$@" ;;
 close) exec $PY "$(winpath "$SERVER")" stop "$@" ;;
 uninstall) exec $PY "$(winpath "$SERVER")" uninstall ;;
 status | url | show | ask | answer | listen | cheer) exec $PY "$(winpath "$SERVER")" "$cmd" "$@" ;;

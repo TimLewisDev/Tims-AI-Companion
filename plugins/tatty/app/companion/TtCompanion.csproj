@@ -21,6 +21,8 @@
 
   <ItemGroup>
     <EmbeddedResource Include="tatty.ico" LogicalName="tatty.ico" />
+    <!-- A dev build's face (orange, DEV band); the build copies it next to the sources when there is one. -->
+    <EmbeddedResource Include="tatty-dev.ico" LogicalName="tatty-dev.ico" Condition="Exists('tatty-dev.ico')" />
   </ItemGroup>
 
   <ItemGroup>

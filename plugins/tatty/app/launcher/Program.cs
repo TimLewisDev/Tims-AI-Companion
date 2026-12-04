@@ -1,6 +1,7 @@
 using System;
 using System.Diagnostics;
 using System.IO;
+using System.Linq;
 using System.Runtime.InteropServices;
 using System.Text.Json;
 using System.Threading;
@@ -16,6 +17,8 @@ namespace TattyLauncher
     //                                session), hidden
     //   Tatty.exe --make-shortcuts   Tatty.lnk on the Desktop and in the Start menu
     //   Tatty.exe --remove-shortcuts
+    //   Tatty.exe --make-dev-shortcuts <plugin>   "Tatty (dev).lnk": runs that checkout as a dev build
+    //   Tatty.exe --dev <plugin>     start that checkout as a dev build beside the release
     //
     // It is deliberately thin. Everything that changes with a release lives in the
     // plugin, which is found at run time -- from Claude Code's record of what is
@@ -34,21 +37,28 @@ namespace TattyLauncher
         // A shortcut carrying the same one is what makes a taskbar pin and the
         // running window share one button.
         private const string AppId = "TimsAICompanion.Tatty";
+        // A dev build's own (the tray app names itself the same), so its taskbar button is separate.
+        private const string DevAppId = "TimsAICompanion.Tatty.Dev";
 
         [STAThread]
         private static int Main(string[] args)
         {
             if (Array.IndexOf(args, "--make-shortcuts") >= 0) return MakeShortcuts();
             if (Array.IndexOf(args, "--remove-shortcuts") >= 0) return RemoveShortcuts();
-            return Launch();
+            int dev = Array.IndexOf(args, "--make-dev-shortcuts");
+            if (dev >= 0) return MakeDevShortcuts(dev + 1 < args.Length ? args[dev + 1] : null);
+            dev = Array.IndexOf(args, "--dev");
+            if (dev >= 0) return Launch(dev + 1 < args.Length ? args[dev + 1] : null);
+            return Launch(null);
         }
 
         // ------------------------------------------------------------ launching
 
-        private static int Launch()
+        private static int Launch(string? devPlugin)
         {
+            bool dev = devPlugin != null;
             // Two clicks in a row are one start.
-            using var single = new Mutex(true, @"Local\tatty-launcher", out bool first);
+            using var single = new Mutex(true, dev ? @"Local\tatty-launcher-dev" : @"Local\tatty-launcher", out bool first);
             if (!first) return 0;
 
             var appDir = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "Tatty");
@@ -61,7 +71,8 @@ namespace TattyLauncher
             }
             catch (Exception) { }
 
-            plugin = ChoosePlugin(plugin);
+            // A dev build runs the checkout it was made for, whatever boot.json or Claude Code say.
+            plugin = dev ? devPlugin : ChoosePlugin(plugin);
             if (!HasScript(plugin))
                 return Fail("Tatty can't find its plugin. Run the Tatty installer again to repair the installation.");
             if (bash == null || !File.Exists(bash)) bash = FindBash();
@@ -75,6 +86,14 @@ namespace TattyLauncher
                 RedirectStandardOutput = true,
                 RedirectStandardError = true,
             };
+            if (dev)
+            {
+                // Its own state, its own tray app and no update look: server.py's is_dev() reads these.
+                start.Environment["TATTY_DEV"] = "1";
+                start.Environment["TATTY_NO_LAUNCH_UPDATE"] = "1";
+                if (string.IsNullOrEmpty(Environment.GetEnvironmentVariable("TATTY_HOME")))
+                    start.Environment["TATTY_HOME"] = Path.Combine(ClaudeConfigDir(), "tatty-dev");
+            }
             start.ArgumentList.Add(Path.Combine(plugin!, "scripts", "tatty.sh"));
             start.ArgumentList.Add("boot");
             try
@@ -194,9 +213,40 @@ namespace TattyLauncher
             }
         }
 
+        private static string[] DevShortcutPaths() => new[]
+        {
+            Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.DesktopDirectory), "Tatty (dev).lnk"),
+            Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.Programs), "Tatty (dev).lnk"),
+        };
+
+        // "Tatty (dev)": this exe with --dev <the checkout's plugin folder>, the orange face from the
+        // checkout's assets, and the dev AppUserModelID.
+        private static int MakeDevShortcuts(string? plugin)
+        {
+            try
+            {
+                if (!HasScript(plugin)) { Console.Error.WriteLine("usage: Tatty.exe --make-dev-shortcuts <plugin folder>"); return 2; }
+                var exe = Environment.ProcessPath!;
+                var icon = Path.Combine(plugin!, "assets", "tatty-dev.ico");
+                string folder = plugin!.TrimEnd('\\', '/');
+                foreach (var path in DevShortcutPaths())
+                {
+                    Shortcut.Create(path, exe, DevAppId, "--dev \"" + folder + "\"",
+                        "Tatty (dev): runs " + folder + " beside the release", File.Exists(icon) ? icon : exe);
+                    Console.WriteLine($"made {path}");
+                }
+                return 0;
+            }
+            catch (Exception e)
+            {
+                Console.Error.WriteLine(e.Message);
+                return 1;
+            }
+        }
+
         private static int RemoveShortcuts()
         {
-            foreach (var path in ShortcutPaths())
+            foreach (var path in ShortcutPaths().Concat(DevShortcutPaths()))
                 try { File.Delete(path); } catch (Exception) { }
             return 0;
         }
@@ -206,14 +256,16 @@ namespace TattyLauncher
     // IShellLink for the link, and its IPropertyStore for the ID.
     internal static class Shortcut
     {
-        public static void Create(string path, string exe, string appId)
+        public static void Create(string path, string exe, string appId, string? arguments = null,
+            string description = "Tatty, a companion for Claude Code", string? iconFile = null)
         {
             Directory.CreateDirectory(Path.GetDirectoryName(path)!);
             var link = (IShellLinkW)new ShellLink();
             link.SetPath(exe);
+            if (arguments != null) link.SetArguments(arguments);
             link.SetWorkingDirectory(Environment.GetFolderPath(Environment.SpecialFolder.UserProfile));
-            link.SetDescription("Tatty, a companion for Claude Code");
-            link.SetIconLocation(exe, 0); // the exe's own icon: assets/tatty.ico, built in
+            link.SetDescription(description);
+            link.SetIconLocation(iconFile ?? exe, 0); // the exe's own icon (assets/tatty.ico, built in), or a dev build's file
 
             var store = (IPropertyStore)link;
             var key = new PropertyKey { FormatId = new Guid("9F4C2855-9F79-4B39-A8D0-E1D42DE1D5F3"), PropertyId = 5 }; // System.AppUserModel.ID

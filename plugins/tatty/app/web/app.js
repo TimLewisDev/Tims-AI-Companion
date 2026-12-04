@@ -834,6 +834,20 @@ function ring() {
 
 function calm() { return window.matchMedia("(prefers-reduced-motion: reduce)").matches; }
 
+// A dev build (Tatty run from a checkout beside the release) says so on every page: an orange
+// DEV chip with the branch and commit it runs, and "DEV" at the front of the tab's title.
+function setDev(dev) {
+  const chip = $("#devbadge");
+  if (!chip) return;
+  chip.hidden = !dev;
+  document.documentElement.toggleAttribute("data-dev", !!dev);
+  if (!dev) return;
+  const where = [dev.branch, dev.commit].filter(Boolean).join(" @ ");
+  chip.textContent = where ? "DEV · " + where : "DEV";
+  chip.title = "A dev build: Tatty " + dev.version + " run from the checkout " + dev.root + (where ? " (" + where + ")" : "") + ", not the installed release.";
+  if (!document.title.startsWith("DEV")) document.title = "DEV " + document.title;
+}
+
 function connect() {
   const es = new EventSource("/events?token=" + encodeURIComponent(token));
   const badge = $("#conn");
@@ -993,6 +1007,7 @@ const booted = (async () => {
     const st = await api("/api/status");
     $("#cwd").textContent = st.cwd;
     setProject(st.project);
+    setDev(st.dev);
     setMod(st.mod);
     setInstalledModes(st.modes); // which discipline plugins there are (modes.js)
     if (window.TattyWallet) TattyWallet.sync(st.coins, st.look); // the purse beside the gear, and the tray app's Tatty (wallet.js)

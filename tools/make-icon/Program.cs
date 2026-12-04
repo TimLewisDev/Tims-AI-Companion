@@ -33,6 +33,18 @@ internal static class Program
         }
         File.WriteAllBytes(Path.Combine(args[0], "tatty.ico"), PackIco(pngs));
 
+        // The same face in orange with a DEV band: the build run from a checkout, so
+        // it can never be taken for the release (assets/tatty-dev.ico).
+        var devPngs = new List<(int Size, byte[] Data)>();
+        foreach (int size in Sizes)
+        {
+            using var bmp = Draw(size, background: null, dev: true);
+            using var ms = new MemoryStream();
+            bmp.Save(ms, ImageFormat.Png);
+            devPngs.Add((size, ms.ToArray()));
+        }
+        File.WriteAllBytes(Path.Combine(args[0], "tatty-dev.ico"), PackIco(devPngs));
+
         // The marketplace icon keeps the soft background it always had.
         using (var plugin = Draw(512, Color.FromArgb(0xF7, 0xF6, 0xF2)))
             plugin.Save(args[1], ImageFormat.Png);
@@ -41,7 +53,7 @@ internal static class Program
         return 0;
     }
 
-    private static Bitmap Draw(int size, Color? background)
+    private static Bitmap Draw(int size, Color? background, bool dev = false)
     {
         var bmp = new Bitmap(size, size, PixelFormat.Format32bppArgb);
         using var g = Graphics.FromImage(bmp);
@@ -62,7 +74,7 @@ internal static class Program
             return new RectangleF(p.X, p.Y, w * scale, h * scale);
         }
 
-        var accent = Color.FromArgb(0x3B, 0x6E, 0xA8);
+        var accent = dev ? Color.FromArgb(0xE0, 0x6B, 0x12) : Color.FromArgb(0x3B, 0x6E, 0xA8);
         using var line = new Pen(accent, 3 * scale * bold) { StartCap = LineCap.Round, EndCap = LineCap.Round };
         using var eyeRing = new Pen(accent, 2.5f * scale * bold);
         using var accentBrush = new SolidBrush(accent);
@@ -95,6 +107,25 @@ internal static class Program
 
         // mouth: ▽
         g.FillPolygon(accentBrush, new[] { P(47, 63), P(57, 63), P(52, 71) });
+
+        // A dev build wears a DEV band across the bottom (too small to read below 32 px,
+        // where the orange alone says it).
+        if (dev && size >= 32)
+        {
+            float bandH = size * 0.30f, bandTop = size - bandH;
+            using var band = new SolidBrush(Color.FromArgb(0xE0, 0x6B, 0x12));
+            using var edge = new Pen(Color.White, Math.Max(1f, size / 48f));
+            var rect = new RectangleF(size * 0.04f, bandTop, size * 0.92f, bandH * 0.96f);
+            using (var pill = RoundedRect(rect, bandH * 0.3f))
+            {
+                g.FillPath(band, pill);
+                g.DrawPath(edge, pill);
+            }
+            using var font = new Font("Segoe UI", bandH * 0.52f, FontStyle.Bold, GraphicsUnit.Pixel);
+            using var fmt = new StringFormat { Alignment = StringAlignment.Center, LineAlignment = StringAlignment.Center };
+            g.TextRenderingHint = System.Drawing.Text.TextRenderingHint.AntiAliasGridFit;
+            g.DrawString("DEV", font, Brushes.White, rect, fmt);
+        }
         return bmp;
     }
 
