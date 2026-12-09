@@ -4072,14 +4072,35 @@ def explain_files(folder, repo, rec, files):
     return units
 
 
-def commit_info(folder, detail=False):
+def commit_targets(folder, repo):
+    """The repositories (and worktrees of them) the Commit page offers: the feature's own first, then
+    the worktrees of that repo, then the other known repos. Existing ones only, each once."""
+    out = []
+    for c in [repo, *[w["path"] for w in worktrees_of(repo)], *known_repos(folder, repo)]:
+        if c and os.path.isdir(c) and not any(same_folder(c, o) for o in out):
+            out.append(Path(c).as_posix())
+    return out
+
+
+def commit_info(folder, detail=False, pick_repo="", pick_branch=""):
     """What the Commit page shows for a feature: its repo and branch, and the uncommitted files, each
     marked as the workflow's own or not. {repo: ""} when the feature has no repository to look in.
+    pick_repo / pick_branch: the repository and branch the person chose instead of the feature's own
+    (the repo must be one commit_targets offers; the branch must exist there).
     detail adds what the page needs to explain and guard each file: the work units that changed it, whether
     it is external, and a fingerprint of its content (sent back with a commit)."""
     rec, repo = commit_repo(folder)
     if not repo:
         return {"repo": "", "note": "No repository is known for this feature yet: choose its project on the feature's page."}
+    own_repo, targets = repo, commit_targets(folder, repo)
+    if pick_repo and not same_folder(pick_repo, repo):
+        if not any(same_folder(pick_repo, t) for t in targets):
+            return {"repo": "", "note": f"{pick_repo} isn't one of the repositories offered for this feature."}
+        repo = repo_of(pick_repo)
+        if not repo:
+            return {"repo": "", "note": f"{pick_repo} isn't in a git repository."}
+    if pick_branch and not branch_exists(repo, pick_branch):
+        return {"repo": "", "note": f"{repo} has no branch {pick_branch}."}
     files, conflicts, truncated, error = status_files(repo)
     mentioned, titles = workflow_results(folder)
     for f in files:
@@ -4089,12 +4110,16 @@ def commit_info(folder, detail=False):
         prints = file_prints(repo, files)
         for f in files:
             f["print"] = prints.get(f["path"], "")
-    branch, here = rec.get("branch", ""), current_branch(repo)
+    # (the feature's own branch is only expected in the feature's own repo, unless a branch was chosen)
+    branch = pick_branch or (rec.get("branch", "") if same_folder(repo, own_repo) else "")
+    here = current_branch(repo)
     doc, _ = review_load(folder)  # the changes a review's suggestions led to get their own message
     applied = [i["summary"] for i in doc.items if i["result"].startswith("Applied")] if doc and doc.status == "Applied" else None
     return {"repo": repo, "branch": branch, "current": here, "files": files, "conflicts": conflicts, "error": error,
             "skipped": bool(skips_of(folder).get("commit")) and applied is None,  # (a review's own changes are still to commit)
             "truncated": truncated, "mentioned": len(mentioned), "afterReview": applied is not None,
+            "repos": targets if any(same_folder(repo, t) for t in targets) else [*targets, repo],
+            "branches": local_branches(repo), "ownRepo": own_repo, "picked": bool(pick_repo or pick_branch),
             "message": suggest_commit_message(folder, repo, branch or here, titles, applied)}
 
 
@@ -4102,7 +4127,7 @@ def feature_commit(state, folder, body):
     """Stage and commit the files chosen (or all but the secret-looking), with the message given:
     only those files are committed, whatever else is staged. (http code, answer)"""
     prints = body.get("prints") if isinstance(body.get("prints"), dict) else {}
-    info = commit_info(folder, detail=bool(prints))
+    info = commit_info(folder, detail=bool(prints), pick_repo=str(body.get("repo") or ""), pick_branch=str(body.get("branch") or ""))
     if not info["repo"]:
         return 400, {"error": info["note"]}
     if info.get("error"):
@@ -4162,6 +4187,25 @@ def feature_commit(state, folder, body):
     if reviewed:  # the changes the review led to are committed: the review is done
         review_done(folder)
     return 200, {"ok": True, "commit": sha.strip(), "subject": message.split("\n", 1)[0], "files": len(chosen), "repo": repo, "reviewDone": reviewed}
+
+
+def commit_switch(folder, body):
+    """Check out the chosen branch in the chosen repo, so a commit lands there (http code, answer).
+    Git carries uncommitted changes across when it can and refuses when it can't; nothing is forced."""
+    info = commit_info(folder, pick_repo=str(body.get("repo") or ""), pick_branch=str(body.get("branch") or ""))
+    if not info["repo"]:
+        return 400, {"error": info["note"]}
+    branch = str(body.get("branch") or "")
+    if not branch:
+        return 400, {"error": "Choose a branch to switch to."}
+    other = worktree_holding(info["repo"], branch)
+    if other and not same_folder(other, info["repo"]):
+        return 409, {"error": f"{branch} is checked out in another worktree ({other}): choose that worktree as the repo instead."}
+    with COMMIT_LOCK:
+        code, out, err = git_run(info["repo"], ["switch", branch])
+    if code != 0:
+        return 409, {"error": "git couldn't switch branch (your changes would be overwritten?): " + (err or out).strip()[-600:]}
+    return 200, {"ok": True, "repo": info["repo"], "branch": branch}
 
 
 parse_unified = mrhost.parse_unified  # (a unified diff's hunks, in the Code Diff page's shape)
@@ -15069,7 +15113,8 @@ class Handler(BaseHTTPRequestHandler):
             folder = feature_dir(q.get("name", [""])[0])
             if not folder:
                 return self.send(404, {"error": "no such feature"})
-            return self.send(200, commit_info(folder, detail=q.get("detail", [""])[0] == "1"))
+            return self.send(200, commit_info(folder, detail=q.get("detail", [""])[0] == "1",
+                                              pick_repo=q.get("repo", [""])[0].strip(), pick_branch=q.get("branch", [""])[0].strip()))
         if path == "/api/merge/skill":
             wanted = q.get("name", [""])[0]
             return self.send(200, merge_skill_view(feature_dir(wanted) if wanted else None))
@@ -15528,11 +15573,11 @@ class Handler(BaseHTTPRequestHandler):
             else:
                 code, answer = review_done(folder)
             return self.send(code, answer)
-        if path == "/api/commit":
+        if path in ("/api/commit", "/api/commit/switch"):
             folder = feature_dir(str(b.get("name", "")))
             if not folder:
                 return self.send(404, {"error": "no such feature"})
-            code, answer = feature_commit(st, folder, b if isinstance(b, dict) else {})
+            code, answer = (feature_commit if path == "/api/commit" else lambda _s, f, x: commit_switch(f, x))(st, folder, b if isinstance(b, dict) else {})
             return self.send(code, answer)
         if path in ("/api/unit-commit", "/api/unit-continue"):
             folder = feature_dir(str(b.get("name", "")))
