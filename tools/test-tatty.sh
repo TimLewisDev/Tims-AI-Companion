@@ -1572,6 +1572,7 @@ get "/api/review?name=Reviewing" >"$T/j"
 has "the feature's own branch is offered" "$T/j" '"branch": "feature/Brand-New"'
 get "/api/review?name=Reviewing&repo=$ORW" >"$T/j"
 has "another repo offers the branch it is on" "$T/j" '"branch": "main"'
+[ "$(pick "$T/j" "'feature/other' in d['branches'] and any(r.lower().endswith('otherrepo') for r in d['repos'])")" = True ] && ok "and its branches and repos are listed to choose from" || bad "its branches and repos are listed" "$(head -c 400 "$T/j")"
 get "/api/review?name=Reviewing&repo=$T" >"$T/j"
 has "a folder that isn't a repo is said not to be" "$T/j" "isn't in a git repository"
 [ "$(code -H "X-TT-Token: $K" "$U/api/review?name=Nope")" = 404 ] && ok "no such feature" || bad "no such feature"
@@ -1649,6 +1650,24 @@ git -C "$CR" status --porcelain >"$T/st"
 [ "$(cat "$T/st" | tr -d '\r' | tr '\n' ' ')" = "?? .env " ] && ok "all but the file that looks like a secret" || bad "all but the file that looks like a secret" "$(cat "$T/st")"
 get "/api/commit?name=Commit%20Demo" >"$T/j"
 [ "$(pick "$T/j" "[f['path'] for f in d['files']]")" = "['.env']" ] && ok "the page then lists only that" || bad "the page then lists only that"
+# choosing the repo and branch on the page, and pointing the feature at them
+git -C "$CR" branch other-branch
+get "/api/commit?name=Commit%20Demo&branch=other-branch" >"$T/j"
+[ "$(pick "$T/j" "(d['branch'], d['current'], d['picked'])")" = "('other-branch', 'feature/Commit-Demo', True)" ] && ok "a chosen branch is the one expected" || bad "a chosen branch is the one expected" "$(head -c 400 "$T/j")"
+[ "$(pick "$T/j" "'other-branch' in d['branches'] and len(d['repos']) >= 1")" = True ] && ok "the page is told the branches and repos to choose from" || bad "the branches and repos to choose from"
+get "/api/commit?name=Commit%20Demo&branch=nope-branch" >"$T/j"
+has "a branch that isn't there is said so" "$T/j" "has no branch nope-branch"
+get "/api/commit?name=Commit%20Demo&repo=$(printf %s "$T" | sed 's/ /%20/g')" >"$T/j"
+has "a repo that isn't offered is refused" "$T/j" "isn't one of the repositories"
+[ "$(code -H "X-TT-Token: $K" -H 'Content-Type: application/json' -d '{"name":"Commit Demo","branch":""}' "$U/api/commit/switch")" = 400 ] && ok "switching needs a branch" || bad "switching needs a branch"
+[ "$(code -H "X-TT-Token: $K" -H 'Content-Type: application/json' -d '{"name":"Commit Demo","branch":"other-branch"}' "$U/api/commit/switch")" = 200 ] && ok "the repo is switched to the chosen branch" || bad "the repo is switched to the chosen branch"
+[ "$(git -C "$CR" branch --show-current)" = other-branch ] && ok "and is on it" || bad "and is on it"
+[ "$(code -H "X-TT-Token: $K" -H 'Content-Type: application/json' -d "{\"name\":\"Commit Demo\",\"repo\":\"$CRW\",\"branch\":\"other-branch\"}" "$U/api/branch/point")" = 200 ] && ok "the feature is pointed at the chosen branch" || bad "the feature is pointed at the chosen branch"
+has "and its record says so" "$TATTY_HOME/branches.json" '"branch": "other-branch"'
+[ "$(code -H "X-TT-Token: $K" -H 'Content-Type: application/json' -d '{"name":"Commit Demo","repo":"/nowhere","branch":"main"}' "$U/api/branch/point")" = 400 ] && ok "pointing at a repo that isn't offered is refused" || bad "pointing at a repo that isn't offered is refused"
+[ "$(code -H "X-TT-Token: $K" -H 'Content-Type: application/json' -d "{\"name\":\"Commit Demo\",\"repo\":\"$CRW\",\"branch\":\"nope-branch\"}" "$U/api/branch/point")" = 400 ] && ok "and at a branch that isn't there" || bad "and at a branch that isn't there"
+post /api/branch/point "{\"name\":\"Commit Demo\",\"repo\":\"$CRW\",\"branch\":\"feature/Commit-Demo\"}" >/dev/null
+git -C "$CR" switch -q feature/Commit-Demo
 
 # --- the file view: what one changed file looks like, which work units changed it, what no unit explains
 FV="$T/fileviewrepo"

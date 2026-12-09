@@ -7,10 +7,13 @@
 
 function reviewStart(f, onChange, command = "/tt-branch-review") {
   const enc = encodeURIComponent;
-  const branch = el("input", { placeholder: "blank: the branch that is checked out", "aria-label": "branch to review", id: "review-branch" });
-  const against = el("input", { placeholder: "blank: the repo's default branch", "aria-label": "compare with", id: "review-against" });
+  const listId = "review-branches-" + Math.random().toString(36).slice(2, 8);
+  const branches = el("datalist", { id: listId });  // the repo's local branches: click the field to choose one, or type another
+  const branch = el("input", { placeholder: "blank: the branch that is checked out", "aria-label": "branch to review", id: "review-branch", list: listId });
+  const against = el("input", { placeholder: "blank: the repo's default branch", "aria-label": "compare with", id: "review-against", list: listId });
+  const repoPick = el("select", { id: "review-repo-select", "aria-label": "repository to review" });
   const repoLine = el("div", { class: "project-line small", id: "review-repo" });
-  const node = el("div", { class: "review-start" }, repoLine,
+  const node = el("div", { class: "review-start" }, repoLine, branches,
     el("div", { class: "start-inputs" },
       el("label", {}, el("span", { class: "dim small" }, "branch to review"), branch),
       el("label", {}, el("span", { class: "dim small" }, "compare with"), against)),
@@ -29,6 +32,7 @@ function reviewStart(f, onChange, command = "/tt-branch-review") {
     repoLine.replaceChildren("Reviews the repo ",
       info.repo ? copyable(info.repo) : el("strong", { class: "st missing" }, "no repository yet"),
       el("button", { type: "button", id: "review-change", onclick: change }, "Change…"),
+      (info.repos || []).length > 1 ? repoPick : "",
       info.note ? el("div", { class: "st missing" }, info.note) : "",
       info.repo && !same && info.project ? el("div", { class: "dim" }, `The session starts in it, not in this feature's project (${info.project}).`) : "");
   };
@@ -37,6 +41,8 @@ function reviewStart(f, onChange, command = "/tt-branch-review") {
     try { info = await api("/api/review?name=" + enc(f.name) + (repo ? "&repo=" + enc(repo) : "")); }
     catch (e) { info = { repo: "", note: String(e.message || e) }; }
     if (info.branch) branch.value = info.branch;
+    branches.replaceChildren(...(info.branches || []).map(b => el("option", { value: b })));
+    repoPick.replaceChildren(...(info.repos || []).map(r => el("option", { value: r, selected: r.toLowerCase() === String(info.repo).toLowerCase() }, r)));
     draw();
     onChange();
   }
@@ -48,6 +54,7 @@ function reviewStart(f, onChange, command = "/tt-branch-review") {
     } catch (e) { alert(e.message || e); }
   }
 
+  repoPick.addEventListener("change", () => load(repoPick.value));
   branch.addEventListener("input", onChange);
   against.addEventListener("input", onChange);
   draw();
