@@ -1,0 +1,678 @@
+<!doctype html>
+<html lang="en" data-shade="dark" data-theme="dark">
+<head>
+<meta charset="utf-8">
+<title>Tatty: the feature page by section (mock-up)</title>
+<!--
+  A mock-up board: the feature page with a list of workflow sections instead of one Continue button.
+  It loads the app's own theme.css, looks.css and looks.js by relative path, so the scene is the real
+  Minimal drawing. The data is made up. Only the frame around the scene (the top line, the hero, the
+  attention strip, the section list, the dock and the drawer) is what this board proposes.
+  Open it straight from the folder: no server, no build step.
+-->
+<link rel="stylesheet" href="../../plugins/tatty/app/web/theme.css">
+<link rel="stylesheet" href="../../plugins/tatty/app/web/looks.css">
+<style>
+/* ---------------------------------------------------------------- the board's own bar (not part of the proposal) */
+html, body { height: 100%; margin: 0; }
+body { background: var(--bg); color: var(--ink); font: 14px/1.45 system-ui, "Segoe UI", sans-serif; display: flex; flex-direction: column; }
+.sp-bb { display: flex; flex-wrap: wrap; gap: 6px 16px; align-items: center; padding: 6px 14px; background: #101216; color: #d8dde3; font-size: 12.5px; border-bottom: 1px solid #2a2e35; }
+.sp-bb b { color: #fff; font-size: 13px; margin-right: 6px; }
+.sp-bb label { display: inline-flex; gap: 5px; align-items: center; }
+.sp-bb select, .sp-bb button { font: inherit; font-size: 12.5px; background: #1c1f25; color: #e6e6e6; border: 1px solid #3a3f48; border-radius: 6px; padding: 3px 8px; cursor: pointer; }
+.sp-bb button.on { background: #3b6ea8; border-color: #3b6ea8; color: #fff; }
+.sp-bb .seg { display: inline-flex; } .sp-bb .seg button { border-radius: 0; } .sp-bb .seg button:first-child { border-radius: 6px 0 0 6px; } .sp-bb .seg button:last-child { border-radius: 0 6px 6px 0; }
+.sp-bb .sp { flex: 1; }
+.sp-bb [hidden] { display: none; }
+
+/* ---------------------------------------------------------------- the app's frame, as in the screenshots */
+.app { flex: 1; min-height: 0; display: flex; flex-direction: column; }
+.titlebar, .apphead { display: flex; align-items: center; gap: 12px; padding: 6px 16px; background: var(--panel); border-bottom: 1px solid var(--line); white-space: nowrap; }
+.titlebar { font-size: 12.5px; padding: 4px 12px; }
+.titlebar .mini { display: inline-flex; border: 1px solid var(--line); border-radius: 6px; overflow: hidden; }
+.titlebar .mini span { padding: 1px 8px; border-right: 1px solid var(--line); color: var(--dim); } .titlebar .mini span.on { color: var(--accent); background: var(--accent-soft); }
+.titlebar .wbtn { border: 1px solid var(--line); border-radius: 5px; padding: 1px 8px; }
+.bot { font-family: var(--mono); color: var(--accent); }
+.apphead nav { display: flex; gap: 4px; } .apphead nav span { padding: 4px 10px; border-radius: 6px; } .apphead nav span.on { color: var(--accent); background: var(--accent-soft); }
+.apphead .path { font-family: var(--mono); font-size: 12px; color: var(--dim); overflow: hidden; text-overflow: ellipsis; }
+.apphead .dim { color: var(--dim); }
+.pill { font-size: 12px; border: 1px solid var(--line); border-radius: 12px; padding: 1px 9px; }
+.pill.ok { color: var(--ok); border-color: var(--ok); }
+.coins { font-weight: 700; } .grow { flex: 1; }
+.appmain { flex: 1; min-height: 0; display: flex; position: relative; }
+.rail { width: 52px; flex: none; border-right: 1px solid var(--line); background: color-mix(in srgb, var(--panel) 86%, transparent); display: flex; flex-direction: column; align-items: center; gap: 4px; padding: 10px 0; z-index: 5; }
+.rail .ri { width: 38px; height: 34px; display: grid; place-items: center; border-radius: 8px; color: var(--dim); cursor: pointer; position: relative; font-size: 15px; }
+.rail .ri:hover { background: var(--accent-soft); color: var(--ink); }
+.rail .ri.on { color: var(--accent); background: var(--accent-soft); }
+.rail .ri[data-tip]:hover::after { content: attr(data-tip); position: absolute; left: 44px; white-space: nowrap; background: var(--panel); color: var(--ink); border: 1px solid var(--line); border-radius: 6px; padding: 2px 8px; font-size: 12px; box-shadow: 0 4px 12px rgba(0,0,0,.2); z-index: 30; }
+
+/* ---------------------------------------------------------------- THE PROPOSAL: the page */
+.stage-host { flex: 1; min-width: 0; position: relative; overflow: hidden; }
+.stage-host > .jy { position: absolute; inset: 0; margin: 0; border: 0; border-radius: 0; display: flex; flex-direction: column; padding: 16px clamp(18px, 3vw, 56px) 14px; overflow-x: hidden; overflow-y: auto; }
+.stage-host > .jy .jy-scene { flex: none; padding: 6px 0; z-index: 1; }
+.stage-host > .jy .jy-scene svg { max-width: 1500px; margin: 0 auto; }
+.stage-host > .jy .sp-top, .stage-host > .jy .sp-hero, .stage-host > .jy .sp-lists, .stage-host > .jy .sp-dock { position: relative; z-index: 3; flex: none; }
+.sp-top { display: flex; align-items: center; gap: 10px; font-size: 13px; }
+.sp-top .sp-id { font-weight: 700; white-space: nowrap; }
+.sp-top .sp-title { opacity: .8; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; min-width: 0; }
+.sp-top .sp-chip { font-size: 11px; letter-spacing: .06em; text-transform: uppercase; border: 1px solid color-mix(in srgb, currentColor 35%, transparent); border-radius: 10px; padding: 0 8px; white-space: nowrap; opacity: .85; }
+.sp-top .sp-when { opacity: .6; white-space: nowrap; font-size: 12px; }
+.sp-top .sp-acts { margin-left: auto; display: flex; gap: 6px; flex: none; position: relative; }
+.sp-top .sp-acts button { font: inherit; font-size: 12.5px; color: inherit; background: color-mix(in srgb, currentColor 6%, transparent); border: 1px solid color-mix(in srgb, currentColor 25%, transparent); border-radius: 8px; padding: 4px 10px; cursor: pointer; }
+.sp-menu { position: absolute; right: 0; top: 30px; z-index: 9; min-width: 200px; background: var(--panel); color: var(--ink); border: 1px solid var(--line); border-radius: 10px; box-shadow: 0 8px 24px rgba(0,0,0,.25); padding: 4px; }
+.sp-menu[hidden] { display: none; }
+.sp-acts .sp-menu button { display: block; width: 100%; text-align: left; font: inherit; font-size: 13px; padding: 6px 10px; border: 0; background: none; color: inherit; border-radius: 6px; cursor: pointer; }
+.sp-menu button:hover { background: var(--accent-soft); } .sp-menu button[disabled] { opacity: .4; cursor: not-allowed; } .sp-menu hr { border: 0; border-top: 1px solid var(--line); margin: 4px 0; }
+.sp-hero { position: relative; z-index: 2; min-height: 64px; margin-top: 14px; }
+.stage-host > .jy .sp-hero .h-kick { font-size: 12.5px; }
+.stage-host > .jy .sp-hero .h-big { font-size: clamp(28px, 2.6vw, 44px); margin: 4px 0; }
+.stage-host > .jy .sp-hero .h-sub { font-size: 15px; }
+
+/* the attention strip and the section list: the one place to act */
+.sp-lists { width: 100%; max-width: 1180px; margin: 6px auto 12px; display: flex; flex-direction: column; gap: 10px; }
+.sp-attn { display: flex; flex-direction: column; gap: 4px; }
+.sp-attn[hidden] { display: none; }
+.sp-attn div { padding: 7px 12px; border-radius: 9px; background: color-mix(in srgb, var(--accent) 12%, transparent); border: 1px solid color-mix(in srgb, var(--accent) 45%, transparent); font-size: 13.5px; }
+.sp-listbar { display: flex; align-items: center; gap: 10px; }
+.sp-listbar h3 { margin: 0; font-size: 14px; flex: 1; }
+.sp-list { display: flex; flex-direction: column; border: 1px solid var(--line); border-radius: 12px; background: color-mix(in srgb, var(--panel) 92%, transparent); }
+.sp-row { display: grid; grid-template-columns: 190px 1fr auto; gap: 6px 16px; padding: 10px 14px; border-top: 1px solid var(--line); align-items: start; }
+.sp-row:first-child { border-top: 0; }
+.sp-row.suggested { background: color-mix(in srgb, var(--accent) 7%, transparent); }
+.sp-name { font-weight: 700; font-size: 14.5px; }
+.sp-state { display: block; font-size: 12px; font-weight: 600; margin-top: 2px; color: var(--dim); }
+.sp-state.s-doing { color: var(--accent); } .sp-state.s-done { color: var(--ok); } .sp-state.s-stale { color: var(--warn); } .sp-state.s-blocked { color: var(--dim); font-style: italic; }
+.sp-mark { display: inline-block; font-size: 10.5px; letter-spacing: .06em; text-transform: uppercase; color: var(--on-accent); background: var(--accent); border-radius: 9px; padding: 0 7px; margin-left: 6px; vertical-align: 2px; }
+.sp-body { display: flex; flex-direction: column; gap: 4px; font-size: 13px; min-width: 0; }
+.sp-docs { color: var(--ink); } .sp-docs small { color: var(--dim); }
+.sp-none { color: var(--dim); }
+.sp-flag { color: var(--warn); }
+.sp-why { color: var(--dim); }
+.sp-warn { padding: 6px 10px; border-radius: 8px; background: color-mix(in srgb, var(--warn) 16%, transparent); border: 1px solid color-mix(in srgb, var(--warn) 55%, transparent); }
+.sp-units { display: flex; flex-direction: column; gap: 4px; margin-top: 2px; padding: 8px 10px; border: 1px solid var(--line); border-radius: 8px; background: var(--bg); }
+.sp-unit { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; }
+.sp-acts2 { display: flex; flex-direction: column; align-items: flex-end; gap: 6px; }
+.sp-acts2 .sp-btns { display: flex; gap: 6px; flex-wrap: wrap; justify-content: flex-end; }
+.sp-run { font-size: 11px; letter-spacing: .06em; text-transform: uppercase; color: var(--on-accent); background: var(--accent); border-radius: 9px; padding: 0 8px; }
+.sp-seg { display: inline-flex; font-size: 12px; } .sp-seg button { border-radius: 0; } .sp-seg button:first-child { border-radius: 6px 0 0 6px; } .sp-seg button:last-child { border-radius: 0 6px 6px 0; }
+.sp-seg button.on { background: var(--accent-soft); color: var(--accent); border-color: var(--accent); }
+.btn { font: inherit; font-size: 13px; cursor: pointer; border-radius: 8px; padding: 4px 11px; border: 1px solid var(--line); background: var(--panel); color: var(--ink); }
+.btn.primary { background: var(--accent); border-color: var(--accent); color: var(--on-accent); }
+.btn.quiet { color: var(--dim); }
+.btn[disabled] { opacity: .4; cursor: not-allowed; }
+.btn.small { font-size: 12px; padding: 2px 8px; }
+.sp-dock { display: flex; gap: 6px; flex-wrap: wrap; justify-content: center; margin: 0 auto; }
+.sp-dock button { font: inherit; font-size: 12px; padding: 5px 11px; border-radius: 999px; cursor: pointer; background: transparent; color: inherit; border: 1px solid currentColor; opacity: .6; }
+.sp-dock button:hover, .sp-dock button.open { opacity: 1; }
+
+/* the review's four steps drawn as a line, the open request and the next-skill offer */
+.sp-steps { display: flex; align-items: center; margin: 2px 0; }
+.sp-step { display: flex; align-items: center; font-size: 12px; color: var(--dim); }
+.sp-step i { width: 10px; height: 10px; border-radius: 50%; border: 2px solid var(--line); background: var(--bg); margin-right: 5px; }
+.sp-step + .sp-step::before { content: ""; width: 28px; height: 2px; background: var(--line); margin: 0 8px; }
+.sp-step.past i { background: var(--ok); border-color: var(--ok); }
+.sp-step.at { color: var(--ink); font-weight: 700; } .sp-step.at i { background: var(--accent); border-color: var(--accent); }
+.sp-offer { font-weight: 600; color: var(--accent); }
+.sp-link { color: var(--accent); }
+.sp-body code, .drawer code { font-family: var(--mono); font-size: 12px; }
+
+/* the settings table in the drawer */
+.drawer.wide { width: min(840px, 96%); }
+.sp-setrow { display: grid; grid-template-columns: 92px 1fr 1fr; gap: 8px 14px; padding: 9px 0; border-top: 1px solid var(--line); align-items: start; }
+.sp-sethead { border-top: 0; color: var(--dim); font-size: 12px; font-weight: 600; padding-bottom: 2px; }
+.sp-cell { display: flex; flex-direction: column; gap: 5px; min-width: 0; }
+.sp-chain { display: flex; flex-wrap: wrap; gap: 5px; align-items: center; }
+.sp-chipx { display: inline-flex; align-items: center; gap: 2px; border: 1px solid var(--line); border-radius: 12px; padding: 0 3px 0 9px; font-family: var(--mono); font-size: 12px; background: var(--bg); }
+.sp-chipx.muted { color: var(--dim); padding-right: 9px; }
+.sp-chipx button { font: inherit; font-size: 11px; line-height: 1; border: 0; background: none; color: var(--dim); cursor: pointer; padding: 3px 3px; border-radius: 6px; }
+.sp-chipx button:hover { background: var(--accent-soft); color: var(--ink); }
+.sp-addwrap { position: relative; display: inline-block; }
+.sp-chain .sp-menu { left: 0; right: auto; top: 28px; min-width: 300px; max-height: 220px; overflow: auto; }
+.sp-chain .sp-menu button { display: block; width: 100%; text-align: left; font: inherit; font-size: 12.5px; padding: 5px 9px; border: 0; background: none; color: inherit; border-radius: 6px; cursor: pointer; }
+.sp-chain .sp-menu button small { color: var(--dim); }
+.sp-saved { display: block; font-size: 11.5px; color: var(--ok); margin-top: 2px; }
+.sp-saved[hidden] { display: none; }
+.sp-servernote { font-size: 12px; color: var(--warn); }
+.rail .badge { position: absolute; top: -2px; right: -3px; font-size: 10px; line-height: 14px; min-width: 14px; text-align: center; background: var(--accent); color: var(--on-accent); border-radius: 8px; padding: 0 3px; }
+
+/* a small dialog over the page */
+.sp-dialog { position: absolute; inset: 0; z-index: 40; display: grid; place-items: center; background: rgba(0,0,0,.35); }
+.sp-dialog[hidden] { display: none; }
+.sp-dialog .box { width: min(460px, 92%); background: var(--panel); color: var(--ink); border: 1px solid var(--line); border-radius: 12px; padding: 16px 18px; box-shadow: 0 16px 40px rgba(0,0,0,.35); display: flex; flex-direction: column; gap: 10px; }
+.sp-dialog h3 { margin: 0; font-size: 15px; } .sp-dialog p { margin: 0; font-size: 13px; color: var(--dim); }
+.sp-dialog .btns { display: flex; gap: 8px; justify-content: flex-end; }
+
+/* a drawer over the page, from the right */
+.drawer { position: absolute; top: 0; right: 0; bottom: 0; width: min(460px, 92%); z-index: 20; background: var(--panel); color: var(--ink); border-left: 1px solid var(--line); box-shadow: -12px 0 32px rgba(0,0,0,.28); display: flex; flex-direction: column; }
+.drawer[hidden] { display: none; }
+.drawer .dh { display: flex; align-items: center; gap: 8px; padding: 12px 16px; border-bottom: 1px solid var(--line); }
+.drawer .dh h3 { margin: 0; font-size: 15px; flex: 1; }
+.drawer .dh button { font: inherit; border: 1px solid var(--line); background: var(--panel); color: var(--ink); border-radius: 6px; padding: 2px 9px; cursor: pointer; }
+.drawer .db { overflow: auto; padding: 12px 16px 20px; display: flex; flex-direction: column; gap: 10px; font-size: 13px; }
+.drawer .row { display: flex; gap: 10px; align-items: baseline; } .drawer .row .k { color: var(--dim); width: 110px; flex: none; }
+.drawer .doc { padding: 6px 8px; border-radius: 6px; } .drawer .doc:hover { background: var(--accent-soft); } .drawer .doc small { display: block; color: var(--dim); }
+.drawer .card { background: var(--bg); border: 1px solid var(--line); border-radius: 8px; padding: 9px 11px; display: flex; flex-direction: column; gap: 6px; }
+
+/* the note: what is made up, and what the engineer is asked to accept */
+.notes { position: fixed; top: 44px; right: 14px; width: min(620px, 94vw); max-height: calc(100vh - 70px); overflow: auto; z-index: 50; background: #fff; color: #1f2328; border: 1px solid #d0d4da; border-radius: 12px; box-shadow: 0 16px 40px rgba(0,0,0,.35); padding: 14px 18px; font-size: 13.5px; }
+.notes[hidden] { display: none; }
+.notes h2 { font-size: 16px; margin: 4px 0 6px; } .notes h3 { font-size: 14px; margin: 12px 0 4px; }
+.notes li { margin: 3px 0; } .notes code { background: #eef1f5; padding: 0 4px; border-radius: 4px; }
+.notes .x { float: right; font: inherit; border: 1px solid #ccc; background: #fff; border-radius: 6px; cursor: pointer; }
+</style>
+</head>
+<body>
+<div class="sp-bb" id="bb">
+  <b>The feature page by section</b>
+  <label>Case <select id="case"></select></label>
+  <span class="seg" id="sub" hidden></span>
+  <span class="seg" id="shade"><button data-v="light">Light</button><button data-v="dark">Dark</button></span>
+  <label><input type="checkbox" id="motion" checked> Motion</label>
+  <span class="sp"></span>
+  <button id="notesbtn">The note: what to accept</button>
+</div>
+
+<div class="app">
+  <div class="titlebar"><span class="bot">[◉_◉]</span> <strong>Tatty</strong>
+    <span class="mini"><span class="on">Engineering</span><span>Design</span><span>Production</span></span>
+    <span class="grow"></span><span class="wbtn">Minimise</span><span class="wbtn">Restore</span><span class="wbtn">Compact</span><span class="wbtn">×</span></div>
+  <header class="apphead"><span class="bot">[◉_◉]</span> <strong>Tatty</strong> <span class="pill">2 · Demo</span> <span class="dim">your TT toolbox companion</span>
+    <nav><span>Projects</span><span>Home</span><span class="on">Features</span><span>Toolbox</span></nav>
+    <span class="path">C:/work/demo</span><span class="grow"></span>
+    <span class="pill ok">connected</span><span class="coins">● 272</span><span>☀</span><span id="gear" title="Settings" style="cursor:pointer">⚙</span><span class="pill" id="sess">no session</span></header>
+  <div class="appmain">
+    <nav class="rail" id="rail"></nav>
+    <section class="stage-host" id="host"></section>
+    <aside class="drawer" id="drawer" hidden><div class="dh"><h3 id="dtitle"></h3><button id="dclose" title="Close (Esc)">×</button></div><div class="db" id="dbody"></div></aside>
+    <div class="sp-dialog" id="dialog" hidden>
+      <div class="box">
+        <h3>Revise or start fresh</h3>
+        <button class="btn primary" id="plan-revise">Revise this plan</button>
+        <button class="btn" id="plan-fresh">Start a fresh plan</button>
+        <p>A fresh plan keeps the old plan set in earlier versions.</p>
+        <div class="btns"><button class="btn quiet" id="dialog-close">Cancel</button></div>
+      </div>
+    </div>
+  </div>
+</div>
+
+<div class="notes" id="notes">
+  <button class="x" id="notesx">×</button>
+  <h2>The feature page by section: a mock-up</h2>
+  <p>Everything on this page is <b>made up</b>: the features, the times, the costs and the sessions. Nothing here runs, and nothing is saved. The scene is the app's own Minimal drawing, loaded from the app's files; the frame around it is what this page proposes. Use the <i>Case</i> menu to move between situations.</p>
+  <h3>What you are asked to accept</h3>
+  <ul>
+    <li>The page, its words and its layout: the top line, the hero, the scene, the attention strip, the section list and the dock. There is no single Continue button: each section has its own Start button, and the suggested next section carries a mark.</li>
+    <li>The situations this page draws: a new feature, a part-built feature whose plan was revised, a feature with a session at work, a feature at Review and Merge (three steps: reviewing, request open, merged), and a feature whose rows offer the next skill, with the settings table open from the gear in the header.</li>
+    <li>The decisions listed next.</li>
+  </ul>
+  <h3>Decisions this page asks you to accept</h3>
+  <ol>
+    <li>A section that can't start yet is drawn in the scene as a plain not-started node, not as "left out". The list says "Can't start yet", names what is missing, and offers a button that starts the section which supplies it.</li>
+    <li>The hero's words, one set for each of five states, shown below. None of them mentions Continue.</li>
+    <li>Plan's lite variant: beside Plan's Start button a small choice "Full plan | Lite brief", defaulting to the full plan. Build with no breakdown: a choice "From the breakdown | From the brief", shown only when the feature has no breakdown.</li>
+    <li>"Quick start" is shown only when the server says it is allowed. It appears only on a feature with no plan, breakdown, Familiarisation document or Debug Log.</li>
+    <li>The project and the stages line (the project, model and worktree fields, and the "stages" text) live in the Start panel that opens from a Start button, not in the hero.</li>
+    <li>The Commit rail item shows once Build is done or Review is in progress.</li>
+    <li>The settings table's shape: a chain of chips per section, the user default beside the project override, and Plan's and Build's alternative chains as a second line on the row.</li>
+    <li>"Use the default" clears a project's override; the existing Merge skill setting shows as the Merge row's override until the row is changed.</li>
+    <li>A skill that finished makes the row offer the next skill in its chain; a chain whose every skill has finished offers its first skill again, and the row stays Done.</li>
+    <li>Going back to Planning is offered from Review and from Merge until the request is merged, and not after.</li>
+    <li>A Done unit affected by a revision is answered one by one (Reopen or Accept as it is), and answering moves nothing until the next run of the build skill.</li>
+    <li>Review draws its four steps (Review, Decide, Apply, Commit) as a line with the current one marked, and the open request shows on the Merge row. The rail gains Commit and Review suggestions (with a count of those waiting) while Review is open, and Merge request once the request is open.</li>
+  </ol>
+  <h3>The hero's words, by state</h3>
+  <ul id="herowords"></ul>
+  <p><b>Accepted 2026-12-03 by Tim Lewis</b></p>
+</div>
+
+<script>
+"use strict";
+// The app's motion switch, for looks.js (wallet.js in the app)
+let MOTION = true;
+window.TattyWallet = { motion: () => MOTION };
+</script>
+<script src="../../plugins/tatty/app/web/looks.js"></script>
+<script id="page">
+"use strict";
+const $ = s => document.querySelector(s);
+function E(tag, cls, ...kids) { const e = document.createElement(tag); if (cls) e.className = cls; for (const k of kids) if (k != null && k !== false && k !== "") e.append(k); return e; }
+function B(label, cls, on) { const b = E("button", "btn " + (cls || ""), label); if (on) b.addEventListener("click", on); return b; }
+
+// ---------------------------------------------------------------- the words
+// The state words, in one place, so the page and the scene say the same thing.
+const WORD = { todo: "Not started", doing: "In progress", done: "Done", stale: "Done, possibly out of date", skipped: "Skipped", blocked: "Can't start yet" };
+// A section's state as a node of the scene. Minimal draws only done, now, next, todo, skip and out.
+const NODE = { todo: "todo", doing: "now", done: "done", stale: "done", skipped: "skip", blocked: "todo" };
+const KEYS = ["explore", "debug", "plan", "breakdown", "build", "review", "merge"];
+const NAME = { explore: "Explore", debug: "Debug", plan: "Plan", breakdown: "Task Breakdown", build: "Build", review: "Review", merge: "Merge" };
+const REVIEW_STEPS = ["Review", "Decide", "Apply", "Commit"];
+const PLAN_STAGES = ["Requirements", "Scope", "Approach", "Tech design", "Whole plan", "Sign-off"];
+// A section's chain of skills: the plain name on the button, the skill id as its tooltip.
+const CHAIN = {
+  explore: [["tt-familiarise", "Explore the code"], ["tt-familiarisation-doc", "Write it up"]],
+  debug: [["tt-debug", "Debug"]],
+  plan: [["tt-adversarial-plan", "Plan"]],
+  breakdown: [["tt-task-breakdown", "Break it into tasks"]],
+  build: [["tt-execute", "Build"]],
+  review: [["tatty:review", "Review"]],
+  merge: [["tatty:merge", "Merge"]],
+};
+const SUPPLIES_BUTTON = { plan: "Start Plan", breakdown: "Start Task Breakdown", build: "Start Build", review: "Start Review" };
+
+// The hero's words, one function for each state. The page has no Continue button, so none says it.
+const HERO = {
+  fresh: { label: "Nothing done, no session", say: c => ({ kick: "Ready to start", big: "Nothing started yet", sub: `Suggested next: ${NAME[c.suggested]}. Pick any section below to start it.` }) },
+  partial: { label: "Part-built, no session", say: c => ({ kick: "Part-built", big: `Suggested next: ${NAME[c.suggested]}`, sub: c.heroSub }) },
+  running: { label: "A session is working", say: c => ({ kick: "Now", big: `${NAME[c.session.key]} · ${c.session.at}`, sub: `A ${c.session.name} session is working on it · ${c.session.time}` }) },
+  idle: { label: "A session is open but idle (used only when a session is open)", say: c => ({ kick: `${NAME[c.session.key]} · ${c.session.at}`, big: "Waiting for you", sub: `The ${c.session.name} session is open but idle: open it to carry on` }) },
+  merged: { label: "Everything merged", say: () => ({ kick: "Merged", big: "Journey complete", sub: "Merged into develop" }) },
+};
+
+// ---------------------------------------------------------------- the cases (made-up data)
+// A section: its state (todo, doing, done, stale, skipped, blocked), what it produced, and the rest.
+const sec = (s, o) => Object.assign({ s, docs: [] }, o);
+const UNITS14 = { total: 14, done: 8, doing: 9 };
+// The part-built feature the second and third cases share.
+const TAT42 = () => ({
+  feat: "TAT-0042", title: "Items take up one slot", chips: ["Feature"], when: "updated 5 h ago",
+  docs: [["Ticket", "12 days ago"], ["Familiarisation", "12 days ago"], ["Comprehensive Tech Plan · revision 2", "2 days ago"], ["Tech Plan", "2 days ago"], ["Tech Proposals", "6 days ago"], ["Task Breakdown · plan read: revision 1", "5 days ago"], ["Task Status", "5 h ago"]],
+  hasBreakdown: true, units: UNITS14,
+  sections: {
+    explore: sec("done", { docs: [["Familiarisation", "12 days ago"]] }),
+    debug: sec("todo"),
+    plan: sec("done", { docs: [["Comprehensive Tech Plan · revision 2", "added 2 days ago"], ["Tech Plan · revision 2", "2 days ago"], ["Tech Proposals", "6 days ago"]], note: "Revision 1 signed off 6 days ago; revision 2 added 2 days ago.", hasPlan: true }),
+    breakdown: sec("stale", { docs: [["Task Breakdown · plan read: revision 1", "5 days ago"], ["Task Status", "5 h ago"]], flag: "The plan is at revision 2, newer than the revision this breakdown read (revision 1). Possibly affected: units 3 and 6." }),
+    build: sec("doing", { docs: [["14 units: 8 done, unit 9 in progress", "Task Status, 5 h ago"]], flag: "Possibly affected by the new plan revision: units 3 and 6.",
+      stale: [{ n: 3, name: "Unit 3 · Capture" }, { n: 6, name: "Unit 6 · Parity" }] }),
+    review: sec("todo"),
+    merge: sec("blocked", { why: "needs the review to be done", supplies: "review" }),
+  },
+});
+
+const CASES = [
+  { id: "fresh", name: "A new feature, nothing done", hero: "fresh", suggested: "explore", session: null, quick: true,
+    feat: "TAT-0050", title: "Show crafted items in their own list", chips: ["Feature", "created just now"], when: "updated just now",
+    docs: [["Ticket", "just now"]], hasBreakdown: false, units: null, attention: [],
+    sections: {
+      explore: sec("todo"), debug: sec("todo"), plan: sec("todo"),
+      breakdown: sec("blocked", { why: "needs a signed-off plan", supplies: "plan" }),
+      build: sec("blocked", { why: "needs a Task Status or a lite brief", supplies: "breakdown" }),
+      review: sec("blocked", { why: "needs commits on the branch", supplies: "build" }),
+      merge: sec("blocked", { why: "needs the review to be done", supplies: "review" }),
+    },
+    dock: [["docs", "Documents · 1"], ["timeline", "Timeline"], ["usage", "Usage · $0.00"]] },
+  { id: "revised", name: "Part-built, the plan was revised", hero: "partial", suggested: "build", session: null, quick: false,
+    ...TAT42(), attention: ["Unit 9 of 14 is waiting for you to start it"],
+    heroSub: "The plan is at revision 2 and the breakdown read revision 1. Nothing runs until you start a section.",
+    dock: [["docs", "Documents · 7"], ["timeline", "Timeline"], ["usage", "Usage · $41.20"]] },
+  { id: "running", name: "A session at work (Plan)", hero: "running", suggested: null, quick: false,
+    ...TAT42(), when: "updated just now", attention: [],
+    session: { key: "plan", name: "Planning", doing: "Revise this plan", at: "Approach", time: "14 min · $0.84" },
+    planStages: ["done", "done", "doing", "todo", "todo", "todo"],
+    dock: [["docs", "Documents · 7"], ["sessions", "Sessions · 1"], ["timeline", "Timeline"], ["usage", "Usage · $42.04"]] },
+  { id: "reviewmerge", name: "Build complete: Review and Merge", ...TAT42(), subs: ["Reviewing", "Request open", "Merged"], view: reviewView, hero: "partial", suggested: "review", session: null, quick: false,
+    units: { total: 14, done: 14 }, cost: "$88.10 over 31 sessions", when: "updated 1 h ago", attention: [],
+    dock: [["docs", "Documents · 8"], ["timeline", "Timeline"], ["usage", "Usage · $88.10"]] },
+  { id: "settings", name: "Next-skill offers and the settings table", hero: "partial", suggested: "review", session: null, quick: false,
+    feat: "TAT-0044", title: "Sort profiles per item type", chips: ["Feature"], when: "updated 40 min ago",
+    docs: [["Ticket", "9 days ago"], ["Familiarisation", "8 days ago"], ["Comprehensive Tech Plan · revision 1", "6 days ago"], ["Task Breakdown", "5 days ago"], ["Task Status", "1 h ago"], ["Review Suggestions", "40 min ago"]],
+    hasBreakdown: true, units: { total: 8, done: 8 }, cost: "$36.40 over 12 sessions",
+    heroSub: "The review has finished its first skill. The next skill in its chain is ready when you are.",
+    attention: ["Review's next step is ready: Apply the review's changes"],
+    rail: [["⎇", "Commit"], ["☰", "Review suggestions"]],
+    sections: {
+      explore: sec("done", { docs: [["Familiarisation", "8 days ago"]], again: true }),
+      debug: sec("todo"),
+      plan: sec("done", { docs: [["Comprehensive Tech Plan · revision 1", "added 6 days ago"], ["Tech Plan", "6 days ago"]], hasPlan: true }),
+      breakdown: sec("done", { docs: [["Task Breakdown", "5 days ago"], ["Task Status", "1 h ago"]] }),
+      build: sec("done", { docs: [["8 units: all 8 done", "Task Status, 1 h ago"]] }),
+      review: sec("doing", { docs: [["Review Suggestions", "written 40 min ago"]], offer: ["tatty:apply-review", "Apply the review's changes"] }),
+      merge: sec("blocked", { why: "needs the review to be done", supplies: "review" }),
+    },
+    dock: [["docs", "Documents · 6"], ["timeline", "Timeline"], ["usage", "Usage · $36.40"]] },
+];
+
+// The Review and Merge case has three states, switched from the board's bar. Each is a made-up view over the case.
+function reviewView(sub) {
+  const S = TAT42().sections, back = { back: true };
+  const keep = { build: S.build };
+  S.build = sec("done", { docs: [["14 units: all 14 done", "Task Status, 1 h ago"]], flag: keep.build.flag, stale: keep.build.stale });
+  const railOpen = [["⎇", "Commit"], ["☰", "Review suggestions"]];
+  if (sub === 0) {
+    S.review = sec("doing", { docs: [["Review Suggestions", "written 40 min ago"]], steps: { at: 1, text: "21 of 45 suggestions decided" }, ...back });
+    S.merge = sec("blocked", { why: "needs the review to be done", supplies: "review", ...back });
+    return { sections: S, hero: "partial", suggested: "review", mode: null,
+      heroSub: "Build is complete. The review is under way: 21 of 45 suggestions decided.",
+      attention: ["34 changed files aren't committed", "24 suggestions are waiting for your decision"],
+      rail: [["⎇", "Commit"], ["☰", "Review suggestions", 24]] };
+  }
+  if (sub === 1) {
+    S.review = sec("done", { docs: [["Review Suggestions · 45 of 45 decided", "40 min ago"], ["Commit · all changes committed", "25 min ago"]], ...back });
+    S.merge = sec("doing", { request: { link: "!214", branch: "features/TAT-0042_items-one-slot", target: "develop" } });
+    return { sections: S, hero: "partial", suggested: "merge", mode: null,
+      heroSub: "The review is done and request !214 is open. Nothing runs until you start a section.",
+      attention: [], rail: [...railOpen, ["⇄", "Merge request"]] };
+  }
+  const lock = { lock: true };
+  S.explore.lock = true; S.debug.lock = true;
+  S.plan = sec("done", { docs: S.plan.docs, note: "Revision 2 added 2 days ago.", ...lock });
+  S.breakdown = sec("done", { docs: S.breakdown.docs, ...lock });
+  S.build = sec("done", { docs: [["14 units: all 14 done", "Task Status, 3 h ago"]], ...lock });
+  S.review = sec("done", { docs: [["Review Suggestions · 45 of 45 decided", "2 h ago"]], ...lock });
+  S.merge = sec("done", { docs: [["Merge request !214 · merged into develop", "20 min ago"]], lock: true, locked: "A merged feature can't go back to Planning." });
+  return { sections: S, hero: "merged", suggested: null, mode: "complete", base: "develop", when: "updated 20 min ago",
+    attention: [], rail: [...railOpen, ["⇄", "Merge request"]] };
+}
+CASES[2].sections.plan = sec("doing", { docs: [["Comprehensive Tech Plan · revision 2", "added 2 days ago"], ["Tech Plan · revision 2", "2 days ago"], ["Tech Proposals", "6 days ago"]], note: "Revision 1 was signed off 6 days ago; the revision is being rewritten.", hasPlan: true });
+
+// ---------------------------------------------------------------- the model of the scene
+// What the scene draws: one node per section, Plan opened into its inner stages, Debug only when it is not todo.
+function model(c) {
+  const nodes = [], st = []; let sugg = -1;
+  for (const k of KEYS) {
+    const s = c.sections[k];
+    if (k === "debug" && s.s === "todo") continue;
+    if (k === c.suggested) sugg = nodes.length;
+    if (k === "plan") {
+      const inner = c.planStages || PLAN_STAGES.map(() => s.s === "done" || s.s === "stale" ? "done" : s.s === "doing" ? "doing" : "todo");
+      PLAN_STAGES.forEach((l, i) => { nodes.push({ k: l, l, plan: true }); st.push(NODE[inner[i]]); });
+      continue;
+    }
+    nodes.push(k === "build" && c.units ? { k, l: NAME[k], units: c.units.total } : { k, l: NAME[k] });
+    st.push(NODE[s.s]);
+  }
+  let cur = st.indexOf("now"); if (cur < 0) cur = sugg; if (cur < 0) cur = 0;
+  return { nodes, st, cur, mode: c.mode || (c.session ? "running" : "waiting"), units: c.units ? c.units.done : 0, dec: 0, base: c.base };
+}
+
+// ---------------------------------------------------------------- drawing the page
+let CASE = CASES[0], SUB = 0, SHADE = "dark", drawerOpen = null;
+const noop = () => {};
+// The case as drawn: a case with states is the case plus the view of the state chosen in the board's bar.
+const cur = () => CASE.view ? Object.assign({}, CASE, CASE.view(SUB)) : CASE;
+// Text with `code` runs in it, as nodes.
+const R = s => s.split("`").map((t, i) => i % 2 ? E("code", "", t) : t);
+const openBack = () => { $("#dialog").hidden = false; };
+
+function topLine(c) {
+  const menu = E("div", "sp-menu"); menu.hidden = true;
+  const why = c.session ? `The ${c.session.name} session is open: stop it first` : "";
+  const arch = B("Archive", ""), del = B("Delete…", "");
+  for (const b of [arch, del]) { b.className = ""; b.disabled = !!c.session; if (why) b.title = why; }
+  const cancel = E("button", "", "Cancel workflow"), folder = E("button", "", "Open the folder");
+  menu.append(cancel, folder, E("hr"), arch, del);
+  const more = E("button", "", "⋯"); more.title = "Cancel, Archive";
+  more.addEventListener("click", e => { e.stopPropagation(); menu.hidden = !menu.hidden; });
+  const acts = E("div", "sp-acts", E("button", "", "Stages ▾"), E("button", "", "Refresh"), more, menu);
+  return E("div", "sp-top", E("span", "sp-id", c.feat), E("span", "sp-title", c.title), ...c.chips.map(t => E("span", "sp-chip", t)), E("span", "sp-when", c.when), acts);
+}
+
+// The page's own hero in place of the card's: it says nothing about Continue.
+function heroBlock(c) {
+  const h = HERO[c.hero].say(c);
+  return E("div", "sp-hero", E("div", "h-kick", h.kick), E("div", "h-big", h.big), E("div", "h-sub", h.sub));
+}
+
+function attention(c) {
+  const a = E("div", "sp-attn", ...c.attention.map(t => E("div", "", t)));
+  a.id = "attention"; a.hidden = !c.attention.length;
+  return a;
+}
+
+function seg(options, label, pick) {
+  const box = E("span", "sp-seg"); box.setAttribute("role", "group"); box.title = label;
+  options.forEach((o, i) => {
+    const b = E("button", "btn small" + (i === pick ? " on" : ""), o);
+    b.addEventListener("click", () => { box.querySelectorAll("button").forEach(x => x.classList.toggle("on", x === b)); });
+    box.append(b);
+  });
+  return box;
+}
+
+// One section row, built the same way for every section.
+function row(c, k) {
+  const s = c.sections[k], run = c.session && c.session.key === k ? c.session : null, sug = c.suggested === k;
+  const r = E("div", "sp-row" + (sug ? " suggested" : "")); r.id = "sec-" + k;
+  r.append(E("div", "", E("div", "sp-name", NAME[k], sug ? E("span", "sp-mark", "Suggested next") : ""), E("span", "sp-state s-" + s.s, WORD[s.s])));
+
+  const body = E("div", "sp-body");
+  if (s.docs.length) for (const [n, w] of s.docs) body.append(E("div", "sp-docs", n, " ", E("small", "", "· " + w)));
+  else body.append(E("div", "sp-none", s.s === "blocked" ? "" : "Nothing produced yet"));
+  if (s.note) body.append(E("div", "sp-why", s.note));
+  if (s.steps) {
+    const line = E("div", "sp-steps"); line.id = "review-steps";
+    REVIEW_STEPS.forEach((n, i) => line.append(E("span", "sp-step" + (i < s.steps.at ? " past" : i === s.steps.at ? " at" : ""), E("i"), n)));
+    body.append(line, E("div", "", s.steps.text));
+  }
+  if (s.request) {
+    const a = E("a", "sp-link", s.request.link); a.href = "#"; a.addEventListener("click", e => e.preventDefault());
+    body.append(E("div", "sp-docs", "Open request ", a, " · branch ", E("code", "", s.request.branch), " into ", E("code", "", s.request.target)));
+  }
+  if (s.offer) body.append(E("div", "sp-offer", "Next: " + s.offer[1]));
+  if (run) body.append(E("div", "", `${run.name} session: ${run.doing}, at ${run.at} · ${run.time}`));
+  if (s.flag) body.append(E("div", "sp-flag", "⚠ " + s.flag));
+  if (s.s === "blocked") body.append(E("div", "sp-why", "Can't start yet: " + s.why));
+  if (run) body.append(E("div", "sp-why", `${run.name} is already running: open it or stop it.`));
+  if (c.session && !run && k === "build") body.append(E("div", "sp-warn", `${c.session.name} is running on the same documents. If you start Build now, both will work on them.`));
+  if (s.stale) {
+    const box = E("div", "sp-units", E("b", "", "Done units the new plan revision may affect"));
+    for (const u of s.stale) {
+      const re = B("Reopen", "small"), ok = B("Accept as it is", "small");
+      re.id = "unit-reopen-" + u.n; ok.id = "unit-accept-" + u.n;
+      if (c.session) for (const b of [re, ok]) { b.disabled = true; b.title = `The ${c.session.name} session is open: stop it first`; }
+      box.append(E("div", "sp-unit", E("span", "", `${u.name}: done, affected by the new revision`), re, ok));
+    }
+    box.append(E("div", "sp-why", "Answering moves nothing until the next run of the build skill."));
+    body.append(box);
+  }
+  r.append(body);
+
+  const acts = E("div", "sp-acts2"), btns = E("div", "sp-btns");
+  if (run) acts.append(E("span", "sp-run", "running"), B("Open session ↗", "small", noop));
+  if (s.lock) {
+    if (s.locked) btns.append(E("span", "sp-why", s.locked));
+  } else if (s.s === "blocked") {
+    if (c.sections[s.supplies].s !== "doing") {
+      const b = B(SUPPLIES_BUTTON[s.supplies], "", noop); b.id = "start-" + k; b.title = `Starts ${NAME[s.supplies]}, which supplies what ${NAME[k]} needs`;
+      btns.append(b);
+    }
+  } else if (s.offer) {
+    const b = B("Start", "primary", noop); b.id = "start-" + k + "-next"; b.title = s.offer[0];
+    btns.append(b);
+  } else if (s.again) {
+    const b = B("Start Familiarise again", "", noop); b.id = "start-" + k + "-again"; b.title = CHAIN[k][0][0];
+    btns.append(b);
+  } else if (k === "plan" && s.hasPlan) {
+    const b = B("Revise or start fresh", s.s === "done" ? "" : "primary", () => { $("#dialog").hidden = false; }); b.id = "start-plan";
+    b.disabled = !!run; if (run) b.title = `${run.name} is already running: open it or stop it`;
+    btns.append(b);
+  } else {
+    const chain = CHAIN[k];
+    chain.forEach(([skill, plain], i) => {
+      if (i && s.s === "done") return;
+      const b = B(chain.length > 1 ? "Start " + plain : "Start", i || s.s === "done" ? "" : "primary", noop);
+      b.id = "start-" + k + (i ? "-" + (i + 1) : ""); b.title = skill;
+      if (i && s.s === "todo") { b.disabled = true; b.title = skill + " (runs after the first step)"; }
+      if (run) { b.disabled = true; b.title = `${run.name} is already running: open it or stop it`; }
+      btns.append(b);
+    });
+    if (k === "plan") btns.append(seg(["Full plan", "Lite brief"], "Full plan is the default", 0));
+  }
+  if (s.back) { const g = B("Go back to Planning", "", openBack); g.id = "back-" + k; g.title = "Opens the revise-or-start-fresh choice"; btns.append(g); }
+  if (k === "build" && !c.hasBreakdown && !s.lock) btns.append(seg(["From the breakdown", "From the brief"], "Shown only when the feature has no breakdown", 1));
+  acts.append(btns);
+  const needed = B("Needed", "small quiet", () => { const off = needed.textContent === "Needed"; needed.textContent = off ? "Not needed" : "Needed"; needed.setAttribute("aria-pressed", String(off)); });
+  needed.id = "needed-" + k; needed.title = "Whether this section is part of this feature's route"; needed.disabled = !!run;
+  acts.append(needed);
+  r.append(acts);
+  return r;
+}
+
+function lists(c) {
+  const bar = E("div", "sp-listbar", E("h3", "", "Sections"));
+  if (c.quick) { const q = B("Quick start", "", noop); q.id = "quick-start"; q.title = "For a small change"; bar.append(E("span", "sp-why", "for a small change"), q); }
+  const list = E("div", "sp-list"); list.id = "sections";
+  for (const k of KEYS) list.append(row(c, k));
+  return E("div", "sp-lists", attention(c), bar, list);
+}
+
+function draw() {
+  const c = cur(), m = model(c);
+  document.documentElement.dataset.shade = SHADE; document.documentElement.dataset.theme = SHADE;
+  $("#sess").textContent = c.session ? "1 session" : "no session";
+  const sub = $("#sub");
+  sub.hidden = !CASE.subs;
+  sub.replaceChildren(...(CASE.subs || []).map((n, i) => { const b = E("button", i === SUB ? "on" : "", n); b.addEventListener("click", () => { SUB = i; draw(); }); return b; }));
+  const card = TattyLooks.journey(m, { key: CASE.subs ? c.id + ":" + SUB : c.id, look: "minimal" });
+  card.id = "journey";
+  card.dataset.stages = m.nodes.map((n, i) => `${n.l}:${m.st[i]}`).join("|");
+  card.dataset.mode = m.mode;
+  card.querySelector(".jy-hero").replaceWith(heroBlock(c));
+  card.insertBefore(topLine(c), card.firstChild);
+  const dock = E("div", "sp-dock", ...c.dock.map(([k, label]) => { const b = E("button", drawerOpen === k ? "open" : "", label); b.addEventListener("click", () => openDrawer(k)); return b; }));
+  const fx = card.querySelector(".fx");
+  card.insertBefore(lists(c), fx); card.insertBefore(dock, fx);
+  $("#host").replaceChildren(card);
+  drawRail(c);
+  if (drawerOpen && drawerOpen !== "settings" && !c.dock.some(([k]) => k === drawerOpen)) closeDrawer(); else if (drawerOpen) fillDrawer(drawerOpen);
+}
+
+function drawRail(c) {
+  const item = (ic, label, on, badge) => { const r = E("div", "ri" + (on ? " on" : ""), E("span", "ic", ic), badge ? E("span", "badge", String(badge)) : ""); r.dataset.tip = label; return r; };
+  $("#rail").replaceChildren(item("◎", "Overview", true), item("▦", "Whiteboard"), item("✎", "Notepad"), item("◇", "Diagram"), item("±", "Code Diff"),
+    ...(c.rail || []).map(([ic, label, badge]) => item(ic, label, false, badge)));
+}
+
+// ---------------------------------------------------------------- the drawers
+const DRAWERS = {
+  docs: ["Documents", c => c.docs.map(([n, w]) => E("div", "doc", n, E("small", "", w)))],
+  sessions: ["Sessions", c => c.session ? [E("div", "card", E("b", "", `${c.feat} : ${c.session.name}`), E("div", "", `${c.session.doing} · at ${c.session.at} · ${c.session.time}`), B("Open session ↗", "small", noop))] : []],
+  timeline: ["Timeline", c => (c.id === "fresh" ? [["just now", "Feature created from the ticket"]] : [["2 days ago", "Plan revision 2 added"], ["5 days ago", "Breakdown written"], ["6 days ago", "Plan signed off"], ["12 days ago", "Exploration written up"]])
+    .map(([t, e]) => E("div", "row", E("span", "k", t), e))],
+  usage: ["Usage", c => [E("div", "row", E("span", "k", "Cost"), c.cost || (c.id === "fresh" ? "$0.00" : c.id === "running" ? "$42.04 over 15 sessions" : "$41.20 over 14 sessions"))]],
+  settings: ["Settings", () => [settingsCard()]],
+};
+
+// The settings table: the app's Settings page reduced to one card. Made-up installed skills, each with its plain label.
+const SKILLS = [["tt-familiarise", "Explore the code"], ["tt-familiarisation-doc", "Write it up"], ["tt-debug", "Debug"], ["tt-debug-doc", "Write up the bug"],
+  ["tt-adversarial-plan", "Plan"], ["tt-lite-brief", "Lite brief"], ["tt-task-breakdown", "Break it into tasks"], ["tt-execute", "Build"], ["tt-execute-lite", "Build from a brief"],
+  ["tatty:review", "Review"], ["tatty:apply-review", "Apply the review's changes"], ["tatty:merge", "Merge"], ["demo-merge-request", "Open a merge request the team's way"]];
+const DEFAULTS = {
+  explore: { skills: ["tt-familiarise", "tt-familiarisation-doc"] },
+  debug: { skills: ["tt-debug", "tt-debug-doc"] },
+  plan: { skills: ["tt-adversarial-plan"], alt: "Small change: `tt-lite-brief`" },
+  breakdown: { skills: ["tt-task-breakdown"] },
+  build: { skills: ["tt-execute"], alt: "No breakdown: `tt-lite-brief`, `tt-execute-lite`" },
+  review: { skills: ["tatty:review", "tatty:apply-review"] },
+  merge: { skills: ["tatty:merge"] },
+};
+// What this project (Demo) overrides.
+const OVERRIDES = {
+  build: { skills: ["tt-execute-lite"], note: "Dropped `tt-unknown`: that skill isn't installed", saved: true },
+  merge: { skills: ["demo-merge-request"], tag: "from your earlier Merge skill setting; changing it here replaces that setting" },
+};
+
+// An ordered chain of chips, each with up, down and ×, and an Add skill menu. Any change calls changed(list).
+function chainEditor(start, changed) {
+  const list = [...start], box = E("div", "sp-chain");
+  const paint = () => {
+    box.replaceChildren();
+    list.forEach((id, i) => {
+      const plain = (SKILLS.find(s => s[0] === id) || [id, id])[1];
+      const mk = (label, tip, fn) => { const b = E("button", "", label); b.title = tip; b.addEventListener("click", fn); return b; };
+      const chip = E("span", "sp-chipx", E("span", "", id));
+      chip.title = plain;
+      chip.append(mk("↑", "Move earlier", () => { if (i) { [list[i - 1], list[i]] = [list[i], list[i - 1]]; paint(); changed(list); } }),
+        mk("↓", "Move later", () => { if (i < list.length - 1) { [list[i + 1], list[i]] = [list[i], list[i + 1]]; paint(); changed(list); } }),
+        mk("×", "Remove", () => { list.splice(i, 1); paint(); changed(list); }));
+      box.append(chip);
+    });
+    if (!list.length) box.append(E("span", "sp-none", "No skill: the section can't start"));
+    const menu = E("div", "sp-menu"); menu.hidden = true;
+    for (const [id, plain] of SKILLS.filter(s => !list.includes(s[0]))) {
+      const b = E("button", "", E("code", "", id), " ", E("small", "", plain));
+      b.addEventListener("click", () => { list.push(id); paint(); changed(list); });
+      menu.append(b);
+    }
+    const add = B("Add skill ▾", "small", e => { e.stopPropagation(); menu.hidden = !menu.hidden; });
+    box.append(E("span", "sp-addwrap", add, menu));
+  };
+  paint();
+  return box;
+}
+
+function settingRow(k) {
+  const d = DEFAULTS[k];
+  let over = OVERRIDES[k] ? [...OVERRIDES[k].skills] : null;
+  const saved = E("span", "sp-saved", "Saved"); saved.hidden = !(OVERRIDES[k] && OVERRIDES[k].saved);
+  const mark = () => { saved.hidden = false; };
+  const proj = E("div", "sp-cell");
+  const paintProject = () => {
+    proj.replaceChildren();
+    if (over) {
+      proj.append(chainEditor(over, l => { over = [...l]; mark(); }));
+      if (OVERRIDES[k] && OVERRIDES[k].tag) proj.append(E("div", "sp-why", OVERRIDES[k].tag));
+      if (OVERRIDES[k] && OVERRIDES[k].note) proj.append(E("div", "sp-servernote", ...R(OVERRIDES[k].note)));
+      const use = B("Use the default", "small", () => { over = null; mark(); paintProject(); }); use.id = "use-default-" + k;
+      proj.append(E("div", "", use));
+    } else {
+      proj.append(E("div", "sp-chain", ...d.skills.map(id => E("span", "sp-chipx muted", id))), E("div", "sp-why", "Uses your default"));
+      proj.append(E("div", "", B("Override for this project", "small", () => { over = [...d.skills]; mark(); paintProject(); })));
+    }
+  };
+  paintProject();
+  const def = E("div", "sp-cell", chainEditor(d.skills, mark));
+  if (d.alt) def.append(E("div", "sp-why", ...R(d.alt)));
+  const r = E("div", "sp-setrow", E("div", "", E("div", "sp-name", NAME[k]), saved), def, proj);
+  r.id = "setting-" + k;
+  return r;
+}
+
+function settingsCard() {
+  const card = E("div", "card");
+  card.id = "settings-card";
+  card.append(E("b", "", "Skills for each section"),
+    E("div", "sp-why", "Each section runs its skills in order. Your default applies to every project; a project can replace it for itself. A row saves when it changes."),
+    E("div", "sp-setrow sp-sethead", E("span", "", "Section"), E("span", "", "Your default"), E("span", "", "This project (Demo)")));
+  for (const k of KEYS) card.append(settingRow(k));
+  return card;
+}
+function fillDrawer(k) { const [title, make] = DRAWERS[k]; $("#dtitle").textContent = title; $("#drawer").classList.toggle("wide", k === "settings"); $("#dbody").replaceChildren(...make(cur())); }
+function openDrawer(k) {
+  if (drawerOpen === k) return closeDrawer();
+  drawerOpen = k; fillDrawer(k); $("#drawer").hidden = false;
+  if (MOTION) $("#drawer").animate([{ transform: "translateX(40px)", opacity: 0 }, { transform: "none", opacity: 1 }], { duration: 220, easing: "ease-out" });
+  document.querySelectorAll(".sp-dock button").forEach(b => b.classList.toggle("open", b.textContent === CASE.dock.find(d => d[0] === k)?.[1]));
+}
+function closeDrawer() { drawerOpen = null; $("#drawer").hidden = true; document.querySelectorAll(".sp-dock button").forEach(b => b.classList.remove("open")); }
+
+// ---------------------------------------------------------------- the board's controls
+for (const c of CASES) $("#case").append(new Option(c.name, c.id));
+// The settings case opens with the settings drawer open; moving to another case closes it.
+$("#case").onchange = e => {
+  CASE = CASES.find(c => c.id === e.target.value); SUB = 0;
+  if (CASE.id === "settings") drawerOpen = "settings"; else if (drawerOpen === "settings") drawerOpen = null;
+  if (drawerOpen === null) $("#drawer").hidden = true;
+  draw();
+  if (drawerOpen === "settings") $("#drawer").hidden = false;
+};
+$("#gear").onclick = () => openDrawer("settings");
+const paintShade = () => document.querySelectorAll("#shade button").forEach(b => b.classList.toggle("on", b.dataset.v === SHADE));
+document.querySelectorAll("#shade button").forEach(b => b.onclick = () => { SHADE = b.dataset.v; paintShade(); draw(); });
+$("#motion").onchange = e => { MOTION = e.target.checked; draw(); };
+$("#dclose").onclick = closeDrawer;
+$("#dialog-close").onclick = () => { $("#dialog").hidden = true; };
+$("#plan-revise").onclick = $("#plan-fresh").onclick = () => { $("#dialog").hidden = true; };
+document.addEventListener("click", () => document.querySelectorAll(".sp-menu").forEach(m => { m.hidden = true; }));
+document.addEventListener("keydown", e => { if (e.key === "Escape") { closeDrawer(); $("#dialog").hidden = true; } });
+$("#notesbtn").onclick = () => { $("#notes").hidden = !$("#notes").hidden; };
+$("#notesx").onclick = () => { $("#notes").hidden = true; };
+// The note lists the hero's words for each state, from the same table the page draws with.
+const SAMPLE = { fresh: CASES[0], partial: CASES[1], running: CASES[2], idle: CASES[2], merged: CASES[0] };
+for (const [k, h] of Object.entries(HERO)) { const w = h.say(SAMPLE[k]); $("#herowords").append(E("li", "", E("b", "", h.label + ": "), `${w.kick} · ${w.big} · ${w.sub}`)); }
+paintShade();
+draw();
+</script>
+</body>
+</html>

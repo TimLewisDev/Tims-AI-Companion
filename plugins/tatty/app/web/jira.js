@@ -237,8 +237,8 @@ function showTicket(key) {
   tickSince();
 }
 
-// Start workflow and Start lite: the feature's name, the project and the folder the work is done in; then the
-// server makes the folder, writes the ticket into it, starts the session and moves the ticket (taskboard.js draws it).
+// Start workflow: the feature's name, the project and the folder the work is done in; then the
+// server makes the folder, writes the ticket into it and moves the ticket (taskboard.js draws it).
 function startSection(i) {
   return jiraTb.startSection({
     id: i.key,
@@ -254,8 +254,6 @@ function startSection(i) {
       return r;
     },
     close: () => closeTicket(),
-    // No terminal could be opened: the command to run, and the move by hand.
-    more: () => el("button", { type: "button", onclick: () => moveTicket(i.key, "In Progress") }, `Move ${i.key} to In Progress`),
     cancelled: r => jiraTb.stripSay(`Workflow cancelled. ${i.key} stays where it is in Jira. ${r.folder === "removed"
       ? "The empty feature folder was moved to features/.deleted." : r.folder === "archived" ? "The feature stays in Archived." : "The feature folder was kept."}`),
   });

@@ -1,7 +1,7 @@
 // Which stages a feature's workflow includes. The toolbox keeps the choice in the feature's folder
 // (stages.sh) and its workflow follows it; this file is the Stages button on a feature's page (a menu
 // with a tick per stage, planning stages indented under Plan), the one-line summary in the Start
-// panel, and the tracker's filter. The server's f.profile is { route, stages: [{ key, label, level, on,
+// panel. The server's f.profile is { stages: [{ key, label, level, on,
 // locked, why }] }, or null when the installed toolbox is too old to have stages (then nothing shows).
 // The menu is split.js's showMenu: a locked stage is a disabled row whose tooltip says why.
 
@@ -44,16 +44,4 @@ function stagesLine(f) {
   const left = f.profile.stages.filter(s => !s.on).map(s => s.label);
   return el("div", { class: "small dim", id: "start-stages" },
     `Stages: ${on.length} of ${f.profile.stages.length} included` + (left.length ? ` (left out: ${left.join(", ")})` : "") + ". The Stages button on this page changes them.");
-}
-
-// The tracker's steps without the ones the feature's stages leave out (only Explore and Review can be,
-// on the routes that have them; Plan going is the lite route itself). `at` keeps pointing at the same step.
-function withProfile(f, p) {
-  const names = { explore: "Explore", review: "Review" };
-  const off = new Set((f.profile?.stages || []).filter(s => !s.on && names[s.key]).map(s => names[s.key]));
-  if (!off.size) return p;
-  const keep = p.steps.map(s => !off.has(s));
-  let at = 0;
-  for (let i = 0; i < p.at; i++) if (keep[i]) at++;
-  return { ...p, steps: p.steps.filter((_, i) => keep[i]), at };
 }

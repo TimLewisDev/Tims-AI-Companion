@@ -55,23 +55,17 @@ let homeTimer = null;
 
 // ------------------------------------------------------------- words
 
-const PHASES = {
-  exploring: "Exploring", explored: "Explored", planning: "Planning", "signed-off": "Plan signed off",
-  "breakdown-draft": "Breaking down", "breakdown-written": "Ready to build", building: "Building",
-  complete: "Complete", "breakdown-orphan": "Breakdown only", empty: "Not started",
-  "lite-focus": "Exploring", "lite-brief": "Brief written", debugging: "Debugging",
-  "debug-done": "Root cause found", debugged: "Written up",
-};
-const ROUTES = { full: "Feature", lite: "Small change", quick: "Quick", bug: "Bug", new: "New" };
+const SECTION_ORDER = ["explore", "debug", "plan", "breakdown", "build", "review", "merge"];
+const SECTION_LABELS = { explore: "Explore", debug: "Debug", plan: "Plan", breakdown: "Task Breakdown", build: "Build", review: "Review", merge: "Merge" };
+const SECTION_WORDS = { todo: "Not started", doing: "In progress", done: "Done", stale: "Done, possibly out of date", skipped: "Skipped", blocked: "Can't start yet" };
+const NODE_STATE = { done: "done", doing: "now", todo: "todo", skipped: "skip", blocked: "todo" };
+const sectionByKey = (f, key) => (f.sections || []).find(s => s.key === key) || null;
+const sectionState = (f, key) => (sectionByKey(f, key) || {}).state || "";
+const sectionWord = s => (s.state === "done" && (s.stale || []).length ? SECTION_WORDS.stale : SECTION_WORDS[s.state] || "");
+// Merged: the Merge section is done, or was skipped on a feature whose build is done (a merge left out before sections existed).
+const buildDone = f => sectionState(f, "build") === "done";
+const featureMerged = f => { const m = sectionByKey(f, "merge"); return !!m && (m.state === "done" || (m.state === "skipped" && sectionState(f, "build") === "done")); };
 
-// The toolbox's last phase is "complete" (built and validated); Tatty's Review step follows it.
-function phaseDone(f) { return f.phase === "complete" && (f.merge || {}).state === "merged"; }
-function phaseWord(f) {
-  if (f.phase !== "complete") return PHASES[f.phase] || f.phase || "—";
-  const state = (f.merge || {}).state;
-  const rv = (f.review || {}).phase;
-  return state === "merged" ? ((f.merge || {}).skipped ? "Done" : "Merged") : state === "opened" ? "In review" : { review: "Ready to review", decide: "Deciding", apply: "Applying review", commit: "To commit" }[rv] || "Ready to merge";
-}
 const EVENTS = {
   "explore.focus_confirmed": "Exploration focus confirmed", "explore.documented": "Familiarisation written",
   "plan.familiarisation_closed": "Familiarisation stage closed", "plan.requirements_closed": "Requirements closed",
@@ -610,18 +604,19 @@ function focusAsk(id) {
 }
 
 function featureTile(f) {
-  const building = f.tasks.total > 0 && f.phase !== "complete";
-  return el("a", { class: "hcard hcard-" + f.route + (f.live ? " hcard-live" : ""), href: featureHref(f.name) },
+  const building = f.tasks.total > 0 && !buildDone(f);
+  const dots = (f.sections || []).filter(x => !(x.key === "debug" && x.state === "todo")).map(x =>
+    el("span", { class: "sec-dot " + x.state + (x.suggested ? " suggested" : ""), title: (SECTION_LABELS[x.key] || x.key) + ": " + sectionWord(x) }));
+  const next = sectionByKey(f, f.suggested);
+  return el("a", { class: "hcard" + (f.live ? " hcard-live" : ""), href: featureHref(f.name) },
     el("span", { class: "hcard-stripe", "aria-hidden": "true" }),
-    el("div", { class: "hcard-top" }, el("strong", { class: "hcard-name" }, f.name), chip(ROUTES[f.route] || f.route, "route")),
+    el("div", { class: "hcard-top" }, el("strong", { class: "hcard-name" }, f.name)),
     f.title ? el("div", { class: "hcard-title" }, f.title) : "",
     f.live ? el("div", { class: "hcard-livemark" }, chip(`● Live: ${f.live.name}`, "live")) : "",
-    el("div", { class: "hcard-phase" }, chip(phaseWord(f), phaseDone(f) ? "done" : f.phase === "empty" ? "todo" : "now"),
-      f.stage && f.phase !== "complete" ? el("span", { class: "dim small" }, " · " + f.stage) : ""),
-    el("p", { class: "hcard-text" }, f.text || ""),
+    el("div", { class: "sec-dots" }, dots),
+    next ? el("div", { class: "hcard-sug small dim" }, "Next: " + (SECTION_LABELS[next.key] || next.key)) : "",
     building ? bar(f.tasks.done, f.tasks.total, `${f.units.done} of ${f.units.total} units · ${f.tasks.done} of ${f.tasks.total} tasks`) : "",
-    el("div", { class: "hcard-foot dim small" }, `${f.docs} document${f.docs === 1 ? "" : "s"} · updated ${ago(f.updated)}`),
-    f.next ? el("div", { class: "hcard-next" }, copyable(f.next)) : "");
+    el("div", { class: "hcard-foot dim small" }, `${f.docs} document${f.docs === 1 ? "" : "s"} · updated ${ago(f.updated)}`));
 }
 
 function featureSection(kind, title, list, emptyText) {
@@ -799,7 +794,7 @@ let featureView = null;
 const decideSig = f => `${((f.decide || {}).open || 0) + ((f.validate || {}).open || 0)}/${((f.decide || {}).apply || 0) + ((f.validate || {}).apply || 0)}`;
 
 // Reads the feature again and, when it has changed, redraws what shows it: the rail always, the overview too
-// unless the person is in the middle of something on it (a Start panel, a form, "More options" open), in which
+// unless the person is in the middle of something on it (a Start panel, a form, a dialog open), in which
 // case it is tried again at the next look. The page on screen is left alone if the person has moved on.
 async function refreshFeature(name) {
   const seq = routeSeq;
@@ -818,19 +813,13 @@ async function refreshFeature(name) {
   }
   const main = pageEls.feature.querySelector(".fmain");
   if (v.overview) {
-    if (!main || main.querySelector("input, textarea, select, .more-options[open], .action-slot > *")) return; // (busy: sig stays, so the next look tries again)
+    if (!main || main.querySelector('textarea, select:not(.sec-variant), input:not([id^="needed-"]), .sec-slot > *')) return; // (busy: sig stays, so the next look tries again)
     const top = main.scrollTop;
     main.replaceChildren(overview(fresh));
     main.scrollTop = top;
   }
   v.sig = decideSig(fresh);
 }
-
-// A theme put on (looks.js): the Overview's Continue takes its words. (The journey card changes look itself.)
-document.addEventListener("tt-look", () => {
-  const v = featureView, f = v && featureCache.get(v.name), b = document.getElementById("step-continue");
-  if (b && f) try { b.textContent = TattyLooks.continueLabel(journeyModel(f)); } catch (e) { /* it keeps its words */ }
-});
 
 // A workflow session writes its questions into the feature's documents while its page is open. Asking whether
 // any wait is cheap (the server answers from the documents' modified times), so it is asked every few seconds
@@ -863,8 +852,8 @@ function waitingItems(f) {
 }
 
 // The rail's pages have an icon each, which is all a collapsed rail shows (with what waits as a badge).
-// The Merge request rail item shows once the feature has a branch and its build is complete (or a request exists).
-const mrNavShown = f => !!(f.merge && f.merge.branch && (f.phase === "complete" || f.merge.url)) && typeof featureMrHref === "function";
+// The Merge request rail item shows once the feature has a branch and its review has started (or a request exists).
+const mrNavShown = f => !!(f.merge && f.merge.branch && (sectionState(f, "review") !== "todo" || f.merge.url)) && typeof featureMrHref === "function";
 const mrNavSub = m => m.mr ? `${m.mr.open} open${m.number ? " · " + (m.host === "github" ? "#" : "!") + m.number : ""}` : m.state || "";
 const NAV_ICONS = { Overview: "◎", Whiteboard: "▦", Notepad: "▤", Diagram: "◇", "Code Diff": "±", Commit: "✓", "Merge request": "⇄", "Review suggestions": "✎", Decisions: "?", Validation: "☑" };
 function featureNav(f, current, board, opts = {}) {
@@ -891,7 +880,7 @@ function featureNav(f, current, board, opts = {}) {
     item("Notepad", featureNotepadHref(f.name), !!opts.notepad), // notepad.js
     item("Diagram", featureDiagramHref(f.name), !!opts.diagram), // diagram.js
     item("Code Diff", featureDiffHref(f.name), !!opts.diff),
-    f.phase === "complete" ? item("Commit", featureCommitHref(f.name), !!opts.commit) : "", // commit.js
+    buildDone(f) || sectionState(f, "review") === "doing" ? item("Commit", featureCommitHref(f.name), !!opts.commit) : "", // commit.js
     f.review && f.review.doc ? item("Review suggestions", featureReviewHref(f.name), !!opts.suggestions) : "", // review-page.js
     mrNavShown(f) ? item("Merge request", featureMrHref(f.name), !!opts.mr, mrNavSub(f.merge)) : "", // mr.js
     // decide-page.js. While questions wait it pulses to be seen (not on the Decide page itself, where it is already open)
@@ -1022,136 +1011,90 @@ async function featureNotepad(f, main) {
   pad.focus();
 }
 
-// Whether the feature has reached the merge step: the build is complete, the review is finished (or left
-// out, or its commit skipped) and the request isn't merged yet.
-function atMergeStep(f) {
-  return f.phase === "complete" && !phaseDone(f) && ((f.review || {}).phase === "merge" || (f.merge || {}).state === "opened");
-}
-
-// The steps of the feature's route, and which one it is on. Merge follows Review: it is the one
-// that is on once the review is finished (or left out) and the request isn't merged yet.
-function pipeline(f) {
-  const p = f.phase;
-  const done = phaseDone(f); // the build is done at "complete"; the work is done once it is merged
-  const merging = atMergeStep(f);
-  const route = (steps, at) => {
-    const review = steps.indexOf("Review");
-    const all = [...steps.slice(0, review + 1), "Merge", ...steps.slice(review + 1)];
-    return { steps: all, at: merging ? review + 1 : at, done };
-  };
-  if (f.route === "lite") {
-    const at = { "lite-focus": 0, "lite-brief": 2, building: 2, complete: 3 }[p] ?? 0;
-    return route(["Explore", "Lite Brief", "Build", "Review", "Done"], at);
-  }
-  if (f.route === "quick") { // the small change with the understanding done by Tatty; Review is offered at the end, not run
-    const at = { exploring: 0, "lite-focus": 1, "lite-brief": 2, building: 2, complete: 3 }[p] ?? 0;
-    return route(["Understand", "Brief", "Build", "Review", "Done"], at);
-  }
-  if (f.route === "bug") {
-    const kinds = new Set(f.docList.map(d => d.doc));
-    const at = p === "debugging" ? 0 : p === "debug-done" ? 1 : p === "complete" ? 3 : kinds.has("Lite Brief") ? 2 : p === "debugged" ? 2 : 1;
-    return route(["Debug", "Write-up", "Fix", "Review", "Done"], at);
-  }
-  const at = { empty: 0, exploring: 0, explored: 1, planning: 1, "signed-off": 2, "breakdown-draft": 2, "breakdown-orphan": 2,
-    "breakdown-written": 3, building: 3, complete: 4 }[p] ?? 0;
-  return route(["Explore", "Plan", "Breakdown", "Build", "Review", "Done"], at);
-}
-
-// The Review step's phases, as chips under it: the review, deciding on its suggestions, making the changes,
-// committing them, then the request (the merge phase). Where it stands comes from the Review Suggestions
-// document (f.review) and the request's state (f.merge).
+// The Review row's sub-steps, as chips: Review, Decide, Apply, Commit, the current one marked from the Review
+// Suggestions document (f.review), with how many suggestions are decided. The request is the Merge row's own.
 function reviewChips(f) {
-  const m = f.merge || {}, r = f.review || {};
-  const order = ["review", "decide", "apply", "commit", "merge"];
-  const merged = m.state === "merged";
-  const cur = m.state === "opened" ? 4 : Math.max(0, order.indexOf(r.phase));
-  const labels = ["Review", "Decide", "Apply", "Commit", merged ? (m.skipped ? "Merge skipped" : "Merged") : m.state === "opened" ? "Request open" : "Merge"];
-  return el("div", { class: "substeps" }, labels.map((word, n) => {
-    const cls = "chip " + (merged || n < cur ? "done" : n === cur ? "now" : "todo");
-    if (n === 4 && m.url) return el("a", { class: cls, href: m.url, target: "_blank", rel: "noopener", title: m.url }, word);
-    return el("span", { class: cls, title: n === 1 && r.total ? `${r.decided} of ${r.total} decided` : n === 4 && m.branch ? m.branch : "" }, word);
-  }));
+  const r = f.review || {};
+  const order = ["review", "decide", "apply", "commit"];
+  const done = sectionState(f, "review") === "done" || r.phase === "merge";
+  const cur = done ? order.length : Math.max(0, order.indexOf(r.phase));
+  const chips = ["Review", "Decide", "Apply", "Commit"].map((word, n) =>
+    el("span", { class: "chip " + (n < cur ? "done" : n === cur ? "now" : "todo") }, word));
+  return el("div", { class: "substeps", id: "review-steps" }, chips,
+    r.total ? el("div", { class: "dim small" }, `${r.decided || 0} of ${r.total} suggestions decided`) : "");
 }
 
-// The feature as a journey for looks.js: every stage of its route in order (a full route's Plan opened
-// up into the plan's own stages), each one done, now, next (waiting for you at a gate), todo, skip or
-// out (left out of this feature), and the mode: running (a session is working), decide (something
-// waits on you), gate (nothing runs until you continue) or complete (merged).
+// The feature as a journey for looks.js: one node per section of its work (Plan opened up into the plan's
+// own stages, Debug only once it is started or has a log), each one done, now, next (waiting for you at a
+// gate), todo, skip or out, and the mode: running (a session is working), decide (something waits on you),
+// gate (nothing runs until you continue), waiting (a session is open but idle) or complete (merged).
 const PLAN_SHORT = { "Scope & Constraints": "Scope", "Technical Design": "Tech design" };
 const PLAN_STAGES = ["Requirements", "Scope & Constraints", "Approach", "Technical Design", "Whole plan", "Sign-off"];
-function journeyModel(f) {
-  const { steps, at, done } = pipeline(f);
-  const off = new Set((f.profile?.stages || []).filter(s => !s.on).map(s => s.key));
+function sectionModel(f) {
+  const sections = f.sections || [];
+  const hasLog = (f.notes || []).some(n => /debug-log\.md$/.test(n.file));
   const word = s => { s = (s || "").toLowerCase(); return /not selected/.test(s) ? "out" : /skipped|dropped/.test(s) ? "skip" : statusClass(s) === "done" ? "done" : statusClass(s) === "now" ? "now" : "todo"; };
-  const byPlace = i => done || i < at ? "done" : i === at ? "now" : "todo";
-  const nodes = [], st = [];
-  const rows = (f.stages || []).filter(r => r.stage !== "Familiarisation");
-  const fam = (f.stages || []).find(r => r.stage === "Familiarisation");
-  steps.forEach((s, i) => {
-    const key = s.toLowerCase();
-    if (s === "Plan") {
-      const plan = rows.length ? rows : PLAN_STAGES.map(stage => ({ stage, status: "" }));
-      let nowSeen = false;
-      for (const r of plan) {
-        nodes.push({ k: r.stage, l: PLAN_SHORT[r.stage] || r.stage, plan: true });
-        let w = rows.length ? word(r.status) : "todo";
-        if (w !== "out" && w !== "skip") {
-          if (i < at || done) w = "done";
-          else if (i > at) w = "todo";
-          else if (w === "now" || (w === "todo" && !nowSeen)) { w = nowSeen ? "todo" : "now"; nowSeen = true; }
-        }
-        st.push(w);
-      }
-      return;
+  const nodes = [], st = [], keys = [];
+  for (const key of SECTION_ORDER) {
+    const s = sections.find(x => x.key === key);
+    if (!s || (key === "debug" && s.state === "todo" && !hasLog)) continue;
+    if (key !== "plan") {
+      nodes.push({ k: key, l: SECTION_LABELS[key], units: key === "build" && f.units && f.units.total ? f.units.total : 0 });
+      st.push(NODE_STATE[s.state] || "todo"); keys.push(key);
+      continue;
     }
-    const units = s === "Build" && f.units && f.units.total ? f.units.total : 0;
-    nodes.push({ k: key, l: s, units });
-    let w = byPlace(i);
-    if (i === 0 && fam && word(fam.status) === "out") w = "out";
-    if ((key === "explore" || key === "review") && off.has(key)) w = "out";
-    if (s === "Done") w = done ? "done" : "todo";
-    st.push(w);
-  });
+    const rows = (f.stages || []).filter(r => r.stage !== "Familiarisation");
+    let nowSeen = false;
+    for (const r of rows.length ? rows : PLAN_STAGES.map(stage => ({ stage, status: "" }))) {
+      nodes.push({ k: r.stage, l: PLAN_SHORT[r.stage] || r.stage, plan: true });
+      let w = rows.length ? word(r.status) : "todo";
+      if (w !== "out" && w !== "skip") {
+        if (s.state === "done") w = "done";
+        else if (s.state === "skipped") w = "skip";
+        else if (s.state !== "doing") w = "todo";
+        else if (w === "now" || (w === "todo" && !nowSeen)) { w = nowSeen ? "todo" : "now"; nowSeen = true; }
+      }
+      st.push(w); keys.push("plan");
+    }
+  }
   let cur = st.indexOf("now");
+  if (cur < 0) cur = keys.indexOf(f.suggested);
   if (cur < 0) cur = st.indexOf("todo");
   if (cur < 0) cur = st.length - 1;
   // a session that is open but idle (or asking) is waiting for the person, not working
-  const going = (f.sessions || []).map(s => sessionInfo.get(s.tag) || s).filter(s => LIVE.has(s.status));
+  const working = sections.filter(s => s.running);
+  const going = working.map(s => sessionInfo.get(s.running.tag) || { tag: s.running.tag, status: "live" }).filter(s => LIVE.has(s.status));
   const busy = going.some(s => MOVING.has(sessionStatus(s, sessionEvents.get(s.tag) || [])[2]));
-  const a = f.action || {};
-  const mode = done ? "complete" : a.kind === "decide" || a.kind === "unitgate" ? "decide" : a.kind === "gate" ? "gate" : busy ? "running" : going.length ? "waiting" : "gate";
+  const decide = ((f.decide || {}).open || 0) + ((f.validate || {}).open || 0) > 0 || !!f.unitGate;
+  const mode = featureMerged(f) ? "complete" : decide ? "decide" : f.gate ? "gate" : busy ? "running" : "waiting";
   if (mode === "gate" && st[cur] === "now") st[cur] = "next";
   if (mode === "complete") cur = st.length - 1;
-  return { nodes, st, cur, mode, units: (f.units && f.units.done) || 0, dec: (f.decide && f.decide.open) || 0, what: a.what || "",
-    base: (f.merge && f.merge.base) || "" };
+  const name = working.length ? working[0].running.name || "" : "";
+  const waitingValidate = ((f.validate || {}).open || 0) > 0 && !((f.decide || {}).open || 0);
+  return { nodes, st, cur, mode, units: (f.units && f.units.done) || 0, dec: (f.decide && f.decide.open) || 0, what: waitingValidate ? "validate" : "",
+    base: (f.merge && f.merge.base) || "", idle: mode === "waiting" && going.length > 0, session: name.includes(" : ") ? name.slice(0, name.lastIndexOf(" : ")) : name };
 }
 
-// The journey across the top of the Overview, in the look the app wears (looks.js), and under it
-// the Review step's chips once the build is done.
-function journeyCard(f) {
-  if (!window.TattyLooks) return tracker(f);
+function gotoSection(k) {
+  const key = SECTION_ORDER.includes(k) ? k : "plan";
+  const row = document.getElementById("sec-" + key);
+  if (!row) return;
+  row.scrollIntoView({ block: "center", behavior: "smooth" });
+  row.focus({ preventScroll: true });
+}
+
+// The scene across the top of the page. It is always the Minimal look, so a worn look never changes it.
+function sectionScene(f) {
+  if (!window.TattyLooks) return null;
   let m;
-  try { m = journeyModel(f); } catch (e) { return tracker(f); }
-  if (!m.nodes.length) return tracker(f);
-  const card = TattyLooks.journey(m, { key: f.name });
+  try { m = sectionModel(f); } catch (e) { return null; }
+  if (!m.nodes.length) return null;
+  const card = TattyLooks.journey(m, { key: f.name, look: "minimal", onNode: gotoSection });
   card.id = "journey";
   // what it shows, in words, for the walks (features-check.py): Label:state|... and the mode
   card.dataset.stages = m.nodes.map((n, i) => `${n.l}:${m.st[i]}`).join("|");
   card.dataset.mode = m.mode;
-  const reviewing = f.phase === "complete" ? reviewChips(f) : "";
-  return reviewing ? el("div", {}, card, el("div", { class: "jy-under" }, reviewing)) : card;
-}
-
-function tracker(f) {
-  const { steps, at, done } = withProfile(f, pipeline(f)); // stages.js
-  return el("ol", { class: "tracker" }, steps.map((s, i) => {
-    const state = done || i < at ? "done" : i === at ? "now" : "todo";
-    const sub = s === "Plan" && f.stages.length ? el("div", { class: "substeps" },
-      f.stages.map(st => el("span", { class: "chip " + statusClass(st.status), title: `${st.stage}: ${st.status}` + (st.ts ? ` (${new Date(st.ts).toLocaleDateString()})` : "") }, st.stage))) : "";
-    const units = s === "Build" && f.tasks.total ? el("div", { class: "substeps" }, bar(f.tasks.done, f.tasks.total)) : "";
-    const reviewing = s === "Review" && f.phase === "complete" ? reviewChips(f) : "";
-    return el("li", { class: state }, el("span", { class: "dot" }, state === "done" ? "✓" : String(i + 1)), el("span", { class: "label" }, s), sub, units, reviewing);
-  }));
+  return card;
 }
 
 // ------------------------------------------------------------- starting the next step
@@ -1246,28 +1189,6 @@ function branchPicker(f, b0, project, done) {
   return box;
 }
 
-// What the server (begin_row) starts a feature with when Start Workflow / Start Workflow Lite is chosen: the
-// idea, then the folder and prefix, the way tt-workflow and tt-workflow-lite hand a new folder to their first skill.
-function beginCommand(f, begin, kind, idea) {
-  const text = idea.trim() || "<what is it>";
-  const lead = /[.!?]$/.test(text) ? text : text + ".";
-  const where = `Folder: ${f.folder}. Prefix: ${f.name}`;
-  if (begin === "full") return `/${f.rows[0].skill} ${lead} ${where}`;
-  return kind === "bug" ? `/tt-debug ${lead} ${where}.` : `/tt-familiarise lite ${lead} Mode: lite. ${where}.`;
-}
-
-// Bug | Feature, for Start Workflow Lite. value() is "bug" or "feature".
-function kindToggle(onChange) {
-  const group = "kind-" + Math.random().toString(36).slice(2, 8);
-  const opt = (value, text, on) => el("label", { class: "kind-opt" },
-    el("input", { type: "radio", name: group, value, ...(on ? { checked: true } : {}), onchange: onChange }), text);
-  const node = el("div", { class: "kind-toggle", role: "radiogroup", "aria-label": "Is it a bug or a feature?" },
-    opt("feature", "Feature", true), opt("bug", "Bug", false));
-  return { node, value: () => (node.querySelector("input:checked") || {}).value || "feature" };
-}
-
-// begin: "full" or "lite" for the first Start of a feature with nothing written yet (the Start Workflow and
-// Start Workflow Lite buttons): the person says what it is, and for Lite whether it is a bug or a feature.
 // What its sessions are called before " : <stage>": "<name> · <title cut at a word to 40>", as the server names them (start_session).
 function featureCalled(f) {
   let t = f.title || "";
@@ -1275,30 +1196,44 @@ function featureCalled(f) {
   return t ? `${f.name} · ${t}` : f.name;
 }
 
-function startPanel(f, row, index, close, begin) {
-  const cmd = begin ? "" : command(row);
-  const inputs = begin ? [] : placeholders(cmd).map(ph => ({ ph, input: el("input", { placeholder: ph, "aria-label": ph }) }));
-  const idea = begin ? el("textarea", { class: "start-idea", rows: "3", placeholder: "an idea, a spec or a ticket", "aria-label": "What is it? An idea, a spec or a ticket" }) : null;
-  const kinds = begin === "lite" ? kindToggle(() => refresh()) : null;
+// ------------------------------------------------------------- the section list
+// One row for each section of the work: where it stands, what it produced, what may be out of date, and a
+// Start button for each skill of its chain (or what is missing before it can start). Start opens a panel in
+// the row; the panel starts a new Claude session for that section.
+
+const SKILL_NAMES = {
+  "tt-familiarise": "Explore the code", "tt-familiarisation-doc": "Write it up", "tt-debug": "Debug", "tt-debug-doc": "Write up the bug",
+  "tt-adversarial-plan": "Plan", "tt-lite-brief": "Lite brief", "tt-task-breakdown": "Break it into tasks", "tt-execute": "Build",
+  "tt-execute-lite": "Build from a brief", "tatty:review": "Review", "tatty:apply-review": "Apply the review's changes", "tatty:merge": "Merge",
+};
+const skillName = id => SKILL_NAMES[id] || id;
+
+// The skill a section starts with when the page doesn't name one (what the preview line shows).
+const firstSkill = (f, key, variant) => variant === "lite" ? "tt-lite-brief" : key === "quick" ? "tt-workflow-quick" : (((sectionByKey(f, key) || {}).chain || [])[0] || "");
+
+// The other sections running on documents the section about to start also uses, if any.
+function sharedRunning(f, key) {
+  const mine = sectionByKey(f, key);
+  const files = new Set(((mine || {}).docs || []).map(d => d.file));
+  return (f.sections || []).filter(o => o.key !== key && o.running && (
+    (o.docs || []).some(d => files.has(d.file)) || (key === "plan" && o.key === "build") || (key === "build" && o.key === "plan")));
+}
+
+// The Start panel: the project, the branch, the stages, the model, and Start session. opts is { step, variant };
+// key is a section key or "quick".
+function startPanel(f, key, close, opts = {}) {
+  const label = key === "quick" ? "Quick start" : (SECTION_LABELS[key] || key);
+  const step = opts.step || firstSkill(f, key, opts.variant);
   const preview = el("code", {});
-  const called = featureCalled(f);
-  const name = begin ? `${called} : ${begin === "full" ? "Start" : "Lite"}`
-    : `${!row.prefix || row.prefix === f.name ? called : row.prefix} : ${row.stage || "Next"}`;
   const result = el("div", { class: "start-result" });
-  const picker = modelPicker("start-" + (begin || index));
-  const go = el("button", { type: "button", class: "primary" }, "Start session");
-  // The review step asks which repo and branch (review.js) instead of using the project line.
-  const review = row.skill === "tt-branch-review" || row.skill === "tatty:review" ? reviewStart(f, () => refresh(), row.skill === "tatty:review" ? "/tatty:review" : "/tt-branch-review") : null;
+  const picker = modelPicker("start-" + key);
+  const go = el("button", { type: "button", class: "primary", id: "start-session" }, "Start session");
+  const review = step === "tatty:review" ? reviewStart(f, () => refresh(), "/tatty:review") : null;
   const refresh = () => {
-    let c = review ? review.cmd() : cmd;
-    for (const { ph, input } of inputs) c = c.replace(`<${ph}>`, input.value.trim() || `<${ph}>`);
-    if (begin) c = beginCommand(f, begin, kinds ? kinds.value() : "", idea.value);
-    preview.textContent = c;
-    go.disabled = (review ? !review.ready() : !f.project) || inputs.some(i => !i.input.value.trim()) || (!!idea && !idea.value.trim());
+    preview.textContent = review ? review.cmd() : step ? "/" + step : "";
+    go.disabled = review ? !review.ready() : !f.project;
   };
-  for (const { input } of inputs) input.addEventListener("input", refresh);
-  if (idea) idea.addEventListener("input", refresh);
-  const panel = el("div", { class: "start-panel" });
+  const panel = el("div", { class: "start-panel sec-panel" });
   // The branch the work will be on. By default a feature gets a branch in a worktree of its own (a separate folder,
   // so features run side by side without touching each other or the repo's checkout) on its first Start; the box
   // opts out, and a feature under way can take one too. Without a worktree the repo is switched to the branch.
@@ -1380,14 +1315,14 @@ function startPanel(f, row, index, close, begin) {
     } catch { /* the server says so at Start */ }
   };
   const draw = () => {
+    const others = sharedRunning(f, key);
     panel.replaceChildren(
-      el("div", { class: "start-title" }, begin ? (begin === "full" ? "Start Workflow" : "Start Workflow Lite") : "Start a new Claude session"),
+      el("div", { class: "start-title" }, "Start a new Claude session"),
       ...(review ? [review.node] : [projectLine(f, () => { draw(); refresh(); }), branchLine]),
-      inputs.length ? el("div", { class: "start-inputs" }, inputs.map(({ ph, input }) => el("label", {}, el("span", { class: "dim small" }, ph), input))) : "",
-      idea ? el("div", { class: "start-inputs" }, el("label", {}, el("span", { class: "dim small" }, "What is it?"), idea)) : "",
-      kinds ? el("div", { class: "start-inputs" }, el("span", { class: "dim small" }, "It is a"), kinds.node) : "",
+      others.length ? el("div", { class: "st missing sec-warn", id: "start-warn" },
+        `${others.map(o => (o.running && o.running.name) || o.label).join(", ")} is running on the same documents. If you start ${label} now, both will work on them.`) : "",
       el("div", { class: "small" }, "running ", preview),
-      el("div", { class: "small dim" }, "named ", el("strong", {}, name)),
+      el("div", { class: "small dim" }, "named ", el("strong", {}, `${featureCalled(f)} : ${label}`)),
       stagesLine(f), // stages.js
       picker.node,
       el("div", { class: "start-actions" }, go, el("button", { type: "button", onclick: close }, "Cancel")),
@@ -1398,22 +1333,191 @@ function startPanel(f, row, index, close, begin) {
     go.disabled = true;
     result.replaceChildren(el("span", { class: "dim small" }, "Opening a new session…"));
     tell("allow-foreground");
-    const values = Object.fromEntries(inputs.map(({ ph, input }) => [ph, input.value.trim()]));
     try {
-      const what = begin ? { begin, idea: idea.value.trim(), ...(kinds ? { kind: kinds.value() } : {}) } : { row: index, values };
-      const r = await api("/api/start", { name: f.name, ...what, ...picker.fields(), ...(review ? {} : (wt.fields ? wt.fields() : {})), ...(review ? review.fields() : {}) });
+      const body = { name: f.name, section: key, ...(opts.step ? { step: opts.step } : {}), ...(opts.variant ? { variant: opts.variant } : {}),
+        ...picker.fields(), ...(review ? review.fields() : (wt.fields ? wt.fields() : {})) };
+      const r = await api("/api/start", body);
       if (r.ok) {
         // its tab opens straight away: the panel fills in as the session reports
         sessionInfo.set(r.tag, { tag: r.tag, feature: f.name, name: r.name, command: r.command, project: r.project,
           started: Date.now() / 1000, status: "starting" });
         featureCache.delete(f.name);
-        location.hash = "#workflows/" + encodeURIComponent(r.tag);
+        const open = () => { location.hash = "#workflows/" + encodeURIComponent(r.tag); };
+        if (r.warn) { result.replaceChildren(el("p", { class: "st missing" }, r.warn)); setTimeout(open, 2500); } else open();
       }
       else result.replaceChildren(el("p", { class: "st missing" }, "Couldn't open a terminal here. Run this yourself:"), el("pre", {}, r.said));
-    } catch (e) { result.replaceChildren(el("p", { class: "st missing" }, String(e.message || e))); go.disabled = false; }
+    } catch (e) {
+      const supplies = e.data && e.data.supplies;
+      result.replaceChildren(el("p", { class: "st missing" }, String(e.message || e)),
+        supplies && SECTION_LABELS[supplies] ? el("button", { type: "button", onclick: () => panel.replaceWith(startPanel(f, supplies, close)) }, "Start " + SECTION_LABELS[supplies]) : "");
+      go.disabled = false;
+    }
   });
   draw(); refresh();
   return panel;
+}
+
+const planDocs = f => (sectionByKey(f, "plan") || {}).docs || [];
+const hasPlanDoc = f => planDocs(f).some(d => d.doc === "Comprehensive Tech Plan" || d.doc === "Lite Brief");
+const mergedState = f => (f.merge || {}).state === "merged";
+
+// Going back to Planning: revise the plan that is there, or start a fresh one (the old plan set is kept).
+function backDialog(f, close) {
+  const run = (sectionByKey(f, "plan") || {}).running;
+  const why = run ? `${run.name || "A session"} is already running: open it or stop it` : "";
+  const msg = el("div", { class: "st missing" });
+  const revise = el("button", { type: "button", class: "primary", id: "plan-revise", title: why }, "Revise this plan");
+  const fresh = el("button", { type: "button", id: "plan-fresh", title: why }, "Start a fresh plan");
+  revise.disabled = fresh.disabled = !!why;
+  const go = async path => {
+    revise.disabled = fresh.disabled = true;
+    try {
+      const r = await api(path, { name: f.name });
+      if (r.ok) { featureCache.delete(f.name); location.hash = "#workflows/" + encodeURIComponent(r.tag); return; }
+      msg.textContent = r.error || "That didn't start.";
+    } catch (e) { msg.textContent = String(e.message || e); }
+    revise.disabled = fresh.disabled = !!why;
+  };
+  revise.addEventListener("click", () => go("/api/section/revise"));
+  fresh.addEventListener("click", () => go("/api/section/fresh"));
+  return el("div", { class: "sec-dialog", role: "dialog", "aria-label": "Revise or start fresh" },
+    el("h3", {}, "Revise or start fresh"), revise, fresh,
+    el("p", { class: "dim small" }, "A fresh plan keeps the old plan set in earlier versions."),
+    why ? el("p", { class: "dim small" }, why) : "", msg,
+    el("div", { class: "start-actions" }, el("button", { type: "button", onclick: close }, "Cancel")));
+}
+
+// Done units a plan change may have touched, answered one by one.
+function unitPanel(f) {
+  if (mergedState(f)) return "";
+  const units = ((sectionByKey(f, "breakdown") || {}).stale || []).flatMap(e => e.units || []);
+  if (!units.length) return "";
+  const rev = (planDocs(f).find(d => d.doc === "Lite Brief" || d.doc === "Comprehensive Tech Plan") || {}).revision;
+  const run = (sectionByKey(f, "build") || {}).running;
+  const why = run ? `The ${run.name || "build"} session is open: stop it first` : "";
+  const msg = el("div", { class: "st missing" });
+  const box = el("div", { class: "sec-units", id: "unit-answers" }, el("b", {}, "Done units the new revision may affect"));
+  for (const unit of [...new Set(units)]) {
+    const ask = answer => async () => {
+      try { await api("/api/section/answer", { name: f.name, unit, answer, revision: rev }); featureCache.delete(f.name); route(); }
+      catch (e) { msg.textContent = String(e.message || e); }
+    };
+    const re = el("button", { type: "button", id: "unit-reopen-" + unit, title: why, onclick: ask("reopened") }, "Reopen");
+    const ok = el("button", { type: "button", id: "unit-accept-" + unit, title: why, onclick: ask("accepted") }, "Accept as it is");
+    re.disabled = ok.disabled = !!why;
+    box.append(el("div", { class: "sec-unit" }, el("span", {}, `${unit}: done, affected by the new revision`), re, ok));
+  }
+  box.append(el("div", { class: "dim small" }, "Answering moves nothing until the next run of the build skill."), msg);
+  return box;
+}
+
+function sectionRow(f, s) {
+  const slot = el("div", { class: "sec-slot" });
+  const clear = () => slot.replaceChildren();
+  const open = (key, o) => slot.replaceChildren(startPanel(f, key, clear, o));
+  const merged = mergedState(f);
+  const chain = s.chain || [];
+  const primary = s.next || chain[0];
+  const run = s.running;
+  const row = el("section", { class: "sec-row " + s.state, id: "sec-" + s.key, tabindex: "-1" });
+  const head = el("div", { class: "sec-head" }, el("span", { class: "sec-name" }, s.label || SECTION_LABELS[s.key]),
+    el("span", { class: "sec-state" }, sectionWord(s)), s.suggested ? el("span", { class: "sec-mark" }, "Suggested next") : "");
+  const body = el("div", { class: "sec-body" });
+  for (const d of s.docs || []) {
+    const rev = d.revision == null ? "" : d.doc === "Task Breakdown" ? ` · plan read: revision ${d.revision}` : ` · revision ${d.revision}`;
+    body.append(el("div", { class: "sec-doc" }, el("a", { href: featureHref(f.name, d.file) }, d.doc), el("small", { class: "dim" }, ` · ${ago(d.updated)}${rev}`)));
+  }
+  if (!(s.docs || []).length && s.state !== "blocked") body.append(el("div", { class: "sec-none dim" }, "Nothing produced yet"));
+  for (const st of s.stale || []) {
+    body.append(el("div", { class: "sec-flag" }, "⚠ " + st.reason, (st.units || []).length ? " possibly affected: " + st.units.join(", ") : ""));
+  }
+  if (s.key === "review") body.append(reviewChips(f));
+  if (s.state === "blocked") {
+    body.append(el("div", { class: "sec-why" }, "Can't start yet: " + (s.missing || "")));
+    if (s.supplies && SECTION_LABELS[s.supplies] && !(sectionByKey(f, s.supplies) || {}).running) {
+      const b = el("button", { type: "button", title: `Starts ${SECTION_LABELS[s.supplies]}, which supplies what ${s.label} needs` }, "Start " + SECTION_LABELS[s.supplies]);
+      b.addEventListener("click", () => open(s.supplies));
+      body.append(b);
+    }
+  }
+  if (run) body.append(el("div", { class: "sec-why" }, `${run.name || "A session"} is already running: open it or stop it.`));
+  if (s.key === "build") body.append(unitPanel(f));
+
+  const acts = el("div", { class: "sec-acts" });
+  if (run) acts.append(el("span", { class: "sec-run" }, "running"), el("a", { href: "#workflows/" + encodeURIComponent(run.tag) }, "Open session"));
+  const btns = el("div", { class: "sec-btns" });
+  const reason = s.canStart ? "" : s.state === "blocked" ? (s.missing || "Can't start yet") : s.state === "skipped" ? ["Marked not needed", s.why].filter(Boolean).join(": ")
+    : run ? `${run.name || "A session"} is already running: open it or stop it` : "It can't be started now";
+  const lite = s.key === "plan" ? el("select", { class: "sec-variant", id: "plan-variant", "aria-label": "Full plan or lite brief", title: "Full plan is the default" },
+    el("option", { value: "" }, "Full plan"), el("option", { value: "lite" }, "Lite brief")) : null;
+  const noBreakdown = s.key === "build" && !((sectionByKey(f, "breakdown") || {}).docs || []).length;
+  const startBtn = id => {
+    const again = s.state === "done" && !s.next;
+    const text = chain.length > 1 ? `Start ${skillName(id)}` : "Start";
+    const b = el("button", { type: "button", class: id === primary ? "primary" : "", title: reason || id },
+      noBreakdown && id === primary ? "From the brief" : again ? text + " again" : text);
+    if (id === primary) b.id = "start-" + s.key;
+    b.disabled = !!reason;
+    b.addEventListener("click", () => open(s.key, lite && lite.value === "lite" && id === primary ? { variant: "lite" } : { step: id }));
+    return b;
+  };
+  const backBtn = () => {
+    const g = el("button", { type: "button", id: "back-" + s.key, title: "Opens the revise-or-start-fresh choice" }, "Go back to Planning");
+    g.addEventListener("click", () => slot.replaceChildren(backDialog(f, clear)));
+    return g;
+  };
+  if (merged) {
+    if (s.key === "merge") btns.append(el("span", { class: "sec-why" }, "A merged feature can't go back to Planning."));
+  } else {
+    if (s.key === "plan" && hasPlanDoc(f) && s.state !== "blocked") {
+      const b = el("button", { type: "button", id: "start-plan", class: s.state === "done" ? "" : "primary", title: reason }, "Revise or start fresh");
+      b.disabled = !!run;
+      b.addEventListener("click", () => slot.replaceChildren(backDialog(f, clear)));
+      btns.append(b);
+    } else if (s.state !== "blocked") {
+      if (s.next) btns.append(el("span", { class: "sec-next" }, "Next: " + skillName(s.next)));
+      if (noBreakdown) {
+        const fromBd = el("button", { type: "button", title: "Starts Task Breakdown" }, "From the breakdown");
+        fromBd.addEventListener("click", () => open("breakdown"));
+        btns.append(fromBd);
+      }
+      for (const id of chain) btns.append(startBtn(id));
+      if (lite) btns.append(lite);
+    }
+    if (reason && s.state !== "blocked") btns.append(el("span", { class: "sec-why" }, reason));
+    if ((s.key === "review" || s.key === "merge") && hasPlanDoc(f)) btns.append(backBtn());
+  }
+  acts.append(btns);
+  // Needed / Not needed: whether the section is part of this feature's route (stages.sh, through /api/stages).
+  const prow = ((f.profile && f.profile.stages) || []).find(r => r.key === s.key);
+  const locked = !prow || prow.locked || s.skipped === "legacy";
+  const needed = el("input", { type: "checkbox", id: "needed-" + s.key, "aria-label": "Needed" });
+  needed.checked = !prow || !!prow.on;
+  needed.disabled = locked;
+  if (locked) needed.title = s.why || (prow && prow.why) || "This section can't be left out.";
+  needed.addEventListener("change", async () => {
+    needed.disabled = true;
+    try { await api("/api/stages", { name: f.name, stage: s.key, on: needed.checked }); featureCache.delete(f.name); route(); }
+    catch (e) { alert(e.message || e); needed.checked = !needed.checked; needed.disabled = false; }
+  });
+  acts.append(el("label", { class: "sec-needed" }, needed, " Needed"));
+  row.append(head, body, acts, slot);
+  return row;
+}
+
+function sectionList(f, redraw) {
+  const list = el("section", { class: "sec-list", id: "sections" });
+  if ((f.sections || []).some(s => s.quickOk)) {
+    const slot = el("div", { class: "sec-slot" });
+    const q = el("button", { type: "button", id: "quick-start", title: "For a small change" }, "Quick start");
+    q.addEventListener("click", () => slot.replaceChildren(startPanel(f, "quick", () => slot.replaceChildren())));
+    list.append(el("div", { class: "sec-top" }, el("span", { class: "dim small" }, "for a small change "), q), slot);
+  }
+  for (const key of SECTION_ORDER) {
+    const s = sectionByKey(f, key);
+    if (s) list.append(sectionRow(f, s));
+  }
+  return list;
 }
 
 // ------------------------------------------------------------- a started session, live
@@ -1798,36 +1902,14 @@ setInterval(async () => {
   } catch { /* the badge says so */ }
 }, 10000);
 
-// A step's command with Copy, Ask and Start…
-function stepActions(f, row, index, openNow) {
-  if (row.link) {  // a step done on a page of Tatty's own, not in a session
-    const label = row.phase === "decide" ? "Decide on the suggestions…" : "Choose what to commit…";
-    return el("div", { class: "start-actions" }, el("a", { class: "go-btn", id: "step-" + row.phase, href: row.link }, label),
-      row.phase === "commit" ? el("button", { type: "button", id: "step-review-done", title: "If the changes were committed another way", onclick: async () => {
-        try { await api("/api/review/done", { name: f.name }); featureCache.delete(f.name); route(); } catch (e) { alert(e.message || e); }
-      } }, "Mark the review done") : "");
-  }
-  const cmd = command(row);
-  if (!cmd) return "";
-  const slot = el("div");
-  const start = el("button", { type: "button", class: "primary", title: "Open a new Claude session that runs this" }, "Start…");
-  const close = () => { slot.replaceChildren(); start.disabled = false; };
-  const open = () => { start.disabled = true; slot.replaceChildren(startPanel(f, row, index, close)); };
-  start.addEventListener("click", open);
-  if (openNow) open();
-  const cell = cmdCell(cmd, f.name);
-  cell.prepend(start);
-  return el("div", {}, cell, slot);
-}
-
 // The feature's branch (Tatty makes one when a workflow starts) and, once the build is done, its pull / merge
 // request: the Review step's merge phase (in Where it stands) walks through opening it; these buttons tell Tatty
 // what happened when it can't see for itself (it looks with glab / gh when asked, and once when the page opens).
 let mergePoll = 0; // the timer that looks for the request while the merge step is current (one at a time)
 function mergeCard(f) {
   const m = f.merge || {};
-  if (!m.branch && (f.phase !== "complete" || !f.project)) return "";
-  const atMerge = !!m.branch && f.phase === "complete" && m.state !== "merged";
+  if (!m.branch && (!buildDone(f) || !f.project)) return "";
+  const atMerge = !!m.branch && buildDone(f) && m.state !== "merged";
   // which branch the work is on: Tatty's record may be a branch it made or took, not the one the work went on
   const chooser = el("div", { class: "small" });
   const project = f.project || m.repo;
@@ -1849,15 +1931,15 @@ function mergeCard(f) {
   }
   // the request itself: Go to MR once there is one, else Create merge request, which starts the merge session
   // (it opens the request with the skill chosen for this project in Settings, or the one Claude finds)
-  const mergeRow = (f.rows || []).findIndex(r => r.phase === "merge");
   const mrSlot = el("div", { id: "merge-start-slot" });
   let mrButton = "", mrSkill = "";
   if (m.url) mrButton = el("div", { class: "start-actions" }, el("a", { class: "go-btn", id: "merge-go", href: m.url, target: "_blank", rel: "noopener" }, "Go to MR"),
     typeof featureMrHref === "function" ? el("a", { class: "go-btn", id: "merge-view", href: featureMrHref(f.name) }, "View in Tatty") : "");
-  else if (m.state !== "merged" && f.phase === "complete") {
+  else if (m.state !== "merged" && buildDone(f)) {
     const create = el("button", { type: "button", class: "primary", id: "merge-create" }, "Create merge request");
-    if (mergeRow < 0) { create.disabled = true; create.title = "Finish the review (or skip it) first: the request is made at the merge step."; }
-    else create.addEventListener("click", () => { create.disabled = true; mrSlot.replaceChildren(startPanel(f, f.rows[mergeRow], mergeRow, () => { mrSlot.replaceChildren(); create.disabled = false; })); });
+    const ms = sectionByKey(f, "merge");
+    if (!ms || !ms.canStart) { create.disabled = true; create.title = (ms && ms.missing) || "Finish the review (or skip it) first: the request is made in the Merge section."; }
+    else create.addEventListener("click", () => { create.disabled = true; mrSlot.replaceChildren(startPanel(f, "merge", () => { mrSlot.replaceChildren(); create.disabled = false; })); });
     mrButton = el("div", { class: "start-actions" }, create);
     mrSkill = el("div", { class: "small dim", id: "merge-skill-note" },
       m.skill ? ["Opened with your skill ", el("code", {}, m.skill), ". "] : "Opened with whichever merge request skill Claude finds, else glab or gh. ",
@@ -1882,172 +1964,71 @@ function mergeCard(f) {
   return card;
 }
 
-// Skip for the stage the next step belongs to: leaves it out of the feature's stages (stages.sh, through
-// /api/stages) when the toolbox says it can be, else the button is there but off, with the reason. The
-// planning stages are skipped one at a time as the plan reaches them (at each break, or here, between sessions).
-const SKILL_STAGE = { "tt-familiarise": "explore", "tt-familiarisation-doc": "explore", "tt-task-breakdown": "breakdown",
-  "tt-execute": "build", "tt-execute-lite": "build", "tt-branch-review": "review", "tatty:review": "review" };
-const PLAN_KEY = { Familiarisation: "explore", Requirements: "requirements", "Scope & Constraints": "scope", Approach: "approach",
-  "Technical Design": "design", "Whole plan": "whole-plan", "Sign-off": "signoff" };
-const SKIPPABLE = new Set(["explore", "scope", "approach", "whole-plan", "review"]);
-function stageSkipButton(f, row) {
-  let key = SKILL_STAGE[row.skill] || "", pending = "";
-  if (row.skill === "tt-adversarial-plan") {
-    const next = (f.stages || []).find(s => !/^(closed|skipped)/i.test(s.status || ""));
-    if (next) { key = PLAN_KEY[next.stage] || ""; pending = /challenge pending/i.test(next.status || "") ? next.stage : ""; }
-  }
-  const st = ((f.profile || {}).stages || []).find(s => s.key === key);
-  let why = "";
-  if (!f.profile) return "";
-  if (pending) why = `${pending} is waiting for its challenge: that is skipped at the break, where Skip is offered.`;
-  else if (!key || !st) why = "This step can't be skipped.";
-  else if (!st.on) why = "It is already left out.";
-  else if (st.locked) why = st.why || "It can't be left out now.";
-  else if (!SKIPPABLE.has(key)) why = "This stage can't be left out.";
-  const b = el("button", { type: "button", id: "step-skip", class: "action-skip", title: why }, st ? `Skip ${st.label}` : "Skip");
-  b.disabled = !!why;
-  b.addEventListener("click", async () => {
-    if (!confirm(`Skip ${st.label}? It is left out of this feature's stages.`)) return;
-    b.disabled = true;
-    try { await api("/api/stages", { name: f.name, stage: key, on: false }); featureCache.delete(f.name); route(); }
-    catch (e) { alert(e.message || e); b.disabled = false; }
-  });
-  return b;
-}
-
-// The one thing a feature's page offers first (the server's primary_action), as large buttons:
-//   start     Start Workflow and Start Workflow Lite, for a feature with nothing written yet
-//   decide    Decisions Needed        commit    Commit        continue  Continue (the state's next command)
-//   session   nothing here: the running session's card below has the button (Open session)
-// covered is the index of the row it stands for, so that row is not offered again under More options.
-function actionBar(f, openPane) {
-  const a = f.action || { kind: "none" };
-  const rows = f.rows || [];
-  const node = el("div", { class: "action-bar" });
-  const slot = el("div", { class: "action-slot" });
-  const buttons = [];
-  const closePanel = () => { slot.replaceChildren(); for (const b of buttons) b.disabled = false; };
-  const opener = (id, label, make) => {
-    const b = el("button", { type: "button", id, class: "primary action-main" }, label);
-    b.addEventListener("click", () => { for (const x of buttons) x.disabled = true; slot.replaceChildren(make(closePanel)); });
-    buttons.push(b); node.append(b);
-  };
-  const link = (id, label, href) => node.append(el("a", { id, class: "go-btn action-main", href }, label));
-  let covered = -1, said = "";
-  if (a.kind === "start") {
-    covered = 0;
-    said = a.note || "";
-    for (const m of a.modes) opener("start-" + m, m === "full" ? "Start Workflow" : "Start Workflow Lite",
-      close => startPanel(f, m === "full" ? rows[0] : { phase: "lite", stage: "Lite" }, m, close, m));
-  } else if (a.kind === "continue") {
-    covered = a.row;
-    said = rows[a.row].text;
-    // (in the look the app wears: "Gild through to Approach"; Minimal's is plain "Continue")
-    let label = "Continue";
-    try { if (window.TattyLooks) label = TattyLooks.continueLabel(journeyModel(f)); } catch (e) { /* the plain word */ }
-    const row = rows[a.row];
-    const merging = row.phase === "merge";
-    if (merging && openPane) {
-      // the merge step: the main button opens the Branch & merge panel, where the request is made (or gone to)
-      const b = el("button", { type: "button", id: "step-merge-open", class: (f.merge || {}).url ? "action-skip" : "primary action-main" }, "Open Branch & merge");
-      b.addEventListener("click", () => openPane("merge"));
-      node.append(b);
-      node.append(el("button", { type: "button", id: "step-skip-merge", class: "action-skip", title: "No request will be made: the feature is finished without one", onclick: () => skipStep(f, "merge") }, "Skip merge"));
-    } else {
-      if (merging) label = "Branch & merge";
-      opener("step-continue", label, close => startPanel(f, row, a.row, close));
-      if (merging && (f.merge || {}).state !== "opened") buttons[buttons.length - 1].classList.add("merge-pulse");
-      if (merging) node.append(el("button", { type: "button", id: "step-skip-merge", class: "action-skip", onclick: () => skipStep(f, "merge") }, "Skip merge"));
-    }
-    if (["review", "apply"].includes(row.phase)) node.append(el("button", { type: "button", id: "step-skip-review", class: "action-skip", onclick: () => skipStep(f, "review") }, "Skip review"));
-    else if (!merging) node.append(stageSkipButton(f, row));
-  } else if (a.kind === "gate") {  // the workflow stopped at a break (the toolbox's breaks.sh): Continue, Skip or Stop here
-    said = `Next: ${a.label}.`;
-    const words = (window.TattyLooks && TattyLooks.voc && TattyLooks.voc()) || {};
-    const go = el("button", { type: "button", id: "gate-continue", class: "primary action-main gate-pulse" }, "Continue");
-    const skip = el("button", { type: "button", id: "gate-skip", class: "action-skip", title: a.skippable ? "" : a.why }, words.skip || "Skip");
-    const stop = el("button", { type: "button", id: "gate-stop", class: "action-skip" }, words.stop || "Stop here");
-    skip.disabled = !a.skippable;
-    for (const [b, choice] of [[go, "continue"], [skip, "skip"], [stop, "stop"]]) b.addEventListener("click", () => gateAnswer(f, choice, [go, skip, stop]));
-    node.append(go, skip, stop);
-    if (!a.skippable && a.why) node.append(el("span", { class: "dim small gate-why", id: "gate-why" }, a.why));
-  } else if (a.kind === "unitgate") {
-    covered = a.row == null ? -1 : a.row; // (its buttons are the "Where it stands" card's: unitgate.js)
-  } else if (a.kind === "decide" || a.kind === "commit") {
-    const open = a.what === "validate" ? 0 : f.decide && f.decide.open;
-    covered = rows.findIndex(r => r.link);
-    said = a.what === "validate" ? `${a.count} ${a.count === 1 ? "check waits" : "checks wait"} for your result.`
-      : open ? `${open} ${open === 1 ? "question waits" : "questions wait"} for your decision (${f.decide.kinds.map(k => k + "s").join(", ")}).` : rows[covered].text;
-    link(open || a.what === "validate" ? "decide-waiting" : "step-" + a.kind, a.label + (a.count ? ` (${a.count})` : ""), a.href);
-    if (a.kind === "commit") node.append(el("button", { type: "button", id: "step-skip-commit", class: "action-skip", onclick: () => skipStep(f, "commit") }, "Skip commit"));
-    else if (!open && a.what !== "validate" && rows[covered] && rows[covered].phase === "decide") node.append(el("button", { type: "button", id: "step-skip-review", class: "action-skip", onclick: () => skipStep(f, "review") }, "Skip review"));
-    if (open || a.what === "validate") covered = -1; // (the review's own row, if any, is offered under More options)
-  }
-  if (!node.childElementCount) return { node: "", covered };
-  return { covered, node: el("div", { class: "action" + (a.kind === "start" ? " action-start" : "") },
-    said ? el("p", { class: "action-said" }, said) : "", node, slot) };
-}
-
 // ------------------------------------------------------------- the Overview as a stage
 // The feature's Overview is one scene in the theme the app wears, filling the window (proposed on
-// docs/overview/stage-view.html): a top line (whose feature, its chips, the page's few actions), the
+// docs/overview/section-page.html): a top line (whose feature, its chips, the page's few actions), the
 // hero (where it is, what is next), the journey across the full width, the gate (the one place to
 // act: what "Where it stands" held, the live sessions in a line each), and a dock whose pills open
 // the other cards in a drawer over the stage. Every drawer's card is built with the page (hidden
 // until asked for), so nothing is lost and the page's selectors still find them.
+let sectionAsk = null; // set by the break's answer: { name, sections }, so the strip asks which section starts next
+
+// What wants the person now, above the section list: open decisions or checks, the review's suggestions, the
+// break, a validated unit, files to commit, and the choice of section after a break. "" when there is nothing.
+function attentionStrip(f) {
+  const lines = [];
+  const line = (...kids) => lines.push(el("div", { class: "sec-attn-line" }, ...kids));
+  const w = waitingOn(f);
+  if (w) {
+    const kinds = ((f.decide || {}).kinds || []).map(k => k + "s").join(", ");
+    const said = w.page === "validate" ? `${w.n} ${w.n === 1 ? "check waits" : "checks wait"} for your result.`
+      : `${w.n} ${w.n === 1 ? "question waits" : "questions wait"} for your decision${kinds ? ` (${kinds})` : ""}.`;
+    line(el("span", {}, said), " ", el("a", { id: "decide-waiting", href: w.href }, `${w.label} (${w.n})`));
+  }
+  const r = f.review || {};
+  if (r.phase === "decide" && r.total > r.decided) {
+    const n = r.total - r.decided;
+    line(el("span", {}, `${n} ${n === 1 ? "suggestion is" : "suggestions are"} waiting for your decision. `), el("a", { href: featureReviewHref(f.name) }, "Review suggestions"));
+  }
+  if (f.gate && !f.gate.answer) {
+    const go = el("button", { type: "button", id: "gate-continue", class: "primary gate-pulse" }, "Continue");
+    const skip = el("button", { type: "button", id: "gate-skip", title: f.gate.skippable ? "" : f.gate.why || "" }, "Skip");
+    const stop = el("button", { type: "button", id: "gate-stop" }, "Stop here");
+    skip.disabled = !f.gate.skippable;
+    for (const [b, choice] of [[go, "continue"], [skip, "skip"], [stop, "stop"]]) b.addEventListener("click", () => gateAnswer(f, choice, [go, skip, stop]));
+    line(el("span", {}, `Next: ${f.gate.label}.`), " ", go, skip, stop,
+      !f.gate.skippable && f.gate.why ? el("span", { class: "dim small gate-why", id: "gate-why" }, f.gate.why) : "");
+  }
+  const unit = unitGateCard(f); // unitgate.js
+  if (unit) lines.push(unit);
+  const commit = commitCard(f); // commit.js (an empty slot until its own look finds uncommitted files)
+  if (commit) lines.push(commit);
+  if (sectionAsk && sectionAsk.name === f.name) {
+    const row = el("div", { class: "sec-attn-line", id: "section-ask" }, el("span", {}, "Which section should start next?"));
+    for (const s of sectionAsk.sections || []) {
+      if (!s.canStart) continue;
+      row.append(" ", el("button", { type: "button", class: s.suggested ? "primary" : "", onclick: () => {
+        sectionAsk = null;
+        const b = document.getElementById("start-" + s.key);
+        if (b) b.click();
+      } }, `Start ${s.label || SECTION_LABELS[s.key] || s.key}`));
+    }
+    lines.push(row);
+  }
+  return lines.length ? el("section", { id: "attention", class: "sec-attn" }, lines) : "";
+}
 let stageDrawer = null; // the drawer open, kept across the redraws a feature's changes cause
 
 function overview(f) {
-  if (!window.TattyLooks) return overviewCards(f);
-  let m;
-  try { m = journeyModel(f); } catch (e) { return overviewCards(f); }
-  if (!m.nodes.length) return overviewCards(f);
-  const act = actionBar(f, k => { if (panes.some(p => p[0] === k)) openPane(k); });
-  const rest = (f.rows || []).map((r, i) => ({ r, i })).filter(({ r, i }) => r.kind && i !== act.covered);
-  const stand1 = ({ r, i }) => el("div", { class: "stand " + r.kind }, el("p", {}, r.kind === "warn" ? "⚠ " : "", r.text), stepActions(f, r, i));
-  // Nothing to press and nothing running (merged, or a debug written up): the gate still says where it stands,
-  // in one line, rather than leaving its label over an empty box. That step's own row is then not offered twice.
-  const quiet = !act.node && !f.unitGate && !(f.sessions || []).some(s => LIVE.has((sessionInfo.get(s.tag) || s).status));
-  const doneRow = quiet && !phaseDone(f) ? rest.find(x => x.r.kind === "primary") : null;
-  const doneText = !quiet ? "" : phaseDone(f) ? ((f.merge || {}).skipped ? "Finished: the merge was skipped." : "Merged: this feature is finished.")
-    : doneRow ? doneRow.r.text.replace(/^./, c => c.toUpperCase()) : "";
-  const more = rest.filter(x => x.r.kind !== "warn" && x !== doneRow).map(stand1);
   const redraw = () => { const main = $(".fmain"); if (main) main.replaceChildren(overview(f)); };
-  // the live sessions: a line each in the gate, which keeps up as they report
   const sessions = (f.sessions || []).map(s => sessionInfo.get(s.tag) || s);
   const going = sessions.filter(s => LIVE.has(s.status));
   statusViews.clear();
-  const lines = going.map(s => {
-    const status = el("span", { class: "chip" }), bar = stateBar();
-    const go = el("a", { class: "go-btn" + (f.action && f.action.kind === "session" ? " action-main" : "") });
-    const paint = () => {
-      paintStatus(status, bar, sessionStatus(sessionInfo.get(s.tag) || s, sessionEvents.get(s.tag) || []));
-      const open = (sessionEvents.get(s.tag) || []).filter(ev => ev.type === "ask" && !answers.has(ev.id)).pop();
-      go.href = "#workflows/" + encodeURIComponent(s.tag) + (open ? "/ask/" + encodeURIComponent(open.id) : "");
-      go.textContent = open ? "Go to the question" : "Open session ↗";
-      go.classList.toggle("waiting", !!open);
-    };
-    paint();
-    statusViews.set(s.tag, { update: paint });
-    const stage = (s.name || "").split(" : ").pop();
-    return el("div", { class: "sv-sess live-link" }, el("span", { class: "pulse" }), el("strong", { title: s.name }, stage || s.name), status, go);
-  });
   const gate = el("section", { class: "card sv-gate" },
-    el("h4", { class: "sv-gate-h" }, "Where it stands"),
-    f.phase === "complete" ? el("div", { class: "sv-steps" }, reviewChips(f)) : "", // the stage tags sit right under the label
     f.toolbox ? "" : el("p", { class: "st missing" }, "Tatty can't find the TT toolbox, so it can't say where this feature stands."),
-    unitGateCard(f), commitCard(f), // unitgate.js, commit.js
-    act.node,
-    doneText ? el("p", { class: "gate-done", id: "gate-done" }, el("span", { class: "tick", "aria-hidden": "true" }, "✓"), doneText) : "",
-    typeof mrGateButton === "function" ? mrGateButton(f) : "", // mr.js: the way to the Merge request page, whatever else is going on
-    ...rest.filter(x => x.r.kind === "warn").map(stand1),
-    !act.node && !f.unitGate && !doneText && !more.length && !lines.length && !rest.length ? el("p", { class: "dim" }, "Nothing to report.") : "",
-    // the call to action and the stage tags end here; below the divider, the open sessions and the other options, then
-    // (under a divider of its own) where new sessions run
-    lines.length || more.length ? el("hr", { class: "sv-divider" }) : "",
-    lines.length ? el("div", { class: "sv-lines" }, lines) : "",
-    more.length ? el("details", { class: "more-options" }, el("summary", {}, "More options"), more) : "",
-    (f.rows || []).some(r => command(r)) ? projectLine(f, redraw) : "");
+    attentionStrip(f),
+    sectionList(f, redraw),
+    typeof mrGateButton === "function" ? mrGateButton(f) : ""); // mr.js: the way to the Merge request page
   // the drawers: today's cards, one click away
   const last = !going.length && sessions[0];
   const shown = going[0] || last;
@@ -2077,7 +2058,8 @@ function overview(f) {
   const body = el("div", { class: "sv-drawer-body" }, panes.map(([k, , node]) => el("div", { class: "sv-pane", "data-k": k, hidden: true }, node)));
   const drawer = el("aside", { class: "sv-drawer", hidden: true, "aria-label": "Details" },
     el("div", { class: "sv-drawer-head" }, title, el("button", { type: "button", title: "Close (Esc)", onclick: () => openPane(null) }, "×")), body);
-  const pills = panes.map(([k, label]) => el("button", { type: "button", "data-k": k, class: k === "merge" && atMergeStep(f) && (f.merge || {}).state !== "opened" ? "merge-pulse" : "",
+  const pills = panes.map(([k, label]) => el("button", { type: "button", "data-k": k,
+    class: k === "merge" && sectionState(f, "review") === "done" && !["opened", "merged"].includes((f.merge || {}).state) ? "merge-pulse" : "",
     onclick: () => openPane(stageDrawer === k ? null : k) }, label));
   function openPane(k) {
     stageDrawer = k;
@@ -2086,10 +2068,10 @@ function overview(f) {
     for (const b of pills) b.classList.toggle("open", b.dataset.k === k);
     if (k) title.textContent = panes.find(p => p[0] === k)[1];
   }
-  // the top line: whose feature, its chips, the page's actions (the old head, so its buttons keep their ids)
+  // the top line: whose feature, what can be read of it, the page's actions
   const head = el("div", { class: "ov-head sv-top" },
-    el("h2", {}, f.name, f.title ? el("span", { class: "ov-title" }, f.title) : ""), chip(ROUTES[f.route] || f.route, "route"),
-    chip(phaseWord(f), phaseDone(f) ? "done" : "now"),
+    el("h2", {}, f.name, f.title ? el("span", { class: "ov-title" }, f.title) : ""),
+    featureMerged(f) ? chip("Merged", "done") : "",
     el("span", { class: "dim small sv-when" }, "updated " + ago(f.updated)),
     el("span", { class: "ov-acts" },
       f.task || going.length ? el("button", { type: "button", id: "feature-cancel",
@@ -2100,16 +2082,18 @@ function overview(f) {
       stagesButton(f), // stages.js
       el("button", { type: "button", onclick: () => route() }, "Refresh"),
       archiveCombo(f))); // archive.js
-  const stage = TattyLooks.journey(m, { key: f.name });
-  stage.id = "journey";
-  // what it shows, in words, for the walks (features-check.py): Label:state|... and the mode
-  stage.dataset.stages = m.nodes.map((n, i) => `${n.l}:${m.st[i]}`).join("|");
-  stage.dataset.mode = m.mode;
-  const fx = stage.querySelector(".fx");
-  stage.insertBefore(head, stage.firstChild);
-  stage.insertBefore(el("div", { class: "sv-gate-wrap" }, gate), fx);
-  if (pills.length) stage.insertBefore(el("div", { class: "sv-dock" }, pills), fx);
-  const root = el("div", { class: "overview sv" }, stage, drawer);
+  const stage = sectionScene(f);
+  const dock = pills.length ? el("div", { class: "sv-dock" }, pills) : "";
+  let root;
+  if (stage) {
+    const fx = stage.querySelector(".fx");
+    stage.insertBefore(head, stage.firstChild);
+    stage.insertBefore(el("div", { class: "sv-gate-wrap" }, gate), fx);
+    if (dock) stage.insertBefore(dock, fx);
+    root = el("div", { class: "overview sv" }, stage, drawer);
+  } else {
+    root = el("div", { class: "overview" }, head, gate, dock, drawer);
+  }
   if (stageDrawer) openPane(stageDrawer);
   return root;
 }
@@ -2118,92 +2102,6 @@ document.addEventListener("keydown", e => {
   const close = document.querySelector(".overview.sv .sv-drawer-head button");
   if (close) close.click();
 });
-
-// The Overview as cards, as it was before the stage: what a page draws when looks.js isn't there
-// (a server older than this page).
-function overviewCards(f) {
-  const act = actionBar(f);
-  const rest = (f.rows || []).map((r, i) => ({ r, i })).filter(({ r, i }) => r.kind && i !== act.covered);
-  const stand1 = ({ r, i }) => el("div", { class: "stand " + r.kind },
-    el("p", {}, r.kind === "warn" ? "⚠ " : "", r.text), // (the toolbox's own "or …" rows say so themselves)
-    stepActions(f, r, i));
-  // A warning is a problem, not an option: it stays in sight. The other steps are folded away.
-  const more = rest.filter(x => x.r.kind !== "warn").map(stand1);
-  const stand = [
-    f.toolbox ? "" : el("p", { class: "st missing" }, "Tatty can't find the TT toolbox, so it can't say where this feature stands."),
-    act.node,
-    ...rest.filter(x => x.r.kind === "warn").map(stand1),
-    more.length ? el("details", { class: "more-options" }, el("summary", {}, "More options"), more) : ""];
-  const units = f.unitList.length ? el("section", { class: "card" }, el("h4", {}, "Build"),
-    bar(f.tasks.done, f.tasks.total, `${f.units.done} of ${f.units.total} work units done · ${f.tasks.done} of ${f.tasks.total} tasks implemented or done`),
-    el("table", { class: "units" }, el("tbody", {}, f.unitList.map(u => el("tr", {},
-      el("td", { class: "mono" }, u.id), el("td", {}, u.outcome), el("td", {}, chip(u.status || "—", statusClass(u.status)))))))) : "";
-  const events = f.events.length ? el("section", { class: "card" }, el("h4", {}, "Timeline"),
-    el("ul", { class: "timeline" }, f.events.map(e => el("li", {},
-      el("span", { class: "dim small mono" }, e.ts ? new Date(e.ts).toLocaleString() : ""),
-      el("span", {}, (e.qualifier ? e.qualifier + " " : "") + (EVENTS[e.event] || e.event)),
-      e.approx ? el("span", { class: "dim small", title: "Recorded when Tatty noticed it, not when it happened" }, " (noticed)") : "")))) : "";
-  const redraw = () => { const main = $(".fmain"); if (main) main.replaceChildren(overview(f)); };
-  const where = el("section", { class: "card" }, el("h4", {}, "Where it stands"), unitGateCard(f), commitCard(f), // unitgate.js, commit.js
-    typeof mrGateButton === "function" ? mrGateButton(f) : "", // mr.js
-    stand.some(Boolean) ? stand : el("p", { class: "dim" }, "Nothing to report."),
-    (f.rows || []).some(r => command(r)) ? projectLine(f, redraw) : "");
-  // Each session Start opened that is still going has a tab on the Features page: one line
-  // here says so and goes there. (More than one may be going: they are separate sessions.)
-  const sessions = (f.sessions || []).map(s => sessionInfo.get(s.tag) || s);
-  const going = sessions.filter(s => LIVE.has(s.status));
-  statusViews.clear();
-  const tabs = going.map(s => {
-    const status = el("span", { class: "chip" });
-    const bar = stateBar();
-    // The way to its tab: straight to the question when one waits, with the button
-    // calling for it; else just the tab.
-    const go = el("a", { class: "go-btn right" + (f.action && f.action.kind === "session" ? " action-main" : "") });
-    const paint = () => {
-      paintStatus(status, bar, sessionStatus(sessionInfo.get(s.tag) || s, sessionEvents.get(s.tag) || []));
-      const open = (sessionEvents.get(s.tag) || []).filter(ev => ev.type === "ask" && !answers.has(ev.id)).pop();
-      go.href = "#workflows/" + encodeURIComponent(s.tag) + (open ? "/ask/" + encodeURIComponent(open.id) : "");
-      go.textContent = open ? "Go to the question" : "Open session";
-      go.classList.toggle("waiting", !!open);
-    };
-    paint();
-    statusViews.set(s.tag, { update: paint }); // it keeps up as the session reports
-    return el("section", { class: "card live-link" }, bar, el("span", { class: "pulse" }), el("strong", {}, s.name), status, go);
-  });
-  const process = tabs.length ? el("div", {}, tabs, where) : where;
-  const live = going[0];
-  const last = !live && sessions[0];
-  const ended = last && last.status === "ended" ? el("details", { class: "card ended-session" },
-    el("summary", {}, `Last session: ${last.name}, ended`), sessionPanel(f, last, () => {}, true)) : "";
-  // What the live session has used so far, or the last one's final total: above the Timeline.
-  usageViews.clear();
-  const shown = live || last;
-  let usage = "";
-  if (shown) {
-    const w = usageWidget(shown.usage);
-    usageViews.set(shown.tag, { tag: shown.tag, update: w.update });
-    usage = w.node;
-  }
-  return el("div", { class: "overview" },
-    el("div", { class: "ov-head" },
-      el("h2", {}, f.name, f.title ? el("span", { class: "ov-title" }, f.title) : ""), chip(ROUTES[f.route] || f.route, "route"),
-      chip(phaseWord(f), phaseDone(f) ? "done" : "now"),
-      el("span", { class: "dim small" }, "updated " + ago(f.updated)),
-      el("span", { class: "ov-acts" },
-        f.task || going.length ? el("button", { type: "button", id: "feature-cancel",
-          title: f.task ? `Stop its sessions and undo the start of ${f.task.id}` : "Stop its sessions", onclick: async () => {
-            const r = await cancelWorkflow(f.name, cancelWorkflowText(f.name, f.task, f.ticketOnly, going.length > 0));
-            if (r) { if (r.folder === "removed") location.hash = "#home"; else route(); }
-          } }, "Cancel workflow") : "",
-        stagesButton(f), // stages.js
-        el("button", { type: "button", onclick: () => route() }, "Refresh"), // (drawn from what is known at once, read again behind it)
-        archiveCombo(f))), // archive.js
-    el("div", { class: "dim small" }, copyable(f.folder)),
-    journeyCard(f),
-    mergeCard(f),
-    process, ended,
-    units, usage, events);
-}
 
 // A document is read in View (a viewer made for its kind, views.js; the plain
 // markdown for a kind without one) or changed in Edit (its markdown, saved back to

@@ -2,28 +2,16 @@
 // (server.py's "intake"). It is a chat of kind "intake" -- the same headless, read-only
 // runs as every chat -- shown in place on the home page, not in a tab. When Tatty
 // understands the task it plays it back, and the page draws a card from what it
-// understood: a title, a summary and a "done when" list to correct; an effort level
-// on a slider (low = the quick route, medium = a small change, high = the full
-// workflow); the branch, worktree and project; the model. Nothing is made until the
-// person presses Create and start, which makes the feature, writes its Ticket,
-// makes the branch and opens the session (/api/intake/start).
+// understood: a title, a summary and a "done when" list to correct; the branch,
+// worktree and project; the model. Nothing is made until the person presses Create
+// and open, which makes the feature, writes its Ticket, makes the branch and opens
+// the feature's page (/api/intake/start), where its sections are started.
 // Uses app.js's el, api and tell; chat.js's chatView and pickChatProject; models.js's
-// modelPicker; features.js's featureCache, sessionInfo and featureHref; modes.js's
+// modelPicker; features.js's featureCache and featureHref; modes.js's
 // renderModeHome, which puts the box on the page.
 "use strict";
 
 const INTAKE_KEY = "tt-intake-chat"; // the chat in progress, so a refresh or another page doesn't lose it
-const INTAKE_LEVELS = [
-  { id: "low", word: "Low", route: "Quick", skill: "/tt-workflow-quick",
-    blurb: "Tatty reads the code itself and tells you what it found. You say go; it writes a short brief and builds it. " +
-      "It stops only for a decision that really is yours. Review is offered at the end, not run." },
-  { id: "medium", word: "Medium", route: "Small change", skill: "/tt-workflow-lite",
-    blurb: "You and Tatty explore the code together, a question at a time, agree a short brief and decide its design " +
-      "choices, then it builds. For one request that needs a little thought." },
-  { id: "high", word: "High", route: "Full workflow", skill: "/tt-workflow",
-    blurb: "Requirements, scope, approach and technical design, each challenged by a second opinion, then a signed-off " +
-      "plan, a task breakdown and the build. For a large or risky piece of work." },
-];
 
 const intakeStored = () => { try { return sessionStorage.getItem(INTAKE_KEY) || ""; } catch { return ""; } };
 const intakeStore = id => { try { if (id) sessionStorage.setItem(INTAKE_KEY, id); else sessionStorage.removeItem(INTAKE_KEY); } catch { /* not remembered */ } };
@@ -38,14 +26,14 @@ function intakeNode() {
 
 function makeIntake() {
   const node = el("section", { class: "intake", "aria-label": "Start a task" });
-  let info = null;       // /api/intake/info: the repo, the quick route, the next ID
+  let info = null;       // /api/intake/info: the repo, the next ID
   let chatId = intakeStored();
   let draft = "";        // what was typed in the first box and not yet sent
   let gen = 0;           // a newer attach() makes an older one's late answers stale
   let cardKey = "";      // the task the card on screen was made from: it isn't redrawn over the person's edits
   let cardSlot = null;
 
-  const loadInfo = async () => { try { info = await api("/api/intake/info"); } catch { info = info || { project: "", projects: [], quick: false, toolbox: true, nextId: "" }; } };
+  const loadInfo = async () => { try { info = await api("/api/intake/info"); } catch { info = info || { project: "", projects: [], toolbox: true, nextId: "" }; } };
 
   // ---------------------------------------------------------------- the first box
   const first = () => {
@@ -137,31 +125,6 @@ function makeIntake() {
     const done = el("textarea", { class: "intake-done", rows: String(Math.max(2, Math.min(6, t.acceptance.length + 1))), "aria-label": "Done when",
       placeholder: "One line each: what you will see when it works" });
     done.value = t.acceptance.join("\n");
-    const radio = (value, label) => {
-      const r = el("input", { type: "radio", name: "intake-kind", value });
-      r.checked = t.kind === value;
-      return { r, node: el("label", { class: "intake-radio" }, r, " ", label) };
-    };
-    const feature = radio("feature", "Something to build or change"), bug = radio("bug", "A bug to find and fix");
-    const kind = () => (bug.r.checked ? "bug" : "feature");
-
-    // The effort slider: three stops that it snaps to, a label under each, and what each does below.
-    let start = Math.max(0, INTAKE_LEVELS.findIndex(l => l.id === t.level));
-    if (start === 0 && !info.quick) start = 1; // (the toolbox here has no quick route)
-    const slider = el("input", { type: "range", min: "0", max: "2", step: "1", value: String(start), class: "intake-slider", id: "intake-level", "aria-label": "Effort level" });
-    slider.value = String(start);
-    const ticks = el("div", { class: "intake-ticks" }, INTAKE_LEVELS.map((l, i) =>
-      el("button", { type: "button", class: "intake-tick", tabindex: "-1", onclick: () => { slider.value = String(i); paint(); } }, l.word)));
-    const levels = el("div", { class: "intake-levels" }, INTAKE_LEVELS.map(l =>
-      el("div", { class: "intake-level", "data-level": l.id }, el("strong", {}, `${l.word}: ${l.route}. `), l.blurb)));
-    const why = el("div", { class: "small dim intake-why" });
-    const warn = el("div", { class: "st missing small intake-warn" });
-    const effort = el("div", { class: "intake-effort" },
-      el("label", { for: "intake-level", class: "intake-label" }, "How much process does this deserve?"),
-      slider, ticks, levels, why, warn);
-    const bugNote = el("div", { class: "small dim intake-bugnote" },
-      "A bug starts by finding out why it happens (the debug route), whatever the level: you decide the fix with Tatty once the cause is known.");
-
     // Where it goes: the ID, the branch, a worktree, the project.
     let project = chat.project;
     const branch = el("input", { type: "text", class: "intake-branch", "aria-label": "Branch name", spellcheck: "false" });
@@ -199,58 +162,39 @@ function makeIntake() {
 
     const picker = modelPicker("intake");
     const happens = el("div", { class: "small intake-happens" });
-    const go = el("button", { type: "button", class: "primary" }, "Create and start");
+    const go = el("button", { type: "button", class: "primary" }, "Create and open");
     const result = el("div", { class: "intake-result", role: "status" });
 
-    const level = () => INTAKE_LEVELS[Number(slider.value)];
     const paint = () => {
-      const l = level(), isBug = kind() === "bug";
-      effort.hidden = isBug; bugNote.hidden = !isBug;
-      ticks.querySelectorAll(".intake-tick").forEach((b, i) => b.classList.toggle("on", i === Number(slider.value)));
-      levels.querySelectorAll(".intake-level").forEach(d => d.classList.toggle("on", d.dataset.level === l.id));
-      slider.setAttribute("aria-valuetext", `${l.word}: ${l.route}`);
-      why.textContent = t.why && l.id === t.level ? `Tatty suggested this: ${t.why}` : t.why ? `Tatty suggested ${INTAKE_LEVELS.find(x => x.id === t.level).word}: ${t.why}` : "";
-      const noQuick = !isBug && l.id === "low" && !info.quick;
-      warn.textContent = noQuick ? "The toolbox installed here has no quick route yet: update its engineering plugin, or choose Medium." : "";
-      const skill = isBug ? "/tt-debug" : l.skill;
-      happens.replaceChildren("Makes ", el("strong", {}, info.nextId || "the next feature"), ` (${title.value.trim() || "…"}), writes its Ticket, makes the branch, and opens a session running `, el("code", {}, skill), ".");
-      go.disabled = noQuick || !title.value.trim() || !summary.value.trim() || !project;
+      happens.replaceChildren("Makes ", el("strong", {}, info.nextId || "the next feature"), ` (${title.value.trim() || "…"}), writes its Ticket, makes the branch and opens its page; nothing runs until you start a section there.`);
+      go.disabled = !title.value.trim() || !summary.value.trim() || !project;
     };
-    for (const n of [slider, summary, feature.r, bug.r]) { n.addEventListener("input", paint); n.addEventListener("change", paint); }
+    for (const n of [summary]) { n.addEventListener("input", paint); n.addEventListener("change", paint); }
 
     go.addEventListener("click", async () => {
       go.disabled = true;
-      result.replaceChildren(el("span", { class: "dim small" }, "Setting it up and opening a session…"));
+      result.replaceChildren(el("span", { class: "dim small" }, "Setting it up…"));
       tell("allow-foreground");
       try {
         const r = await api("/api/intake/start", {
           chat: chat.id, title: title.value.trim(), summary: summary.value.trim(),
-          acceptance: done.value.split("\n").map(s => s.trim()).filter(Boolean), kind: kind(), level: level().id, project,
+          acceptance: done.value.split("\n").map(s => s.trim()).filter(Boolean), project,
           ...(branchInfo.repo && branch.value.trim() ? { branchName: branch.value.trim() } : {}), // (what is on the card is what is made)
           ...(wt.checked ? { isolate: true } : {}), ...picker.fields() });
         chatId = ""; intakeStore(""); gen++; draft = "";
         if (r.feature && typeof featureCache !== "undefined") featureCache.delete(r.feature);
-        if (r.ok && r.tag) {
-          sessionInfo.set(r.tag, { tag: r.tag, feature: r.feature, name: r.name, command: r.command, project: r.project,
-            started: Date.now() / 1000, status: "starting" });
-          location.hash = "#workflows/" + encodeURIComponent(r.tag);
-        } else {
-          node.replaceChildren(el("h3", {}, `${r.feature} is set up`),
-            el("p", { class: "st missing" }, "Couldn't open a terminal here. Run this yourself:"), el("pre", {}, r.said || r.command || ""),
-            el("a", { href: featureHref(r.feature) }, "Open the feature"));
-        }
+        location.hash = typeof r.link === "string" && r.link.startsWith("#") ? r.link : featureHref(r.feature);
       } catch (e) { result.replaceChildren(el("p", { class: "st missing" }, String(e.message || e))); paint(); }
     });
 
     const card = el("div", { class: "intake-card card" },
       el("div", { class: "intake-card-head" }, el("strong", {}, "Is this right?"),
-        el("span", { class: "dim small" }, " Change anything that is off; nothing is made until you press Create and start.")),
+        el("span", { class: "dim small" }, " Change anything that is off; nothing is made until you press Create and open.")),
       el("label", { class: "intake-field" }, el("span", { class: "dim small" }, "Title"), title),
       el("label", { class: "intake-field" }, el("span", { class: "dim small" }, "Summary"), summary),
       el("label", { class: "intake-field" }, el("span", { class: "dim small" }, "Done when"), done),
       t.unknowns.length ? el("div", { class: "small dim intake-unknowns" }, "Tatty is still unsure of: ", t.unknowns.join("; ")) : "",
-      el("div", { class: "intake-kind" }, feature.node, bug.node),
-      effort, bugNote,
+      t.kind === "bug" ? el("div", { class: "small dim intake-hint" }, "This looks like a bug: Debug is the section to start with.") : "",
       el("div", { class: "intake-where-card" }, projectLine, branchLine),
       picker.node, happens,
       el("div", { class: "intake-buttons" }, go,

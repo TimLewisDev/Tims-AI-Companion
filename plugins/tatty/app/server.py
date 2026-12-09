@@ -71,6 +71,7 @@ import compact_chat  # noqa: E402  the compact window's chat, one per project
 import diagram as dg  # noqa: E402  reading C# into generated diagrams
 import worktreepool  # noqa: E402  ready worktrees to claim, so a feature starts on a branch switch
 import unityopen  # noqa: E402  open a worktree's Unity project in an Editor of its own
+import sections  # noqa: E402  which section each part of a feature is in, and the skills each one runs
 WEB = HERE / "web"
 STATIC = {"index.html": "text/html", "app.js": "text/javascript", "modes.js": "text/javascript",
           "models.js": "text/javascript", "hub.js": "text/javascript", "hub.css": "text/css",
@@ -384,6 +385,9 @@ class State:
 # What the person has chosen in the Settings page, one JSON file in Tatty's home.
 # An unknown or mistyped key is ignored, so a hand-edited file can't break Tatty.
 SETTINGS_DEFAULTS = {"autoUpdate": True,
+                     # the skills each section of a feature runs, in order: chain key (a section, or a section and variant
+                     # joined by a colon) to a list of skill ids; a key left out uses the default
+                     "sectionSkills": {},
                      # where the Unity Hub keeps its Editors (the Worktrees page's Open in Unity); "" looks in the usual places
                      "unityEditorsRoot": "",
                      # the Jira board (see "Jira" below): what it shows, through which MCP server and model,
@@ -521,6 +525,7 @@ def _save_settings(changes, internal=False):
         now["theme"] = ""
     if now["themeBase"] not in ("none", "", "light", "dark"):
         now["themeBase"] = "none"
+    now["sectionSkills"] = sections.clean_table(now["sectionSkills"])
     now["unityEditorsRoot"] = now["unityEditorsRoot"].strip().strip('"')[:400]  # a path pasted with its quotes still works
     if not re.fullmatch(r"(?:[A-Za-z0-9_-]+/)*", now["branchPrefix"]) or len(now["branchPrefix"]) > 30:
         now["branchPrefix"] = SETTINGS_DEFAULTS["branchPrefix"]
@@ -1462,6 +1467,45 @@ def remember_feature_model(feature, model, effort):
     write_json(feature_models_file(), data)
 
 
+_CHOICES_LOCK = threading.Lock()
+
+
+def start_choices_file():
+    return project_home() / "start-choices.json"
+
+
+def create_feature_choices(folder, project, workdir, body):
+    """Keep what the person chose where the feature was made: its project (recorded as a Start would record it) and,
+    for the feature's first Start to apply, its work folder, branch settings and model."""
+    choose_project(folder, project)
+    kept = {**model_fields(body),
+            **({"isolate": body["isolate"]} if isinstance(body.get("isolate"), bool) else {}),
+            **{k: body[k].strip() for k in ("base", "branchName", "slot") if isinstance(body.get(k), str) and body[k].strip()}}
+    if workdir:
+        kept["workdir"] = workdir
+    with _CHOICES_LOCK:
+        rows = read_json(start_choices_file(), {})
+        rows[folder.name] = kept
+        write_json(start_choices_file(), rows)
+
+
+def with_start_choices(folder, body):
+    """A Start's body, with the feature's saved choices filled in for what the body leaves out
+    (an empty work folder, base, branch name or slot leaves the saved one in place)."""
+    saved = read_json(start_choices_file(), {}).get(folder.name)
+    if not isinstance(saved, dict):
+        return body
+    given = {k: v for k, v in body.items() if not (k in ("workdir", "base", "branchName", "slot") and not str(v or "").strip())}
+    return {**saved, **given}
+
+
+def clear_start_choices(folder):
+    with _CHOICES_LOCK:
+        rows = read_json(start_choices_file(), {})
+        if rows.pop(folder.name, None) is not None:
+            write_json(start_choices_file(), rows)
+
+
 def provider_actions(field):
     """The actions a status row lists (comma separated, "-" for none), only the known ones."""
     out = []
@@ -1855,9 +1899,6 @@ def model_config_change(state, b):
 # The documents a feature can have, in the order the workflow writes them.
 DOC_ORDER = ["Ticket", "Familiarisation", "Comprehensive Tech Plan", "Tech Plan", "Tech Proposals", "Challenges",
              "Future Iterations", "Task Breakdown", "Task Status", "Lite Brief", "Debug Report"]
-STATE_COLS = ["prefix", "kind", "phase", "skill", "verb", "arg", "text", "hint", "stage"]
-LITE_PHASES = {"lite-focus", "lite-brief", "lite-exploring"}
-DEBUG_PHASES = {"debugging", "debug-done", "debugged"}
 
 
 def tatty_root():
@@ -2462,41 +2503,6 @@ def is_folder(path, folder):
     return str(path).replace("\\", "/").rstrip("/").lower() in folder_keys(folder)
 
 
-def workflow_rows(state, folder):
-    """The toolbox's own word on where the folder's features stand (workflow-state.sh --tsv)."""
-    script = toolbox_script("tt-common/scripts/workflow-state.sh")
-    if not script:
-        return []
-
-    def run():
-        try:
-            p = quiet_run(state, [state.bash, script.as_posix(), "--tsv", folder.as_posix()], cwd=str(folder))
-        except (OSError, subprocess.TimeoutExpired):
-            return False, []
-        found = [dict(zip(STATE_COLS, line.split("\t"))) for line in p.stdout.splitlines() if line.strip()]
-        return p.returncode in (0, 1), found
-
-    stamp = folder_stamp(folder, script, toolbox_script("tt-common/scripts/decide-lib.sh"))
-    rows = cached_run(("workflow_rows", folder.as_posix(), ()), stamp, run)
-    # The toolbox's last phase is "complete". Tatty adds the Review step after it (its own review row replaces
-    # the toolbox's), until the request is merged.
-    if any(r.get("phase") == "complete" for r in rows) and merge_view(folder.name)["state"] != "merged":
-        rows = [r for r in rows if r.get("skill") != REVIEW_SKILL] + review_rows(folder)
-    return rows
-
-
-def route_of(phase, docs=(), notes=()):
-    """full, lite, bug or new. The documents decide once a lite feature or a bug
-    fix reaches building (its phase is then the same as a full feature's)."""
-    kinds = {d["doc"] for d in docs if d["prefix"]}
-    debugged = "Debug Report" in kinds or any(n["group"].endswith(" - Debug") for n in notes)
-    if debugged or phase in DEBUG_PHASES:
-        return "bug"
-    if "Lite Brief" in kinds or phase in LITE_PHASES:
-        return "lite"
-    return "new" if phase in ("empty", "") else "full"
-
-
 def command(row):
     """The next command a workflow-state row names, as the user types it."""
     if not row or row.get("skill") in ("-", "", None):
@@ -2782,7 +2788,7 @@ def stages_view(state, folder):
                 rows.append({"key": c["key"], "label": c.get("label", ""), "level": c.get("level", "top"), "on": c.get("on") == "on",
                              "locked": c.get("locked") == "1", "why": c.get("why", "")})
         plan = next((r for r in rows if r["key"] == "plan"), None)
-        return True, ({"route": "lite" if plan and not plan["on"] else "full", "stages": rows} if rows else None)
+        return True, ({"stages": rows} if rows else None)
 
     stamp = folder_stamp(folder, script, toolbox_script("tt-common/scripts/decide-lib.sh"))
     return cached_run(("stages_view", folder.as_posix(), ()), stamp, run)
@@ -2791,6 +2797,10 @@ def stages_view(state, folder):
 def stages_set(state, folder, key, on):
     """Turn one stage on or off through stages.sh set: (HTTP code, answer). The script refuses a
     stage that has begun or must stay (exit 1, its reason on stderr): that is a 409."""
+    if key in ("debug", "merge"):  # stages the older stages.sh does not know
+        old = toolbox_too_old()
+        if old:
+            return 409, {"error": old}
     script = toolbox_script("tt-common/scripts/stages.sh")
     if not script:
         return 409, {"error": "The installed toolbox is too old to choose stages. Update its core plugin."}
@@ -3121,7 +3131,8 @@ def break_view(state, folder):
 
 def gate_answer(state, folder, choice):
     """Answer the break the feature is stopped at: continue, skip or stop. (http code, answer)
-    The running session is told to read it; with none open, Continue and Skip start one on the next step."""
+    The running session is told to read it; with none open, Continue and Skip start nothing and the page
+    asks which section to start."""
     script = toolbox_script("tt-common/scripts/breaks.sh")
     if not script:
         return 409, {"error": "The installed toolbox is too old to record breaks. Update its core plugin."}
@@ -3143,19 +3154,14 @@ def gate_answer(state, folder, choice):
             state.cond.notify_all()
         state.emit("say", text=text, tag=live["tag"])
         return 200, {"ok": True, "choice": choice, "nudged": {"tag": live["tag"], "name": live.get("name", "")}}
-    started = None
-    if choice != "stop":  # no session is open to read it: start one on the step that comes next
-        rows = workflow_rows(state, folder)
-        nxt = next((i for i, r in enumerate(rows) if r.get("kind") == "primary" and not r.get("link") and command(r)), None)
-        if nxt is not None:
-            code, started = start_session(state, folder, {"row": nxt})
-            if code != 200:
-                return code, started
     try:
         quiet_run(state, [state.bash, script.as_posix(), "clear", folder.as_posix()], cwd=str(folder))
     except (OSError, subprocess.TimeoutExpired):
         pass
-    return 200, {"ok": True, "choice": choice, "started": started}
+    if choice == "stop":
+        return 200, {"ok": True, "choice": choice, "started": None}
+    ordered = sorted(feature_summary(state, folder)["sections"], key=lambda s: not s.get("suggested"))
+    return 200, {"ok": True, "choice": choice, "ask": True, "sections": ordered}
 
 
 def decide_set(state, folder, body):
@@ -3268,27 +3274,29 @@ def first_doc(docs, kind):
     return next((d["file"] for d in docs if d["doc"] == kind and d["prefix"]), None)
 
 
+BEGUN_DOCS = ("Familiarisation", "Comprehensive Tech Plan", "Task Breakdown", "Task Status", "Lite Brief", "Debug Report")
+
+
+def feature_is_new(docs, notes):
+    """True when nothing has been written for the feature beyond its Ticket: none of the documents that mean
+    work has begun, no Focus Log and no Debug Log. A Start on such a feature may make its branch."""
+    if any(d["doc"] in BEGUN_DOCS and d["prefix"] for d in docs):
+        return False
+    return not any(n["file"].endswith(("/focus-log.md", "/debug-log.md")) for n in notes)
+
+
 def feature_summary(state, folder, detail=False):
     """What the home page shows for a feature; with detail, everything the feature page needs."""
-    rows = workflow_rows(state, folder)
-    primary = next((r for r in rows if r.get("kind") == "primary"), rows[0] if rows else {})
     docs = docs_of(folder)
     notes = notes_of(folder)
     status = first_doc(docs, "Task Status")
     units, tasks = progress_of(read_doc(folder, status)) if status else ([], {"done": 0, "total": 0})
     stamps = [d["updated"] for d in docs + notes] or [lp(folder).stat().st_mtime]
-    base_route = route = route_of(primary.get("phase", ""), docs, notes)
-    if feature_route(folder.name) == "quick":  # (a quick task's documents are the lite route's; Tatty started it quick)
-        planned = {d["doc"] for d in docs} & {"Comprehensive Tech Plan", "Task Breakdown", "Familiarisation", "Tech Plan"}
-        # not before it has any document (new), while its Focus Log is not yet confirmed (the state says exploring, as a
-        # full feature's does), and through the lite route; not once it has moved on to a plan
-        if route in ("new", "lite") or (route == "full" and primary.get("phase") == "exploring" and not planned):
-            route = "quick"
-    out = {"name": folder.name, "title": feature_title(folder.name, folder), "folder": folder.as_posix(), "phase": primary.get("phase", ""),
-           "route": route, "stage": primary.get("stage", ""),
-           "text": primary.get("text", ""), "next": command(primary), "updated": max(stamps),
+    review = review_view(folder)
+    merge = merge_view(folder.name)
+    out = {"name": folder.name, "title": feature_title(folder.name, folder), "folder": folder.as_posix(), "updated": max(stamps),
            "docs": len(docs), "units": {"done": sum(u["status"] == "Done" for u in units), "total": len(units)},
-           "tasks": tasks, "merge": {**merge_view(folder.name), "skill": merge_skill_get(), "mr": mr_counts(folder)}, "review": review_view(folder), "decide": decide_view(state, folder), "validate": decide_view(state, folder, "validate"),
+           "tasks": tasks, "merge": {**merge, "skill": merge_skill_get(), "mr": mr_counts(folder)}, "review": review, "decide": decide_view(state, folder), "validate": decide_view(state, folder, "validate"),
            "live": next(({"name": x["name"], "status": x["status"], "tag": x["tag"]} for x in sessions_of(state, folder)
                          if x["status"] in ("starting", "running", "lost")), None)}
     if detail:
@@ -3297,21 +3305,18 @@ def feature_summary(state, folder, detail=False):
         project, project_from = feature_project(folder, docs)
         profile = stages_view(state, folder)
         left_out = {STAGE_ROWS[s["key"]] for s in profile["stages"] if not s["on"] and s["key"] in STAGE_ROWS} if profile else set()
-        lite_first = base_route == "new" and bool(profile) and profile["route"] == "lite"
         sessions = sessions_of(state, folder)
-        # A new feature whose chosen stages leave out Plan is a small change: lite first.
         gate_break = break_view(state, folder)
-        action = primary_action(folder, rows, out["decide"], sessions, lite_first, out["validate"], unit_gate(folder, units), gate_break)
-        if lite_first and action["kind"] == "start":
-            action["note"] = "The stages chosen for this feature leave out Plan, so it starts as a small change on the lite route."
-        out.update({"rows": rows, "toolbox": toolbox_core() is not None, "docList": docs, "notes": notes, "events": events, "unitList": units,
+        out.update({"toolbox": toolbox_core() is not None, "docList": docs, "notes": notes, "events": events, "unitList": units,
                     "stages": stages_of(read_doc(folder, plan) if plan else "", events, left_out), "profile": profile,
                     "project": project, "projectFrom": project_from, "sessions": sessions,
-                    "liteFirst": lite_first, "action": action, "unitGate": unit_gate(folder, units), "gate": gate_break})
+                    "unitGate": unit_gate(folder, units), "gate": gate_break})
         found = task_for_feature(folder.name)
         out["task"] = {"board": found[0].name, "id": found[1]} if found else None
         out["ticket"] = next(iter(jira_for_feature(folder.name)), "")  # the Jira ticket it was started from
         out["ticketOnly"] = [p.name for p in folder.iterdir()] == [f"{folder.name} - Ticket.md"]
+    out["sections"] = section_items(state, folder, docs, notes, out["review"], merge, detail, out.get("stages"))
+    out["suggested"] = next((s["key"] for s in out["sections"] if s.get("suggested")), None)
     return out
 
 
@@ -3866,8 +3871,7 @@ def branch_info(state, folder, project, workdir="", pick=""):
     if not repo:
         return {"repo": "", "note": "Not in a git repository: no branch will be made." if project else ""}
     here = current_branch(repo)
-    rows = workflow_rows(state, folder)
-    fresh = bool(rows) and rows[0].get("phase") == "empty"
+    fresh = feature_is_new(docs_of(folder), notes_of(folder))
     out = {"repo": repo, "current": here, "branch": "", "base": "", "create": "", "others": [], "branches": local_branches(repo),
            "repos": known_repos(folder, repo, project)}
     if rec.get("branch") and same_folder(rec.get("repo", ""), repo):
@@ -4072,14 +4076,35 @@ def explain_files(folder, repo, rec, files):
     return units
 
 
-def commit_info(folder, detail=False):
+def commit_targets(folder, repo):
+    """The repositories (and worktrees of them) the Commit page offers: the feature's own first, then
+    the worktrees of that repo, then the other known repos. Existing ones only, each once."""
+    out = []
+    for c in [repo, *[w["path"] for w in worktrees_of(repo)], *known_repos(folder, repo)]:
+        if c and os.path.isdir(c) and not any(same_folder(c, o) for o in out):
+            out.append(Path(c).as_posix())
+    return out
+
+
+def commit_info(folder, detail=False, pick_repo="", pick_branch=""):
     """What the Commit page shows for a feature: its repo and branch, and the uncommitted files, each
     marked as the workflow's own or not. {repo: ""} when the feature has no repository to look in.
+    pick_repo / pick_branch: the repository and branch the person chose instead of the feature's own
+    (the repo must be one commit_targets offers; the branch must exist there).
     detail adds what the page needs to explain and guard each file: the work units that changed it, whether
     it is external, and a fingerprint of its content (sent back with a commit)."""
     rec, repo = commit_repo(folder)
     if not repo:
         return {"repo": "", "note": "No repository is known for this feature yet: choose its project on the feature's page."}
+    own_repo, targets = repo, commit_targets(folder, repo)
+    if pick_repo and not same_folder(pick_repo, repo):
+        if not any(same_folder(pick_repo, t) for t in targets):
+            return {"repo": "", "note": f"{pick_repo} isn't one of the repositories offered for this feature."}
+        repo = repo_of(pick_repo)
+        if not repo:
+            return {"repo": "", "note": f"{pick_repo} isn't in a git repository."}
+    if pick_branch and not branch_exists(repo, pick_branch):
+        return {"repo": "", "note": f"{repo} has no branch {pick_branch}."}
     files, conflicts, truncated, error = status_files(repo)
     mentioned, titles = workflow_results(folder)
     for f in files:
@@ -4089,12 +4114,16 @@ def commit_info(folder, detail=False):
         prints = file_prints(repo, files)
         for f in files:
             f["print"] = prints.get(f["path"], "")
-    branch, here = rec.get("branch", ""), current_branch(repo)
+    # (the feature's own branch is only expected in the feature's own repo, unless a branch was chosen)
+    branch = pick_branch or (rec.get("branch", "") if same_folder(repo, own_repo) else "")
+    here = current_branch(repo)
     doc, _ = review_load(folder)  # the changes a review's suggestions led to get their own message
     applied = [i["summary"] for i in doc.items if i["result"].startswith("Applied")] if doc and doc.status == "Applied" else None
     return {"repo": repo, "branch": branch, "current": here, "files": files, "conflicts": conflicts, "error": error,
             "skipped": bool(skips_of(folder).get("commit")) and applied is None,  # (a review's own changes are still to commit)
             "truncated": truncated, "mentioned": len(mentioned), "afterReview": applied is not None,
+            "repos": targets if any(same_folder(repo, t) for t in targets) else [*targets, repo],
+            "branches": local_branches(repo), "ownRepo": own_repo, "picked": bool(pick_repo or pick_branch),
             "message": suggest_commit_message(folder, repo, branch or here, titles, applied)}
 
 
@@ -4102,7 +4131,7 @@ def feature_commit(state, folder, body):
     """Stage and commit the files chosen (or all but the secret-looking), with the message given:
     only those files are committed, whatever else is staged. (http code, answer)"""
     prints = body.get("prints") if isinstance(body.get("prints"), dict) else {}
-    info = commit_info(folder, detail=bool(prints))
+    info = commit_info(folder, detail=bool(prints), pick_repo=str(body.get("repo") or ""), pick_branch=str(body.get("branch") or ""))
     if not info["repo"]:
         return 400, {"error": info["note"]}
     if info.get("error"):
@@ -4164,6 +4193,25 @@ def feature_commit(state, folder, body):
     return 200, {"ok": True, "commit": sha.strip(), "subject": message.split("\n", 1)[0], "files": len(chosen), "repo": repo, "reviewDone": reviewed}
 
 
+def commit_switch(folder, body):
+    """Check out the chosen branch in the chosen repo, so a commit lands there (http code, answer).
+    Git carries uncommitted changes across when it can and refuses when it can't; nothing is forced."""
+    info = commit_info(folder, pick_repo=str(body.get("repo") or ""), pick_branch=str(body.get("branch") or ""))
+    if not info["repo"]:
+        return 400, {"error": info["note"]}
+    branch = str(body.get("branch") or "")
+    if not branch:
+        return 400, {"error": "Choose a branch to switch to."}
+    other = worktree_holding(info["repo"], branch)
+    if other and not same_folder(other, info["repo"]):
+        return 409, {"error": f"{branch} is checked out in another worktree ({other}): choose that worktree as the repo instead."}
+    with COMMIT_LOCK:
+        code, out, err = git_run(info["repo"], ["switch", branch])
+    if code != 0:
+        return 409, {"error": "git couldn't switch branch (your changes would be overwritten?): " + (err or out).strip()[-600:]}
+    return 200, {"ok": True, "repo": info["repo"], "branch": branch}
+
+
 parse_unified = mrhost.parse_unified  # (a unified diff's hunks, in the Code Diff page's shape)
 
 
@@ -4223,12 +4271,22 @@ def commit_diff(folder, path):
 UNIT_NOT_BEGUN = {"", "—", "-", "not started", "pending", "todo", "to do"}
 
 
+def build_finished(folder):
+    """True once the current run of the Build section has recorded that its skill ended
+    (a line in .tt/section-finished.tsv carrying one of the run tags Tatty started it with)."""
+    runs = section_runs_get(folder).get("build", [])
+    rows = sections.finished_rows(read_doc(folder, ".tt/section-finished.tsv"))
+    return any(r["section"] == "build" and r["run"] in runs for r in rows)
+
+
 def unit_gate(folder, units):
     """{unit, next, outcome} while the last Done unit has units after it and the person hasn't moved on
     from it (pressed Continue), else None."""
     live = [u for u in units if u["status"] != "Dropped"]
     done = [i for i, u in enumerate(live) if u["status"] == "Done"]
     if not done or done[-1] == len(live) - 1:
+        return None
+    if not build_finished(folder):
         return None
     last = live[done[-1]]
     rec = read_json(project_home() / "unit-gates.json", {}).get(folder.name.lower())
@@ -4305,16 +4363,12 @@ def workflow_results_of(path):
 
 
 def unit_continue(state, folder):
-    """Move on from the Done unit: a new session on the state's next step (http code, answer).
+    """Move on from the Done unit: a new Build session on the next unit (http code, answer).
     The gate is closed only once the session has started."""
     gate = unit_gate(folder, unit_units(folder))
     if not gate:
         return 409, {"error": "No work unit is waiting."}
-    rows = workflow_rows(state, folder)
-    nxt = next((i for i, r in enumerate(rows) if r.get("kind") == "primary" and not r.get("link") and command(r)), None)
-    if nxt is None:
-        return 409, {"error": "The workflow has no next step to run."}
-    code, answer = start_session(state, folder, {"row": nxt})
+    code, answer = start_session(state, folder, {"section": "build"})
     if code == 200 and answer.get("ok"):  # (not ok: no terminal could be opened, and the person was given the command to run)
         unit_gate_save(folder, handled=gate["unit"])
     return code, answer
@@ -4481,13 +4535,12 @@ def review_rows(folder):
 
 def review_apply_start(state, folder):
     """Start the session that applies the decisions, unless one is going. (http code, answer)"""
-    if any(s["status"] in ("starting", "running", "lost") and s["name"].split(" : ")[-1].startswith("Apply review") for s in sessions_of(state, folder)):
-        return 409, {"error": "The changes are being made already: see its tab."}
-    rows = workflow_rows(state, folder)
-    idx = next((i for i, r in enumerate(rows) if r.get("phase") == "apply"), None)
-    if idx is None:
+    running = section_refusal(state, folder, "review")
+    if running:
+        return 409, {"error": "The changes are being made already: see its tab.", "session": running["session"]}
+    if review_view(folder)["phase"] != "apply" or merge_view(folder.name)["state"] in ("opened", "merged"):
         return 409, {"error": "There is nothing waiting to be applied: every suggestion must be decided first."}
-    return start_session(state, folder, {"row": idx})
+    return start_session(state, folder, {"section": "review", "step": "tatty:apply-review"})
 
 
 def review_suggestions(state, folder):
@@ -4930,6 +4983,190 @@ def merge_skill_set(name):
         rows["mergeSkill"] = name
         write_json(project_home() / "project-settings.json", rows)
     return 200, {"skill": name}
+
+
+def installed_skills():
+    """The ids of the skills a section may run: the bare name of each skill of the toolbox's core and
+    engineering plugins, and tatty:<name> for Tatty's own. None when no toolbox is found (nothing can be checked)."""
+    if toolbox_plugin("core") is None:
+        return None
+    folders = []
+    for name in ("core", "engineering"):
+        tp = toolbox_plugin(name)
+        if tp is not None:
+            folders.append((tp / "skills", ""))
+    folders.append((PLUGIN / "skills", "tatty:"))
+
+    def stat_of(d):
+        try:
+            return d.stat().st_mtime_ns
+        except OSError:
+            return 0
+
+    stamp = tuple((str(d), stat_of(d)) for d, _ in folders)
+
+    def run():
+        found = set()
+        for d, prefix in folders:
+            try:
+                kids = os.listdir(lp(d))
+            except OSError:
+                continue
+            for k in kids:
+                if os.path.isfile(lp(d / k / "SKILL.md")):
+                    found.add(prefix + k)
+        return True, found
+
+    return cached_run(("installed_skills",), stamp, run)
+
+
+def project_home_for(pid):
+    """The folder holding a project's own records (the rule of project_home), for the project with
+    this id; the active project's when pid is empty or is its id; None for an unknown id."""
+    try:
+        d = hub_load()
+        active = hub_active(d)
+    except OSError:
+        return None if pid else home()
+    if not pid or (active and active.get("id") == pid):
+        return project_home()
+    p = next((x for x in d["projects"] if x.get("id") == pid), None)
+    if p is None:
+        return None
+    return home() if p.get("legacy") else home() / "projects" / p["id"]
+
+
+def section_table_get(pid=""):
+    """The skills a project chose for its sections: {chain key: [skill ids]}, {} when none or the project is unknown."""
+    base = project_home_for(pid)
+    if base is None:
+        return {}
+    return sections.clean_table(read_json(base / "project-settings.json", {}).get("sectionSkills"))
+
+
+def section_skills_set(body):
+    """(http code, answer): keep the skills a project runs for one section, or None to use the default."""
+    section = body.get("section")
+    skills = body.get("skills")
+    if section not in sections.CHAIN_KEYS:
+        return 400, {"error": "No such section."}
+    if skills is not None:
+        if not isinstance(skills, list) or not skills:
+            return 400, {"error": "Choose at least one skill, or use the default."}
+        if (len(skills) > sections.MAX_CHAIN
+                or not all(isinstance(x, str) and sections.SKILL_NAME.match(x) for x in skills)):
+            return 400, {"error": "A skill's name has letters, digits and - _ . : only."}
+    base = project_home_for(str(body.get("project") or ""))
+    if base is None:
+        return 404, {"error": "No such project."}
+    path = base / "project-settings.json"
+    with BRANCH_LOCK:
+        rows = read_json(path, {})
+        table = rows.get("sectionSkills")
+        if not isinstance(table, dict):
+            table = rows["sectionSkills"] = {}
+        if skills is None:
+            table.pop(section, None)
+        else:
+            table[section] = list(skills)
+        write_json(path, rows)
+        now = sections.clean_table(table)
+    return 200, {"section": section, "skills": skills, "table": now}
+
+
+def section_chains(state):
+    """(chains, variants, notes) for the active project: its table over the user's over the defaults."""
+    return sections.chains_for(section_table_get(), sections.clean_table(load_settings().get("sectionSkills")),
+                               installed_skills())
+
+
+def section_runs_get(folder):
+    """{section key: [run tag, ...]}: the sessions that make up each section's current run, {} when none."""
+    rows = read_json(project_home() / "section-runs.json", {})
+    mine = rows.get(folder.name.lower()) if isinstance(rows, dict) else None
+    if not isinstance(mine, dict):
+        return {}
+    return {k: list(v) for k, v in mine.items()
+            if isinstance(k, str) and isinstance(v, list) and all(isinstance(t, str) for t in v)}
+
+
+def section_run_save(folder, key, tag, fresh=False):
+    """Record a session in a section's current run: fresh (a start from the first skill of its chain) replaces
+    the run, otherwise the tag is added to it."""
+    with BRANCH_LOCK:
+        rows = read_json(project_home() / "section-runs.json", {})
+        if not isinstance(rows, dict):
+            rows = {}
+        mine = rows.get(folder.name.lower())
+        mine = dict(mine) if isinstance(mine, dict) else {}
+        old = mine.get(key)
+        old = [t for t in old if isinstance(t, str)] if isinstance(old, list) else []
+        mine[key] = [tag] if fresh else old + [tag]
+        rows[folder.name.lower()] = mine
+        write_json(project_home() / "section-runs.json", rows)
+
+
+def section_texts(folder, docs):
+    """The documents the section readers need, and the finished lines, kept while the folder is unchanged."""
+    def run():
+        out = {}
+        for key, kind in (("plan", "Comprehensive Tech Plan"), ("brief", "Lite Brief"),
+                          ("breakdown", "Task Breakdown"), ("status", "Task Status")):
+            file = first_doc(docs, kind)
+            out[key] = read_doc(folder, file) if file else ""
+        out["finished"] = read_doc(folder, ".tt/section-finished.tsv")
+        return True, out
+
+    return cached_run(("section_texts", folder.as_posix()), folder_stamp(folder), run)
+
+
+def section_git_facts(folder, merge, review_doc):
+    """(commits, reviewed, head) for the git-based parts of the sections; only asked for with detail."""
+    repo, base, branch = merge.get("repo"), merge.get("base"), merge.get("branch")
+    if repo and base and branch:
+        commits = git_read(repo, ("ahead", base, branch), ("rev-list", "--count", f"{base}..{branch}"),
+                           lambda code, out: int(out.strip()) if code == 0 and out.strip().isdigit() else None)
+    else:
+        commits = 0
+    head = git_read(repo, ("head", branch), ("rev-parse", "--verify", "--quiet", branch),
+                    lambda code, out: out.strip() if code == 0 else "") if repo and branch else None
+    reviewed = review_doc.head.get("Reviewed", "") if review_doc else ""
+    if reviewed and head and (reviewed.startswith(head) or head.startswith(reviewed)):
+        reviewed = head
+    return commits, reviewed, head
+
+
+def section_items(state, folder, docs, notes, review, merge, detail, stages):
+    """The sections of a feature (sections.sections_of); the git-based parts only with detail."""
+    chains, variants, chain_notes = section_chains(state)
+    texts = section_texts(folder, docs)
+    inp = {"docs": docs, "notes": notes, "texts": texts, "profile": stages_view(state, folder), "review": review,
+           "merge": merge, "skips": skips_of(folder), "sessions": sessions_of(state, folder),
+           "finished": sections.finished_rows(texts.get("finished", "")), "runs": section_runs_get(folder),
+           "chains": chains, "variants": variants, "stages": stages if detail else None}
+    if detail:
+        inp["commits"], inp["reviewed"], inp["head"] = section_git_facts(folder, merge, review_load(folder)[0])
+    items = sections.sections_of(inp)
+    for item in items:
+        item["notes"] = chain_notes.get(item["key"], [])
+    return items
+
+
+def section_skills_view(pid=""):
+    """What the settings page offers for choosing a section's skills."""
+    ids = sorted(installed_skills() or [])
+    labels = {}
+    for i in ids:
+        if ":" in i:
+            d = PLUGIN / "skills" / i.split(":", 1)[1]
+        else:
+            d = next((toolbox_plugin(n) / "skills" / i for n in ("core", "engineering")
+                      if toolbox_plugin(n) is not None and os.path.isfile(lp(toolbox_plugin(n) / "skills" / i / "SKILL.md"))), None)
+        labels[i] = (skill_front(d / "SKILL.md")[0] if d else "") or i
+    return {"skills": [{"id": i, "label": labels[i]} for i in ids],
+            "defaults": {ck: sections.default_chain(ck) for ck in sections.CHAIN_KEYS},
+            "user": sections.clean_table(load_settings().get("sectionSkills")),
+            "project": section_table_get(pid)}
 
 
 def skill_front(path):
@@ -6734,76 +6971,16 @@ def feature_project(folder, docs):
 PLACEHOLDER = re.compile(r"<([^<>]{1,60})>")  # what the person fills in: <idea, spec or ticket>
 
 
-def workflow_row(folder):
-    """The step every feature has: let the toolbox's tt-workflow carry it on (or,
-    for a new feature, start it). It links the folder and works out the next step
-    itself, so Tatty needs nothing more from the workflow than its usual command."""
-    return {"prefix": "", "kind": "alt", "phase": "workflow", "skill": "tt-workflow", "verb": "",
-            "arg": folder.as_posix(), "text": "Or let tt-workflow work out the next step and carry on.",
-            "hint": "", "stage": "Workflow"}
-
-
-def lite_row(folder, hint="", text="Start a small change on the lite route."):
-    """The lite route's entry: tt-workflow-lite links the folder (in its own link
-    file, so the full pipeline's link stays) and asks bug or feature if the folder
-    holds no tt documents yet. The hint is what the task is, said after the folder."""
-    return {"prefix": "", "kind": "alt", "phase": "lite", "skill": "tt-workflow-lite", "verb": "",
-            "arg": folder.as_posix(), "text": text,
-            "hint": hint, "stage": "Lite"}
-
-
 def quick_row(folder, hint="", text="Start a small change on the quick route."):
     """The quick route's entry: tt-workflow-quick links the folder in the lite route's own link
     file, reads the task named in the hint (said after the folder) and runs without a conversation
-    until it reports what it found. Like lite_row, the hint is free text."""
+    until it reports what it found. The hint is free text."""
     return {"prefix": "", "kind": "alt", "phase": "quick", "skill": "tt-workflow-quick", "verb": "",
             "arg": folder.as_posix(), "text": text,
             "hint": hint, "stage": "Quick"}
 
 
 LIVE_SESSION = ("starting", "running", "lost")
-
-
-def primary_action(folder, rows, decide, sessions, lite_first, validate=None, gate=None, brk=None):
-    """The one thing a feature's page offers first, from where the feature stands:
-      start    -- nothing is written yet: Start Workflow and Start Workflow Lite (Lite only
-                  when the chosen stages leave out Plan)
-      decide   -- Decisions Needed: questions wait on the Decide page, or the review's
-                  suggestions are to be decided
-      commit   -- Commit: the review's changes are made
-      session  -- Open session: a Claude session for it is going
-      continue -- Continue: the state script's own next command (`row` is its index)
-      gate     -- the workflow stopped at a break (Continue, Skip or Stop), when the toolbox records them
-      none     -- nothing left to do
-    The rest of the rows stay in the page's More options."""
-    href = "#feature/" + urllib.parse.quote(folder.name, safe="")
-    first = rows[0] if rows else {}
-    if first.get("phase") == "empty" and command(first):
-        return {"kind": "start", "modes": ["lite"] if lite_first else ["full", "lite"]}
-    link = next((r for r in rows if r.get("link")), {})
-    waiting = (decide or {}).get("open", 0)
-    if waiting:
-        return {"kind": "decide", "label": "Decisions Needed", "count": waiting, "href": href + "/decide"}
-    checks = (validate or {}).get("open", 0)
-    if checks:
-        return {"kind": "decide", "label": "Validation Needed", "count": checks, "href": href + "/validate", "what": "validate"}
-    if link.get("phase") == "decide":
-        return {"kind": "decide", "label": "Decisions Needed", "href": link["link"]}
-    if link.get("phase") == "commit":
-        return {"kind": "commit", "label": "Commit", "href": link["link"]}
-    if brk and not brk["answer"]:
-        return {"kind": "gate", "label": brk["label"], "what": brk["kind"], "step": brk["step"],
-                "skippable": brk["skippable"], "why": brk["why"]}
-    if gate:
-        row = next((i for i, r in enumerate(rows) if r.get("kind") == "primary" and not r.get("link") and command(r)), None)
-        return {"kind": "unitgate", "label": f"{gate['unit']} validated", "unit": gate["unit"], "next": gate["next"], "row": row}
-    live = next((s for s in sessions if s["status"] in LIVE_SESSION), None)
-    if live:
-        return {"kind": "session", "label": "Open session", "tag": live["tag"]}
-    nxt = next((i for i, r in enumerate(rows) if r.get("kind") == "primary" and not r.get("link") and command(r)), None)
-    if nxt is not None:
-        return {"kind": "continue", "label": "Continue", "row": nxt}
-    return {"kind": "none"}
 
 
 def reconcile_ledger(state, folder, project):
@@ -6821,34 +6998,6 @@ def reconcile_ledger(state, folder, project):
         pass
 
 
-def begin_row(folder, rows, body):
-    """(row, values, error) for a first Start of a feature that has nothing written yet, which the person
-    chose as Start Workflow (body begin "full") or Start Workflow Lite ("lite", with kind "bug" or
-    "feature"), and described in body idea. The folder and prefix are handed over the way tt-workflow
-    and tt-workflow-lite hand a new folder to their first skill, so neither is needed to start."""
-    if not rows:
-        return None, {}, "Tatty can't find the TT toolbox, so it can't start the workflow."
-    first = rows[0]
-    if first.get("phase") != "empty" or not command(first):
-        return None, {}, "This feature has been started already: use Continue."
-    idea = " ".join(str(body.get("idea") or "").split())[:1500]
-    if not idea:
-        return None, {}, "Say what it is: an idea, a spec or a ticket."
-    lead = idea if idea[-1] in ".!?" else idea + "."
-    where = f"Folder: {folder.as_posix()}. Prefix: {folder.name}"
-    if body.get("begin") == "full":
-        return first, {ph: f"{lead} {where}" for ph in PLACEHOLDER.findall(command(first))}, ""
-    kind = body.get("kind")
-    if kind == "feature":
-        skill, hint = "tt-familiarise", f"lite {lead} Mode: lite. {where}."
-    elif kind == "bug":
-        skill, hint = "tt-debug", f"{lead} {where}."
-    else:
-        return None, {}, "Say whether it is a bug or a feature."
-    return {"prefix": "", "kind": "primary", "phase": "lite", "skill": skill, "verb": "", "arg": "", "hint": hint,
-            "text": "Start a small change on the lite route.", "stage": "Lite"}, {}, ""
-
-
 def session_name(base):
     """<Feature> : <Stage>, with " (2)", " (3)", ... when an open Claude session has
     it already (live sessions keep a <pid>.json naming themselves)."""
@@ -6864,13 +7013,16 @@ def session_name(base):
     return name
 
 
-def launch(state, project, name, prompt, tag, workdir="", flags=()):
+def launch(state, project, name, prompt, tag, workdir="", flags=(), section="", run=""):
     """Open a new terminal running claude in the project, named, started with the
     prompt, carrying TATTY_SESSION so Tatty's mod there reports to this window.
     A workdir (the folder the work is done in, when that isn't the project) is
     added to the session with --add-dir. flags (--model, --effort) force the
     session's model and effort: a running session can't be switched, so they go
     on the command that starts it.
+    A section (and its run id, the tag when none is given) is exported as TT_SECTION and
+    TT_SECTION_RUN: the toolbox's skills stop at their own end and record that they finished
+    under that run id, and the section's idle state comes from that record.
     From a checkout (not an install) the session loads this plugin with
     --plugin-dir. Windows Terminal, else a cmd window; elsewhere Terminal.app;
     else the command to run is given. TATTY_DRYRUN=1 opens nothing.
@@ -6888,6 +7040,9 @@ def launch(state, project, name, prompt, tag, workdir="", flags=()):
     exports = {"TATTY_SESSION": tag, "TT_DECIDE": "elsewhere", **family_exports(state)}
     if toolbox_script("tt-common/scripts/breaks.sh"):  # (the breaks are then answered in Tatty: break_view, gate_answer)
         exports["TT_BREAK"] = "elsewhere"
+    if section:
+        exports["TT_SECTION"] = section
+        exports["TT_SECTION_RUN"] = run or tag
     # The project this window is for: the session's mod finds this window by it, and the toolbox's
     # scripts there keep this project's root however many other projects are opened meanwhile.
     mine = instance_project()
@@ -6932,28 +7087,23 @@ def launch(state, project, name, prompt, tag, workdir="", flags=()):
 def start_session(state, folder, body):
     """Open a new Claude session in the feature's project, started with one of
     its next commands (Tatty's own launcher). Returns (http code, answer)."""
+    body = with_start_choices(folder, body)
     flags, why = session_model_choice(state, body)
     if flags is None:
         return 400, {"error": why}
     model = "claude:" + flags[flags.index("--model") + 1]
     effort = flags[flags.index("--effort") + 1] if "--effort" in flags else ""
-    rows = workflow_rows(state, folder)
-    begun = {}
+    fresh = False
     try:
-        if body.get("begin") in ("full", "lite"):  # Start Workflow / Start Workflow Lite on a feature with nothing written yet
-            row, begun, why = begin_row(folder, rows, body)
-            if why:
-                return 400, {"error": why}
-        elif body.get("row") == "workflow":  # (the Tasks and Jira boards, when the state has no first step to fill)
-            row = workflow_row(folder)
-        elif body.get("row") == "lite":
-            row = lite_row(folder, " ".join(str(body.get("hint") or "").split())[:2000])
-        elif body.get("row") == "quick":
-            row = quick_row(folder, " ".join(str(body.get("hint") or "").split())[:2000])
+        if body.get("section"):  # a section of the feature, started by its key
+            row, error = section_start(state, folder, body)
+            if error:
+                return error
+            fresh = bool(row.pop("fresh", False))
         elif body.get("row") == "mrchange":
             row = mr_change_row(folder)
         else:
-            row = rows[int(body.get("row", 0))]
+            raise ValueError
     except (ValueError, IndexError, TypeError):
         return 400, {"error": "no such step"}
     cmd = command(row)
@@ -6972,12 +7122,20 @@ def start_session(state, folder, body):
         cmd, review_repo, why = mr_change_session(folder)
     if why:
         return 400, {"error": why}
-    values = begun or body.get("values") or {}
-    for ph in ([] if row.get("phase") in ("lite", "quick") else PLACEHOLDER.findall(cmd)):  # a lite or quick hint is free text
+    values = body.get("values") or {}
+    for ph in ([] if row.get("phase") in ("quick", "section") else PLACEHOLDER.findall(cmd)):  # a quick or section hint is free text
         v = " ".join(str(values.get(ph, "")).split())[:2000]
         if not v:
             return 400, {"error": f"say what goes in <{ph}>"}
         cmd = cmd.replace(f"<{ph}>", v, 1)
+    # The section this session is for: from the row, else the request (the merge row is replaced below and has none).
+    section = str(row.get("section") or body.get("section") or "")
+    if section not in sections.SECTION_KEYS and section != "quick":
+        section = ""
+    if section in sections.SECTION_KEYS:  # a second session of a running section is refused before anything is changed
+        refusal = section_refusal(state, folder, section)
+        if refusal is not None:
+            return 409, refusal
     project = str(body.get("project") or "").strip()
     if review_repo:  # this session only: the feature's own project choice stays as it is
         project = review_repo
@@ -6999,7 +7157,7 @@ def start_session(state, folder, body):
     # The branch is made in the repo's own checkout unless the person opted in to a worktree of its own (body "isolate": true);
     # "base" is what a new worktree branch starts from.
     isolate = body["isolate"] if isinstance(body.get("isolate"), bool) else None
-    ok_branch, branch = (True, {}) if review else ensure_branch(folder, project, workdir, bool(rows) and rows[0].get("phase") == "empty",
+    ok_branch, branch = (True, {}) if review else ensure_branch(folder, project, workdir, feature_is_new(docs_of(folder), notes_of(folder)),
                                                                  isolate, str(body.get("base") or "").strip(),
                                                                  str(body.get("branchName") or "").strip(),
                                                                  str(body.get("slot") or "").strip())
@@ -7016,8 +7174,8 @@ def start_session(state, folder, body):
     # <name> · <title> : <stage>: the title (cut short) only where the name is the feature's own
     title = short_title(feature_title(folder.name, folder))
     called = f"{folder.name} · {title}" if title else folder.name
-    if row.get("phase") in ("empty", "workflow", "lite", "quick"):
-        base = f"{called} : " + {"empty": "Start", "workflow": "Workflow", "lite": "Lite", "quick": "Quick"}[row["phase"]]
+    if row.get("phase") == "quick":
+        base = f"{called} : Quick"
     else:
         prefix = row.get("prefix") or folder.name
         base = f"{called if prefix == folder.name else prefix} : {row.get('stage') or 'Next'}"
@@ -7025,19 +7183,27 @@ def start_session(state, folder, body):
     # The new session carries a tag naming it (TATTY_SESSION): Tatty's mod there
     # joins this window and reports what it does, for this feature's page.
     tag = "s-" + secrets.token_hex(4)
-    ok, said = launch(state, project, name, cmd, tag, workdir or add, flags)
+    ok, said = launch(state, project, name, cmd, tag, workdir or add, flags, section, tag)
     answer = {"ok": ok, "name": name, "command": cmd, "project": project, "workdir": workdir, "said": said, "tag": tag,
               "model": model, "effort": effort,
               "branch": branch.get("branch", ""), "base": branch.get("base", ""), "branchNote": branch.get("note", ""),
               "worktree": branch.get("worktree", "")}
     if ok:
         remember_feature_model(folder.name, model, effort)  # its chats use the same choice
+        if not review:
+            clear_start_choices(folder)  # the first Start that launches uses them; they are not applied again
         with state.cond:
             state.sessions[tag] = {"tag": tag, "feature": folder.name, "folder": folder.as_posix(), "name": name,
                                    "command": cmd, "project": project, "workdir": workdir, "branch": branch.get("branch", ""),
-                                   "started": time.time(), "status": "starting",
+                                   "section": section, "started": time.time(), "status": "starting",
                                    "seen": 0.0, "claude": "", "doing": "", "usage": None, "model": model, "effort": effort}
         state.session_event(tag)
+        if section in sections.SECTION_KEYS:
+            section_run_save(folder, section, tag, fresh)
+            answer["section"] = section
+            warn = section_warn(state, folder, section)
+            if warn:
+                answer["warn"] = warn
     return 200, answer
 
 
@@ -7046,7 +7212,7 @@ NAME_REFUSED = re.compile(r'^\.{1,2}$|[/\\:*?"<>|]')  # the names workflow.sh ne
 
 def new_feature(name, title="", clash=""):
     """Make <root>/features/<name> for a new feature: (http code, answer). The
-    workflow takes it from there (Start Workflow or Start Workflow Lite, see begin_row).
+    person starts a section from its page.
     A title is kept as the feature's subheading (see "feature titles"); `clash` is
     what a 409 adds when the name is taken."""
     name = " ".join(str(name).split())
@@ -7160,28 +7326,326 @@ def next_feature_id(peek=False):
     return f"{key}-{n:04d}"
 
 
-_ROUTES_LOCK = threading.Lock()
+def _skill_sections():
+    """Skill id to the section that runs it (the first in section order when two chains share one)."""
+    table = {"tt-tech-plan-review": "plan"}
+    for key in reversed(sections.SECTION_KEYS):
+        for ck, chain in {**sections.SECTION_CHAINS, **sections.SECTION_VARIANTS}.items():
+            if ck.split(":")[0] == key:
+                for skill in chain:
+                    table[skill] = key
+    return table
 
 
-def set_feature_route(name, route):
-    """Keep that Tatty started this feature on the quick route (<project home>/routes.json, by name).
-    A quick task's documents are the lite route's, so the toolbox cannot say it was started quick."""
-    with _ROUTES_LOCK:
-        rows = read_json(project_home() / "routes.json", {})
-        rows[name] = route
-        write_json(project_home() / "routes.json", rows)
+def session_section(s):
+    """The section a session record belongs to: its own `section`, else the section of the skill its
+    command starts, else the part of its name after the last " : " when that is a section's key or label."""
+    got = s.get("section")
+    if isinstance(got, str) and got:
+        return got
+    first = str(s.get("command") or "").split(None, 1)
+    skill = first[0].lstrip("/") if first else ""
+    found = _skill_sections().get(skill)
+    if found:
+        return found
+    tail = str(s.get("name") or "").rsplit(" : ", 1)[-1].strip().lower() if " : " in str(s.get("name") or "") else ""
+    for key in sections.SECTION_KEYS:
+        if tail in (key, sections.SECTION_LABELS[key].lower()):
+            return key
+    return ""
 
 
-def feature_route(name):
-    """"quick" when Tatty started the feature on the quick route, else ''."""
-    got = read_json(project_home() / "routes.json", {}).get(name)
-    return got if got == "quick" else ""
+def section_refusal(state, folder, key):
+    """None, or the 409 answer for starting a section that already has a live session on the feature."""
+    item = next((i for i in feature_summary(state, folder)["sections"] if i.get("key") == key), None)
+    running = item and item.get("running")
+    if not running:
+        return None
+    label = sections.SECTION_LABELS[key]
+    return {"error": f"{label} is already running: {running.get('name')}. Finish or close that session first.",
+            "session": {"tag": running.get("tag"), "name": running.get("name")}}
+
+
+def section_warn(state, folder, key):
+    """"" or a sentence naming another running section that works on the same documents as `key`
+    (documents in common, or the plan and build pair, which share the plan)."""
+    items = feature_summary(state, folder)["sections"]
+    mine = next((i for i in items if i.get("key") == key), None)
+    if not mine:
+        return ""
+    files = {d.get("file") for d in mine.get("docs") or [] if d.get("file")}
+    for other in items:
+        if other.get("key") == key or not other.get("running"):
+            continue
+        shared = any(d.get("file") in files for d in other.get("docs") or [])
+        if shared or {key, other["key"]} == {"plan", "build"}:
+            return f"{other['label']} is running in {other['running'].get('name')} and works on the same documents."
+    return ""
+
+
+def section_start(state, folder, body):
+    """(row, error) for starting a section of a feature from a request body with `section` and, optionally,
+    `step` (a skill of its list) and `variant` ("lite" for a plan that is a short brief). `error` is a
+    (http code, answer) pair to return as it is, else None. Where a short brief is needed and none exists,
+    the toolbox writes one first (brief-log.sh) from the signed-off plan or the feature's ticket."""
+    key = str(body.get("section") or "")
+    if key not in sections.SECTION_KEYS and key != "quick":
+        return None, (400, {"error": "No such section."})
+    if key in ("debug", "merge"):  # the older toolbox's skills don't stop at their own end
+        old = toolbox_too_old()
+        if old:
+            return None, (409, {"error": old})
+    items = {i["key"]: i for i in feature_summary(state, folder)["sections"]}
+    if key == "quick":
+        if not any(i.get("quickOk") for i in items.values()):
+            return None, (409, {"error": "Quick start is only for a feature with no plan, breakdown, "
+                                         "Familiarisation document or Debug Log."})
+        row = quick_row(folder, " ".join(str(body.get("hint") or "").split())[:2000])
+        row["section"] = "quick"
+        return row, None
+    item = items[key]
+    if item["state"] == "blocked":
+        return None, (409, {"error": item["missing"], "supplies": item["supplies"]})
+    if item["state"] == "skipped":
+        return None, (409, {"error": "This section is marked not needed. Turn it back on to start it."})
+    if body.get("revise") and key == "plan":  # revising the existing plan: no chain pick, no brief log
+        docs = docs_of(folder)
+        plan_file = first_doc(docs, "Comprehensive Tech Plan")
+        brief = first_doc(docs, "Lite Brief")
+        row = {"prefix": "", "kind": "primary", "phase": "section", "skill": "", "verb": "", "arg": "", "hint": "",
+               "stage": sections.SECTION_LABELS[key], "section": key, "fresh": True}
+        if plan_file:
+            row["skill"], row["arg"] = "tt-tech-plan-review", (folder / plan_file).as_posix()
+            tech = first_doc(docs, "Tech Plan")
+            if tech:
+                row["hint"] = '"' + (folder / tech).as_posix() + '"'
+        elif brief:
+            row["skill"], row["verb"], row["arg"] = "tt-lite-brief", "revise", (folder / brief).as_posix()
+        else:
+            return None, (409, {"error": "There is no plan to revise."})
+        return row, None
+    variant = str(body.get("variant") or "")
+    if variant and (key != "plan" or variant != "lite"):
+        return None, (400, {"error": "No such variant."})
+    _chains, variants, _notes = section_chains(state)
+    chain = list(variants["plan"]["lite"]) if variant else list(item["chain"])
+    docs = docs_of(folder)
+    step = str(body.get("step") or "")
+    if step:
+        if step not in chain:
+            return None, (400, {"error": "That skill isn't in this section's list."})
+        skill = step
+    else:
+        mini = {"finished": sections.finished_rows(read_doc(folder, ".tt/section-finished.tsv")),
+                "runs": section_runs_get(folder), "docs": docs, "variants": variants}
+        done = sections.finished_skills(mini, key, chain)
+        skill = next((c for c in chain if c not in done), chain[0] if chain else "")
+    if not skill:
+        return None, (400, {"error": "This section has no skills to run."})
+    fresh = chain.index(skill) == 0
+    plan_file = first_doc(docs, "Comprehensive Tech Plan")
+    signed = bool(plan_file) and sections.plan_signed_off(read_doc(folder, plan_file))
+    focus = next((n["file"] for n in notes_of(folder) if n["file"].endswith("focus-log.md")), "")
+    alt = (variants.get("build") or {}).get("nobreakdown")
+    needs_log = ((key == "plan" and variant == "lite")
+                 or (key == "build" and chain == alt and skill == "tt-lite-brief")
+                 or (key == "breakdown" and not signed))
+    log = ""
+    if needs_log and not (key == "plan" and variant == "lite" and focus):  # tt-lite-brief takes an existing Focus Log
+        source = "plan" if signed else "ticket"
+        if source == "ticket" and not first_doc(docs, "Ticket"):
+            return None, (409, {"error": "Needs a ticket to start from. Add the feature's ticket first.", "supplies": ""})
+        script = toolbox_script("tt-common/scripts/brief-log.sh")
+        if script is None:
+            return None, (409, {"error": toolbox_too_old() or "The installed toolbox is too old for this: update its core plugin."})
+        failed = (500, {"error": "The brief log could not be written."})
+        try:
+            p = quiet_run(state, [state.bash, script.as_posix(), folder.as_posix(), folder.name, "--from", source],
+                          cwd=str(folder))
+        except (OSError, subprocess.TimeoutExpired):
+            return None, failed
+        if p.returncode == 1:
+            said = (p.stderr or "").strip().splitlines()
+            return None, (409, {"error": said[-1].strip() if said else "The brief log could not be written."})
+        if p.returncode != 0:
+            return None, failed
+        out = (p.stdout or "").strip().splitlines()
+        log = out[0].strip() if out else ""
+    row, error = section_row(folder, key, skill, log, items, docs, plan_file, focus)
+    if error:
+        return None, error
+    row["fresh"] = fresh
+    return row, None
+
+
+def section_gate(state, folder, owner):
+    """None, or the (http code, answer) that refuses going back in a section: the toolbox is too old, the
+    feature has been merged, or the section that owns the documents has a live session."""
+    old = toolbox_too_old()
+    if old:
+        return 409, {"error": old}
+    if merge_view(folder.name)["state"] == "merged":
+        return 409, {"error": "This feature has been merged, so it can't go back from here."}
+    refusal = section_refusal(state, folder, owner)
+    if refusal is not None:
+        return 409, refusal
+    return None
+
+
+def script_failure(p, fallback):
+    """The last line a toolbox script said on stderr (or stdout), without its own name in front."""
+    said = (p.stderr or p.stdout or "").strip().splitlines()
+    line = said[-1].strip() if said else fallback
+    return re.sub(r"^[\w.-]+\.sh: ", "", line)
+
+
+def section_answer(state, folder, body):
+    """Record a Done work unit's answer to a plan revision: reopened (status-set.sh --reopen, then the
+    answer row) or accepted (the answer row only). Nothing is started. (http code, answer)."""
+    unit, answer = str(body.get("unit") or ""), str(body.get("answer") or "")
+    revision = body.get("revision")
+    if not re.fullmatch(r"[A-Za-z0-9._-]{1,20}", unit):
+        return 400, {"error": "unit must be a work unit name."}
+    if answer not in ("reopened", "accepted"):
+        return 400, {"error": "answer must be reopened or accepted."}
+    if isinstance(revision, bool) or not isinstance(revision, int) or revision < 1:
+        return 400, {"error": "revision must be a positive whole number."}
+    status = first_doc(docs_of(folder), "Task Status")
+    if not status:
+        return 409, {"error": "There is no Task Status to record it in."}
+    older = toolbox_too_old() or "The installed toolbox is too old for this: update its core plugin."
+    setter = toolbox_script("tt-common/scripts/status-set.sh")
+    recorder = toolbox_script("tt-common/scripts/status-record.sh")
+    if setter is None or recorder is None:
+        return 409, {"error": older}
+    path = (folder / status).as_posix()
+    if answer == "reopened":
+        try:
+            p = quiet_run(state, [state.bash, setter.as_posix(), path, "--reopen", unit, "--revision", str(revision)],
+                          cwd=str(folder))
+        except (OSError, subprocess.TimeoutExpired) as e:
+            return 500, {"error": str(e)}
+        if p.returncode:
+            return 409, {"error": script_failure(p, "The unit could not be reopened.")}
+    try:
+        p = quiet_run(state, [state.bash, recorder.as_posix(), path, "answer", "--unit", unit,
+                              "--revision", str(revision), "--answer", answer], cwd=str(folder))
+    except (OSError, subprocess.TimeoutExpired) as e:
+        return 500, {"error": str(e)}
+    if p.returncode:
+        out = {"error": script_failure(p, "The answer could not be recorded.")}
+        if answer == "reopened":
+            out["note"] = "The unit was reopened, but its answer was not recorded."
+        return 409, out
+    return 200, {"ok": True, "unit": unit, "answer": answer, "revision": revision}
+
+
+def section_fresh(state, folder, body):
+    """Put the superseded plan set away (plan-archive.sh) and start the Plan section on a clean folder.
+    (http code, answer); the answer carries `archived` even when the start fails."""
+    script = toolbox_script("tt-common/scripts/plan-archive.sh")
+    if script is None:
+        return 409, {"error": toolbox_too_old() or "The installed toolbox is too old for this: update its core plugin."}
+    docs = docs_of(folder)
+    doc = next((d for d in docs if d["prefix"] and d["doc"] in ("Comprehensive Tech Plan", "Lite Brief")), None)
+    prefix = doc["prefix"] if doc else folder.name
+    try:
+        p = quiet_run(state, [state.bash, script.as_posix(), folder.as_posix(), prefix], cwd=str(folder))
+    except (OSError, subprocess.TimeoutExpired) as e:
+        return 500, {"error": str(e)}
+    if p.returncode == 1:
+        return 409, {"error": script_failure(p, "The plan could not be put away.")}
+    if p.returncode:
+        return 400, {"error": script_failure(p, "The plan could not be put away.")}
+    out = (p.stdout or "").strip().splitlines()
+    archived = out[0].strip() if out else ""
+    code, answer = start_session(state, folder, {**body, "section": "plan"})
+    return code, {**answer, "archived": archived}
+
+
+def section_revise(state, folder, body):
+    """Start the Plan section on the existing plan: its review, or the brief's revise. (http code, answer)."""
+    docs = docs_of(folder)
+    if not first_doc(docs, "Comprehensive Tech Plan") and not first_doc(docs, "Lite Brief"):
+        return 409, {"error": "There is no plan to revise."}
+    return start_session(state, folder, {**body, "section": "plan", "revise": True})
+
+
+def section_action(state, folder, kind, body):
+    """(http code, answer) for the revise, fresh and answer requests: the gate first, then the handler."""
+    owner = "build" if kind == "answer" else "plan"
+    refused = section_gate(state, folder, owner)
+    if refused is not None:
+        return refused
+    handler = {"revise": section_revise, "fresh": section_fresh, "answer": section_answer}[kind]
+    return handler(state, folder, body)
+
+
+def section_row(folder, key, skill, log, items, docs, plan_file, focus):
+    """(row, error) for a section's skill: the argument and hint each skill takes."""
+    name = folder.name
+    row = {"prefix": "", "kind": "primary", "phase": "section", "skill": skill, "verb": "", "arg": "", "hint": "",
+           "stage": sections.SECTION_LABELS[key], "section": key}
+
+    def path(file):
+        return (folder / file).as_posix() if file else ""
+
+    def touched():
+        units = []
+        for e in (items.get("breakdown") or {}).get("stale") or []:
+            if e.get("pair") == 1:
+                units += [u for u in e.get("units") or [] if u not in units]
+        return units
+
+    if skill in ("tt-familiarise", "tt-debug"):
+        title = feature_title(name, folder) or name
+        row["hint"] = f"{title}. Folder: {folder.as_posix()}. Prefix: {name}."
+    elif skill in ("tt-familiarisation-doc", "tt-debug-doc"):
+        rel = (f".tt/{name} - Familiarisation/focus-log.md" if skill == "tt-familiarisation-doc"
+               else f".tt/{name} - Debug/debug-log.md")
+        if not (folder / rel).is_file():
+            return None, (409, {"error": "There is nothing to write up yet: no Focus Log (or Debug Log) was found."})
+        row["arg"] = path(rel)
+    elif skill == "tt-adversarial-plan":
+        if plan_file:
+            row["verb"], row["arg"] = "resume", path(plan_file)
+        else:
+            title = feature_title(name, folder) or name
+            row["hint"] = f"{title}. Folder: {folder.as_posix()}. Prefix: {name}"
+    elif skill in ("tt-tech-plan-review", "tt-task-breakdown"):
+        row["arg"] = log if skill == "tt-task-breakdown" and log else path(plan_file)
+    elif skill == "tt-lite-brief":
+        row["arg"] = log or path(focus)
+    elif skill == "tt-execute":
+        row["arg"] = path(first_doc(docs, "Task Status"))
+        units = touched()
+        if units:
+            row["hint"] = "touched " + ",".join(units)
+    elif skill == "tt-execute-lite":
+        brief = first_doc(docs, "Lite Brief")
+        if not brief:
+            return None, (409, {"error": "Write the brief first."})
+        row["arg"], row["hint"] = path(brief), "confirmed"
+        units = touched()
+        if units:
+            row["hint"] += " touched " + ",".join(units)
+    elif skill in ("tatty:review", "tatty:apply-review"):
+        found = next((r for r in review_rows(folder) if r.get("skill") == skill), None)
+        if found:
+            row = {**found, "section": key}
+    elif skill == "tatty:merge":
+        row = {**merge_row(folder), "section": key, "stage": sections.SECTION_LABELS[key]}
+    else:
+        row["arg"], row["hint"] = folder.as_posix(), f"Prefix: {name}"
+    return row, None
 
 
 def sessions_of(state, folder):
     """The sessions Start opened for this feature, newest first."""
-    return sorted((state.session_view(s) for s in state.sessions.values() if is_folder(s["folder"], folder)),
-                  key=lambda s: -s["started"])
+    views = [state.session_view(s) for s in state.sessions.values() if is_folder(s["folder"], folder)]
+    for v in views:
+        v["section"] = session_section(v)
+    return sorted(views, key=lambda s: -s["started"])
 
 
 def sessions_open(state):
@@ -7388,16 +7852,15 @@ def jira_write_started(rows):
 
 
 def jira_begun():
-    """ticket key -> {mode, from}: how its workflow was started (full or lite) and the status the ticket was
-    in (<home>/jira/begun.json), so the card says which route it is on before the documents do."""
+    """ticket key -> {from}: the status the ticket was in when its feature was made (<home>/jira/begun.json)."""
     got = read_json(jira_dir() / "begun.json", {})
     return {k: v for k, v in got.items() if isinstance(v, dict)}
 
 
-def jira_mark_started(key, name, mode="full", was=""):
+def jira_mark_started(key, name, was=""):
     with JIRA_LINK_LOCK:
         jira_write_started({**jira_started(), key: name})
-        write_json(jira_dir() / "begun.json", {**jira_begun(), key: {"mode": mode, "from": was}})
+        write_json(jira_dir() / "begun.json", {**jira_begun(), key: {"from": was}})
 
 
 def jira_for_feature(name):
@@ -7794,15 +8257,14 @@ def jira_job(state, job, work, *args):
 
 def jira_workflows(state, board, started):
     """feature_workflow for each started ticket still of interest: on the board and not in a done status.
-    ticket key -> the same shape a Tasks board gives (route, phase, stage, session...)."""
+    ticket key -> the same shape a Tasks board gives ({feature, sections, suggested, ticketOnly, session})."""
     from concurrent.futures import ThreadPoolExecutor
     open_ = {i["key"] for i in board["issues"] if i.get("statusCategory") != "done"}
-    begun = jira_begun()
     live = [(k, name) for k, name in started.items() if k in open_]
     if not live:
         return {}
     with ThreadPoolExecutor(max_workers=6) as pool:
-        found = list(pool.map(lambda x: feature_workflow(state, x[1], begun.get(x[0], {})), live))
+        found = list(pool.map(lambda x: feature_workflow(state, x[1]), live))
     return {k: w for (k, _), w in zip(live, found)}
 
 
@@ -7852,12 +8314,10 @@ def ticket_md(issue, d, work=""):
 
 
 def jira_start(state, body):
-    """Start a workflow from a ticket: a feature folder with the ticket in it as a
-    document, a session started on it (the workflow's own first command, or the lite
-    route's with mode "lite"), run in `project` with the work done in `workdir` if
-    that is another folder, and the ticket moved to In Progress once the session
-    is open. The ticket says which feature it became before the session starts, so
-    a second Start is refused. (http code, answer)."""
+    """Start a feature from a ticket: a feature folder with the ticket in it as a document, the choices made
+    on the card (project, work folder, branch, model) kept for the feature's first Start, and the ticket moved
+    to In Progress once it is made. Nothing is started here. The ticket says which feature it became, so a
+    second Start is refused. (http code, answer)."""
     _, why = surface_model(state, "jiraModel")
     if why:
         return 409, {"error": why}
@@ -7873,7 +8333,7 @@ def jira_start(state, body):
     got, refused = card_start_target(state, body)
     if refused:
         return refused
-    project, workdir, lite = got
+    project, workdir = got
     code, made = new_feature(str(body.get("feature") or body.get("name") or "").strip() or jira_name(issue),
                              detail.get("summary") or issue.get("summary", ""), "Type another name for the feature.")
     if code != 200:
@@ -7882,13 +8342,9 @@ def jira_start(state, body):
     doc = folder / f"{made['name']} - Ticket.md"
     note = work_folder_note(project, workdir) if workdir else ""
     doc.write_text(ticket_md(issue, detail, note), encoding="utf-8")
-    jira_mark_started(key, made["name"], "lite" if lite else "full", issue.get("status", ""))
+    jira_mark_started(key, made["name"], issue.get("status", ""))
     save_settings({"jiraProject": Path(project).as_posix(), "jiraWorkdir": Path(workdir).as_posix() if workdir else ""})
-    # A folder holding only the ticket is one the workflow hasn't started: its own
-    # first step names a <placeholder> for what the feature is. That is the
-    # ticket, said the way tt-workflow itself hands a new folder to planning.
-    said = f'the Jira ticket {key} in "{doc.as_posix()}". Folder: {folder.as_posix()}. Prefix: {made["name"]}'
-    code, answer = card_start_session(state, folder, made["name"], doc, said, note, project, workdir, lite, body)
+    code, answer = card_start_session(folder, made["name"], doc, project, workdir, body)
     if code == 200 and answer.get("ok"):
         answer["moving"] = jira_job(state, f"move:{key}", jira_move_work, key)
     return code, answer
@@ -8199,6 +8655,41 @@ def toolbox_plugin(name):
         pass
     tries.append(managed_toolbox() / "plugins" / name)
     return next((t for t in tries if (t / "skills").is_dir()), None)
+
+
+# The oldest toolbox plugin versions the section actions need (starting Debug or Merge, revising,
+# starting a fresh plan, answering a unit, and the stop-at-the-end behaviour). Below either, those
+# actions answer 409 and the page disables them; sections are still worked out from the documents.
+SECTION_MIN = {"core": "0.12.0", "engineering": "0.9.0"}
+
+
+def plugin_version_of(name):
+    """The version in a toolbox plugin's plugin.json, "" when the plugin or the file isn't found or isn't valid JSON."""
+    folder = toolbox_plugin(name)
+    if folder is None:
+        return ""
+    try:
+        version = json.loads((folder / ".claude-plugin" / "plugin.json").read_text(encoding="utf-8")).get("version", "")
+    except (OSError, ValueError, AttributeError):
+        return ""
+    return version if isinstance(version, str) else ""
+
+
+def version_tuple(text):
+    """The leading dot-separated digits of a version as a tuple of ints ("0.11.3" is (0, 11, 3)); () when unparsable."""
+    found = re.match(r"\d+(?:\.\d+)*", str(text or "").strip())
+    return tuple(int(p) for p in found.group(0).split(".")) if found else ()
+
+
+def toolbox_too_old():
+    """The sentence naming the first of core, engineering whose installed version is below the minimum; "" when
+    none is, or when a plugin isn't found at all (no toolbox: the callers' own answers apply)."""
+    for name in ("core", "engineering"):
+        if toolbox_plugin(name) is None:
+            return ""
+        if version_tuple(plugin_version_of(name)) < version_tuple(SECTION_MIN[name]):
+            return f"The installed toolbox is too old for this: update its {name} plugin."
+    return ""
 
 
 def stories_script():
@@ -10671,25 +11162,24 @@ def task_read(folder):
     return b, by, problems
 
 
-def feature_workflow(state, name, begun):
-    """Where the workflow started from a task or a Jira ticket stands, for its card and panel: the route
-    (full or lite, from what Start began until the documents say), the toolbox's stage for the feature,
-    and the newest session Start opened for it."""
+def feature_workflow(state, name):
+    """Where the work started from a task or a Jira ticket stands, for its card and panel: each section's state, the
+    suggested one, whether the folder holds only the Ticket, and the newest session Start opened for it."""
     folder = feature_dir(name)
     if not folder:
         return {"feature": name, "missing": True, "archived": archive_dir(name) is not None}
     s = feature_summary(state, folder)
-    route = s["route"] if s["route"] != "new" else (begun.get("mode") or "new")
     sess = sessions_of(state, folder)
     now = next((x for x in sess if x["status"] != "ended"), sess[0] if sess else None)
-    return {"feature": name, "route": route, "phase": s["phase"], "stage": s["stage"], "text": s["text"],
+    return {"feature": name, "sections": [{"key": x["key"], "state": x["state"]} for x in s["sections"]],
+            "suggested": s["suggested"],
             "ticketOnly": [p.name for p in folder.iterdir()] == [f"{folder.name} - Ticket.md"],
             "session": {"tag": now["tag"], "name": now["name"], "status": now["status"]} if now else None}
 
 
 def task_workflows(state, b, by):
-    """feature_workflow for each task whose workflow is still of interest: started,
-    and neither in the done column nor completed."""
+    """feature_workflow for each task whose workflow is still of interest: started, and neither in the done column
+    nor completed. task id -> {feature, sections, suggested, ticketOnly, session}."""
     from concurrent.futures import ThreadPoolExecutor
     done = task_done_column(b)
     live = [(tid, b["started"][tid]) for tid, t in by.items()
@@ -10697,7 +11187,7 @@ def task_workflows(state, b, by):
     if not live:
         return {}
     with ThreadPoolExecutor(max_workers=6) as pool:
-        found = list(pool.map(lambda x: feature_workflow(state, x[1], b["begun"].get(x[0], {})), live))
+        found = list(pool.map(lambda x: feature_workflow(state, x[1]), live))
     return {tid: w for (tid, _), w in zip(live, found)}
 
 
@@ -11211,8 +11701,8 @@ def work_folder_note(project, workdir):
 
 def card_start_target(state, body):
     """What a Start from a task or a Jira ticket asks for, checked, the same for both:
-    ((project, workdir, lite), None), else (None, (http code, answer)). The session runs
-    in `project`; the work is done in `workdir` ("" when it is the project itself)."""
+    ((project, workdir), None), else (None, (http code, answer)). The work runs in
+    `project`; it is done in `workdir` ("" when it is the project itself)."""
     project = str(body.get("project") or "").strip()
     workdir = str(body.get("workdir") or "").strip()
     if not project or not os.path.isdir(project):
@@ -11224,32 +11714,14 @@ def card_start_target(state, body):
     why = model_fields_error(state, body)
     if why:
         return None, (400, {"error": why})
-    return (project, workdir, body.get("mode") == "lite"), None
+    return (project, workdir), None
 
 
-def card_start_session(state, feature, name, doc, said, note, project, workdir, lite, body):
-    """Start the session on a feature made from a task or a ticket (its folder `feature`, named `name`, with the
-    ticket in `doc`). The folder holds only the ticket, so the workflow's own first step names a <placeholder>
-    for what the feature is: `said` (the work-folder `note` after it, if any), the way tt-workflow itself
-    hands a new folder to planning. Lite has no planning command to fill: its hint is `said`; nor has
-    quick (`lite` is then "quick"). (http code, answer), the answer with the feature's name and the
-    ticket document's file."""
-    if note:
-        said += f". {note}"
-    if lite == "quick":
-        go = {"row": "quick", "hint": said}
-    elif lite:
-        go = {"row": "lite", "hint": said}
-    else:
-        rows = workflow_rows(state, feature)
-        first = rows[0] if rows and rows[0].get("phase") == "empty" and command(rows[0]) else None
-        values = {ph: said for ph in PLACEHOLDER.findall(command(first))} if first else {}
-        go = {"row": 0 if first else "workflow", "values": values}
-    code, answer = start_session(state, feature, {**go, "project": project, "workdir": workdir, **model_fields(body),
-                                                  **({"isolate": body["isolate"]} if isinstance(body.get("isolate"), bool) else {}),
-                                                  **{k: body[k].strip() for k in ("base", "branchName", "slot")
-                                                     if isinstance(body.get(k), str) and body[k].strip()}})
-    return code, {**answer, "feature": name, "ticket": doc.name}
+def card_start_session(feature, name, doc, project, workdir, body):
+    """Keep the choices made on a task card, a Jira card or the intake card for the new feature's first Start and
+    answer with the feature and the link to its page. Nothing is started: the person starts a section there."""
+    create_feature_choices(feature, project, workdir, body)
+    return 200, {"ok": True, "feature": name, "link": feature_link(name), "ticket": doc.name}
 
 
 def task_ticket_md(board, d, work=""):
@@ -11269,11 +11741,10 @@ def task_ticket_md(board, d, work=""):
 
 
 def task_start(state, folder, body, client):
-    """Start a workflow from a task, as from a Jira ticket: a feature folder with the
-    task in it as its Ticket document, a session started on it (the workflow's own
-    first command), and the task moved on to the board's start column. The task
-    says which feature it became before the session starts, so a second Start is
-    refused rather than making a second feature."""
+    """Start a feature from a task, as from a Jira ticket: a feature folder with the task in it as its Ticket
+    document, the choices made on the card kept for the feature's first Start, and the task moved on to the
+    board's start column. Nothing is started here. The task says which feature it became, so a second Start
+    is refused rather than making a second feature."""
     tid = str(body.get("id", "")).strip().upper()
     with task_store(folder)["lock"]:
         b = task_board(folder, strict=True)
@@ -11287,7 +11758,7 @@ def task_start(state, folder, body, client):
         got, refused = card_start_target(state, body)
         if refused:
             return refused
-        project, workdir, lite = got
+        project, workdir = got
         detail = task_detail(folder, t)
         code, made = new_feature(str(body.get("feature") or "").strip() or task_feature_name(t), t["title"],
                                  "Give this board its own task prefix (⋯ ▸ Task prefix…) or type another name.")
@@ -11298,13 +11769,12 @@ def task_start(state, folder, body, client):
         note = work_folder_note(project, workdir) if workdir else ""
         doc.write_text(task_ticket_md(folder.name, detail, note), encoding="utf-8")
         b["started"][tid] = made["name"]
-        b["begun"][tid] = {"from": task_place(b, t["status"]), "mode": "lite" if lite else "full"}
+        b["begun"][tid] = {"from": task_place(b, t["status"])}
         b["options"]["project"] = Path(project).as_posix()
         b["options"]["workdir"] = Path(workdir).as_posix() if workdir else ""
         task_rewrite(folder, t, {"Feature": made["name"]})
         task_board_save(folder, b)
-    said = f'the task {tid} in "{doc.as_posix()}". Folder: {feature.as_posix()}. Prefix: {made["name"]}'
-    code, answer = card_start_session(state, feature, made["name"], doc, said, note, project, workdir, lite, body)
+    code, answer = card_start_session(feature, made["name"], doc, project, workdir, body)
     if code == 200 and answer.get("ok"):
         with task_store(folder)["lock"]:
             b = task_board(folder, strict=True)
@@ -13957,20 +14427,11 @@ def qa_post(st, path, b):
 # ```tatty-task JSON block; the server keeps the checked block as the chat's "task" and takes it
 # out of the text, and the page shows it as a card the person edits and confirms. intake_start
 # then does what Start does for a task from a board (task_start): makes the feature (the next ID),
-# writes its Ticket document, makes the branch and starts the session on the route the effort
-# level means (low = quick, medium = lite, high = full). The person confirms every step on the card;
-# nothing is made before that. See docs/toolbox-contract.md, "Starting a task by typing".
+# writes its Ticket document, keeps the choices made on the card for the feature's first Start and
+# answers with the link to its page. The person confirms on the card; nothing is made before that.
+# See docs/toolbox-contract.md, "Starting a task by typing".
 
-INTAKE_ROUTES = {"low": "quick", "medium": "lite", "high": "full"}  # effort level -> route
-INTAKE_LEVEL_WORDS = {"low": "Low (quick)", "medium": "Medium (small change)", "high": "High (full workflow)"}
 TASK_BLOCK = re.compile(r"```tatty-task[ \t]*\r?\n(.*?)\r?\n[ \t]*```", re.S)
-QUICK_SKILL = "tt-workflow-quick"
-
-
-def quick_available():
-    """True when the toolbox's engineering plugin has the quick route (Tatty only starts what the toolbox has)."""
-    p = toolbox_plugin("engineering")
-    return bool(p) and (Path(p) / "skills" / QUICK_SKILL / "SKILL.md").is_file()
 
 
 def task_lines(v, most, cap):
@@ -13997,8 +14458,7 @@ def parse_intake_task(reply):
         return None
     return {"title": title, "summary": summary, "acceptance": task_lines(raw.get("acceptance"), 8, 300),
             "kind": "bug" if raw.get("kind") == "bug" else "feature",
-            "level": raw.get("level") if raw.get("level") in INTAKE_ROUTES else "medium",
-            "why": text_of(raw.get("why"), 300), "unknowns": task_lines(raw.get("unknowns"), 5, 200)}
+            "unknowns": task_lines(raw.get("unknowns"), 5, 200)}
 
 
 def intake_project(state):
@@ -14019,9 +14479,9 @@ def intake_facts(c):
 
 
 def intake_info(state):
-    """What the box needs before the first message: the repo it will work in, the others it could, and
-    whether the quick route exists in the toolbox installed here."""
-    return {"project": intake_project(state), "projects": chat_projects(state), "quick": quick_available(),
+    """What the box needs before the first message: the repo it will work in, the others it could, the ID
+    the next feature would get, and whether the toolbox is installed."""
+    return {"project": intake_project(state), "projects": chat_projects(state),
             "nextId": next_feature_id(peek=True), "toolbox": toolbox_core() is not None}
 
 
@@ -14041,7 +14501,7 @@ def intake_branch(project, workdir, title, name=""):
 def intake_ticket_md(name, task, said, work=""):
     """The task as a feature's Ticket document, from the card as the person left it: what the
     workflow plans from. `said` is what they typed in the box, each message as they wrote it."""
-    meta = [("Type", "Bug" if task["kind"] == "bug" else "Feature"), ("Effort", INTAKE_LEVEL_WORDS[task["level"]]),
+    meta = [("Type", "Bug" if task["kind"] == "bug" else "Feature"),
             ("Typed in", "Tatty, on the Engineering home"), ("Created", time.strftime("%Y-%m-%d %H:%M"))]
     out = [f"# {name}: {task['title']}", ""] + [f"- **{k}:** {v}" for k, v in meta]
     out += ["", "## Description", "", task["summary"], ""]
@@ -14057,9 +14517,8 @@ def intake_ticket_md(name, task, said, work=""):
 
 
 def intake_start(state, body):
-    """Confirm the card: make the feature for the task, write its Ticket, branch and start the session on
-    the route the effort level means. (http code, answer): the answer is Start's, with the feature's name
-    and the Ticket's file. Once only: a second try is refused while the first runs and after it worked."""
+    """Confirm the card: make the feature for the task, write its Ticket and keep the card's choices for the
+    feature's first Start. (http code, answer): the feature's name, the link to its page and the Ticket's file. Once only: a second try is refused while the first runs and after it worked."""
     _, why = session_model_choice(state, body)
     if why:
         return 400, {"error": why}
@@ -14086,18 +14545,12 @@ def intake_start_work(state, c, body):
     summary = str(body.get("summary") or "").strip()[:1500]
     if not title or not summary:
         return 400, {"error": "A task needs a title and a summary."}
-    level = body.get("level")
-    if level not in INTAKE_ROUTES:
-        return 400, {"error": "level: low, medium or high"}
     task = {"title": title, "summary": summary, "acceptance": task_lines(body.get("acceptance"), 8, 300),
-            "kind": "bug" if body.get("kind") == "bug" else "feature", "level": level}
-    route = "lite" if task["kind"] == "bug" else INTAKE_ROUTES[level]  # a bug is a debugging session first, whatever the level
-    if route == "quick" and not quick_available():
-        return 409, {"error": "The toolbox installed here has no quick route yet: update its engineering plugin, or choose Medium."}
+            "kind": "bug" if body.get("kind") == "bug" else "feature"}
     got, refused = card_start_target(state, {**body, "project": str(body.get("project") or c["project"]).strip()})
     if refused:
         return refused
-    project, workdir, _ = got
+    project, workdir = got
     wanted = str(body.get("branchName") or "").strip()
     if wanted:  # (the feature isn't made yet: a bad name must not leave one behind)
         repo = repo_of(project, workdir)
@@ -14113,28 +14566,9 @@ def intake_start_work(state, c, body):
     note = work_folder_note(project, workdir) if workdir else ""
     said = [m["text"] for m in c["messages"] if m.get("role") == "you"]
     doc.write_text(intake_ticket_md(name, task, said, note), encoding="utf-8")
-    what = f'the task {name} in "{doc.as_posix()}"'
-    if task["kind"] == "bug":
-        extra = {"project": project, "workdir": workdir, **model_fields(body),
-                 **({"isolate": body["isolate"]} if isinstance(body.get("isolate"), bool) else {}),
-                 **{k: body[k].strip() for k in ("base", "branchName", "slot") if isinstance(body.get(k), str) and body[k].strip()}}
-        code, answer = start_session(state, feature, {"begin": "lite", "kind": "bug", "idea": what + (f". {note}" if note else ""), **extra})
-        answer = {**answer, "feature": name, "ticket": doc.name}
-    else:
-        code, answer = card_start_session(state, feature, name, doc, f'{what}. Folder: {feature.as_posix()}. Prefix: {name}', note,
-                                          project, workdir, "quick" if route == "quick" else route == "lite", body)
-    if code != 200:  # nothing started: take the feature back (it holds only the Ticket just written), so the card can try again
-        try:
-            os.unlink(lp(doc))
-            os.rmdir(lp(feature))
-            set_feature_title(name, "")
-        except OSError:
-            pass
-        return code, {k: v for k, v in answer.items() if k not in ("feature", "ticket")}
-    if route == "quick":
-        set_feature_route(name, "quick")
+    code, answer = card_start_session(feature, name, doc, project, workdir, body)
     chat_close(state, c["id"])  # (its tab was never shown; the task is a feature now)
-    return 200, answer
+    return code, answer
 
 
 # ---------------------------------------------------------------- the compact chat
@@ -15011,6 +15445,8 @@ class Handler(BaseHTTPRequestHandler):
         if path == "/api/settings":
             return self.send(200, {**load_settings(), "unresolvedModels": unresolved_models(load_settings()),
                                    "version": plugin_version(), "update": update_view(st)})
+        if path == "/api/section-skills":
+            return self.send(200, section_skills_view(q.get("project", [""])[0]))
         if path == "/api/llms":
             return self.send(200, llms_view(st))
         if path == "/api/llm-setup":
@@ -15069,7 +15505,8 @@ class Handler(BaseHTTPRequestHandler):
             folder = feature_dir(q.get("name", [""])[0])
             if not folder:
                 return self.send(404, {"error": "no such feature"})
-            return self.send(200, commit_info(folder, detail=q.get("detail", [""])[0] == "1"))
+            return self.send(200, commit_info(folder, detail=q.get("detail", [""])[0] == "1",
+                                              pick_repo=q.get("repo", [""])[0].strip(), pick_branch=q.get("branch", [""])[0].strip()))
         if path == "/api/merge/skill":
             wanted = q.get("name", [""])[0]
             return self.send(200, merge_skill_view(feature_dir(wanted) if wanted else None))
@@ -15475,6 +15912,9 @@ class Handler(BaseHTTPRequestHandler):
         if path == "/api/merge/skill":
             code, answer = merge_skill_set(b.get("skill", ""))
             return self.send(code, answer)
+        if path == "/api/section-skills":
+            code, answer = section_skills_set(b)
+            return self.send(code, answer)
         if path == "/api/mr/host":
             code, answer = mr_host_set(b.get("host", ""))
             return self.send(code, answer)
@@ -15528,11 +15968,11 @@ class Handler(BaseHTTPRequestHandler):
             else:
                 code, answer = review_done(folder)
             return self.send(code, answer)
-        if path == "/api/commit":
+        if path in ("/api/commit", "/api/commit/switch"):
             folder = feature_dir(str(b.get("name", "")))
             if not folder:
                 return self.send(404, {"error": "no such feature"})
-            code, answer = feature_commit(st, folder, b if isinstance(b, dict) else {})
+            code, answer = (feature_commit if path == "/api/commit" else lambda _s, f, x: commit_switch(f, x))(st, folder, b if isinstance(b, dict) else {})
             return self.send(code, answer)
         if path in ("/api/unit-commit", "/api/unit-continue"):
             folder = feature_dir(str(b.get("name", "")))
@@ -15760,6 +16200,12 @@ class Handler(BaseHTTPRequestHandler):
             if not re.fullmatch(r"[a-z]+(-[a-z]+)*", key) or not isinstance(on, bool):
                 return self.send(400, {"error": "stage (a stage name) and on (true or false) are required"})
             code, answer = stages_set(st, folder, key, on)
+            return self.send(code, answer)
+        if path in ("/api/section/revise", "/api/section/fresh", "/api/section/answer"):
+            folder = feature_dir(str(b.get("name", "")))
+            if not folder:
+                return self.send(404, {"error": "no such feature"})
+            code, answer = section_action(st, folder, path.rsplit("/", 1)[1], b)
             return self.send(code, answer)
         if path in ("/api/start", "/api/project"):
             folder = feature_dir(str(b.get("name", "")))
@@ -16263,8 +16709,7 @@ def show_ui(info, project=None):
 
 
 def greet(info, cwd, bash):
-    """A fresh window's first cards: Tatty's banner and where the documents in the
-    folder stand, both from the toolbox when it is installed."""
+    """A fresh window's first card: Tatty's banner from the toolbox when it is installed."""
     def run(rel, *args):
         script = toolbox_script(rel)
         if not script:
@@ -16278,9 +16723,6 @@ def greet(info, cwd, bash):
     try:
         banner = run("tt-common/scripts/tatty.sh", "banner")
         call(info, "POST", "/api/show", {"kind": "text", "title": "Tatty", "body": banner or "Hello! (The TT toolbox isn't installed, so there's no workflow to show yet.)"})
-        rows = run("tt-common/scripts/workflow-state.sh", "--tsv", cwd)
-        if rows:
-            call(info, "POST", "/api/show", {"kind": "table", "title": f"Where things stand in {cwd}", "body": rows})
     except (OSError, urllib.error.URLError, ValueError):
         pass
 

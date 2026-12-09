@@ -249,6 +249,8 @@ tk() { curl -s -o "$T/tk" -w '%{http_code}' -H "X-TT-Token: $K" -H 'Content-Type
 wbc() { curl -s -o "$T/wb" -w '%{http_code}' -H "X-TT-Token: $K" -H 'Content-Type: application/json' -d "$2" "$U/api/$1"; }
 taskfile() { ls "$GB/items/$1"*.md 2>/dev/null | head -1; }
 scode() { code -H "X-TT-Token: $K" -H 'Content-Type: application/json' -d "$1" "$U/api/start"; }
+endsession() { post /api/bye "{\"tag\":\"$(pick "$1" "d['tag']")\"}" >/dev/null; }
+sect() { pick "$1" "[i for i in d['sections'] if i['key'] == '$2'][0]['$3']"; }
 after() { $PY -c "import sys; a = open(sys.argv[1], encoding='utf-8').read().split('\n'); print(a[a.index(sys.argv[2]) + 1] if sys.argv[2] in a else '')" "$T/chat.args" "$1"; }
 upd_wait() { for _ in $(seq 1 50); do get /api/settings >"$T/set"; case $(pick "$T/set" "d['update']['status']") in checking|updating) sleep 0.2 ;; *) return 0 ;; esac; done; return 1; }
 write_installed() { printf '{"version":2,"plugins":{"tatty@fake-market":[{"scope":"user","version":"%s"}],"core@tims-ai-toolbox":[{"scope":"user","version":"0.1.0"}],"engineering@tims-ai-toolbox":[{"scope":"user","version":"0.1.0"}]}}' "$HAVE" >"$CLAUDE_CONFIG_DIR/plugins/installed_plugins.json"; }
@@ -314,6 +316,7 @@ code() { curl -s -o /dev/null -w '%{http_code}' "$@"; }
 
 get /api/events >"$T/ev"
 has "a fresh window greets" "$T/ev" '"title": "Tatty"'
+hasnt "the greeting is the banner alone, with no table of where things stand" "$T/ev" "Where things stand"
 [ "$(code "$U/api/status")" = 403 ] && ok "no token: 403" || bad "no token: 403"
 [ "$(code -H "X-TT-Token: wrong" "$U/api/status")" = 403 ] && ok "wrong token: 403" || bad "wrong token: 403"
 [ "$(code -H "Host: evil.example:$P" -H "X-TT-Token: $K" "$U/api/status")" = 403 ] && ok "foreign Host: 403" || bad "foreign Host: 403"
@@ -982,15 +985,18 @@ has "the parent is the root" "$T/f" "fxroot"
 [ -s "$TATTY_HOME/root" ] && ok "the root setting is Tatty's" || bad "the root setting is Tatty's"
 get /api/features >"$T/j"
 has "the toolbox is found" "$T/j" '"toolbox": true'
-pick "$T/j" "'\n'.join(f['name'] + ' ' + f['route'] + ' ' + f['phase'] for f in d['features'])" >"$T/f"
-has "Demo is building" "$T/f" "Demo full building"
-has "Draft is planning" "$T/f" "Draft full planning"
-has "Bugfix is a bug" "$T/f" "Bugfix bug debug-done"
-has "Empty is new" "$T/f" "Empty new empty"
-has "Lite is a small change" "$T/f" "Lite lite lite-brief"
+fsec() { pick "$T/j" "[x['state'] for f in d['features'] if f['name'] == '$1' for x in f['sections'] if x['key'] == '$2'][0]"; }
+pick "$T/j" "'\n'.join(f['name'] + ' ' + ' '.join(x['key'] + '=' + x['state'] for x in f['sections']) for f in d['features'])" >"$T/f"
+[ "$(fsec Demo plan) $(fsec Demo breakdown) $(fsec Demo build)" = "done done doing" ] && ok "Demo: plan and breakdown done, build under way" || bad "Demo: plan and breakdown done, build under way" "$(cat "$T/f")"
+[ "$(fsec Draft plan)" = "doing" ] && ok "Draft: plan under way" || bad "Draft: plan under way" "$(cat "$T/f")"
+[ "$(fsec Bugfix debug)" = "done" ] && ok "Bugfix: debug done" || bad "Bugfix: debug done" "$(cat "$T/f")"
+[ "$(fsec Empty explore) $(fsec Empty debug) $(fsec Empty plan) $(fsec Empty breakdown) $(fsec Empty build)" = "todo todo todo blocked blocked" ] && ok "Empty: nothing begun, the breakdown and build wait for a plan" || bad "Empty: nothing begun, the breakdown and build wait for a plan" "$(cat "$T/f")"
+[ "$(fsec Lite plan) $(fsec Lite breakdown) $(fsec Lite build)" = "done done todo" ] && ok "Lite: the brief is its plan and breakdown, the build not begun" || bad "Lite: the brief is its plan and breakdown, the build not begun" "$(cat "$T/f")"
 pick "$T/j" "[f for f in d['features'] if f['name'] == 'Demo'][0]['tasks']" >"$T/f"
 has "Demo's task counts" "$T/f" "{'done': 3, 'total': 4}"
 get "/api/feature?name=Demo" >"$T/j"
+[ "$(pick "$T/j" "sorted(set(d) & {'phase', 'route', 'stage', 'text', 'next', 'rows', 'action', 'liteFirst'})")" = "[]" ] && ok "a feature's data has none of the retired fields" || bad "a feature's data has none of the retired fields" "$(head -c 300 "$T/j")"
+[ "$(pick "$T/j" "('sections' in d, 'suggested' in d, 'route' in (d['profile'] or {}))")" = "(True, True, False)" ] && ok "it has sections and the suggested one, and its profile has no route" || bad "it has sections and the suggested one, and its profile has no route"
 pick "$T/j" "' | '.join(x['doc'] for x in d['docList'])" >"$T/f"
 has "documents in workflow order" "$T/f" "Comprehensive Tech Plan | Task Breakdown | Task Status"
 pick "$T/j" "' '.join(u['id'] + ':' + u['status'] for u in d['unitList'])" >"$T/f"
@@ -1002,20 +1008,16 @@ has "this feature's events" "$T/f" "plan.signed_off build.unit_validated"
 hasnt "not another folder's" "$T/f" "build.complete"
 pick "$T/j" "[s['ts'] for s in d['stages'] if s['stage'] == 'Sign-off'][0]" >"$T/f"
 has "signed-off stages dated from the ledger" "$T/f" "2026-10-01T09:00:00Z"
-pick "$T/j" "d['action']['kind'] + ' ' + d['action']['label'] + ' ' + str(d['action']['row']) + ' ' + str('workflowStep' in d or 'liteStep' in d)" >"$T/f"
-has "a feature under way offers Continue, on the state script's own step" "$T/f" "continue Continue 0 False"
+[ "$(pick "$T/j" "d['suggested']")" = "build" ] && ok "a feature under way suggests its build, on the state script's own step" || bad "a feature under way suggests its build, on the state script's own step" "$(pick "$T/j" "d['suggested']")"
 get "/api/feature?name=Lite" >"$T/j"
-pick "$T/j" "d['action']['kind'] + ' ' + d['rows'][d['action']['row']]['skill']" >"$T/f"
-has "a small change continues with its own next skill, not through tt-workflow-lite" "$T/f" "continue tt-execute-lite"
+pick "$T/j" "[(x['canStart'], x['next']) for x in d['sections'] if x['key'] == 'build'][0]" >"$T/f"
+has "a small change's build can start, and continues with its own next skill, not through tt-workflow-lite" "$T/f" "(True, 'tt-execute-lite')"
 has "and the state script's own sentence says where it stands" "$T/j" "lite brief written"
 get "/api/feature?name=Bugfix" >"$T/j"
-pick "$T/j" "d['action']['kind'] + ' ' + d['rows'][d['action']['row']]['skill']" >"$T/f"
-has "a bug fix continues with its own next skill too" "$T/f" "continue tt-debug-doc"
-pick "$T/j" "' '.join(r['skill'] for r in d['rows'] if r['kind'] == 'alt')" >"$T/f"
-has "the other way on stays a row, for More options" "$T/f" "tt-lite-brief"
+[ "$(pick "$T/j" "[x['state'] for x in d['sections'] if x['key'] == 'debug'][0]")" = "done" ] && ok "a bug fix has its debug section done" || bad "a bug fix has its debug section done"
+[ "$(pick "$T/j" "'rows' in d")" = "False" ] && ok "the other route is not offered as a row" || bad "the other route is not offered as a row"
 get "/api/feature?name=Empty" >"$T/j"
-pick "$T/j" "d['action']['kind'] + ' ' + ' '.join(d['action']['modes'])" >"$T/f"
-has "a new feature offers Start Workflow and Start Workflow Lite" "$T/f" "start full lite"
+[ "$(pick "$T/j" "d['suggested']")" = "explore" ] && ok "a new feature suggests Explore" || bad "a new feature suggests Explore" "$(pick "$T/j" "d['suggested']")"
 get "/api/feature?name=Draft" >"$T/j"
 pick "$T/j" "' '.join(s['stage'] + '=' + s['status'] for s in d['stages'])" >"$T/f"
 has "draft stages from the Stages table" "$T/f" "Scope & Constraints=In progress"
@@ -1128,7 +1130,7 @@ mkdir -p "$T/proj/plugins/tatty" && git -C "$T/proj" init -q -b main && : >"$T/p
 HERE=$(cd "$T/proj" && { pwd -W 2>/dev/null || pwd; })
 get "/api/feature?name=Demo" >"$T/j"
 has "no project known yet" "$T/j" '"project": null'
-[ "$(code -H "X-TT-Token: $K" -H 'Content-Type: application/json' -d '{"name":"Demo","row":0}' "$U/api/start")" = 400 ] &&
+[ "$(code -H "X-TT-Token: $K" -H 'Content-Type: application/json' -d '{"name":"Demo","section":"build"}' "$U/api/start")" = 400 ] &&
 	ok "start refused without a project" || bad "start refused without a project"
 mkdir -p "$TT_WORKFLOW_HOME"
 printf '%s\t%s\t2026-10-20\n' "$HERE" "$FX/features/Demo" >"$TT_WORKFLOW_HOME/links.tsv"
@@ -1139,7 +1141,7 @@ fi
 fi
 if section startstep; then
 echo "# starting the next step"
-post /api/start '{"name":"Demo","row":0}' >"$T/j"
+post /api/start '{"name":"Demo","section":"build"}' >"$T/j"
 has "starts" "$T/j" '"ok": true'
 has "session named feature : stage" "$T/j" '"name": "Demo : Build"'
 has "with the next command" "$T/j" '/tt-execute \"'
@@ -1147,53 +1149,56 @@ has "Tatty's own launcher" "$T/j" "Prompt: /tt-execute"
 has "the session carries its tag" "$T/j" "TATTY_SESSION="
 has "and records its questions for Tatty to ask" "$T/j" "TT_DECIDE=elsewhere"
 has "and, from a checkout, loads this plugin" "$T/j" "--plugin-dir"
+has "and says which section it is for" "$T/j" "TT_SECTION=build"
+has "and which run of it" "$T/j" "TT_SECTION_RUN="
+cp "$T/j" "$T/dj"
+[ "$(scode '{"name":"Demo","section":"build"}')" = 409 ] && ok "a section that is running can't be started again" || bad "a section that is running can't be started again"
+post /api/start '{"name":"Demo","section":"build"}' >"$T/j"
+has "the refusal names the session that is running" "$T/j" '"session"'
+endsession "$T/dj"
 mkdir -p "$CLAUDE_CONFIG_DIR/plugins"
 printf '{"version":2,"plugins":{"tatty@tims-ai-companion":[{"scope":"user","installPath":"x"}]}}' >"$CLAUDE_CONFIG_DIR/plugins/installed_plugins.json"
-post /api/start '{"name":"Demo","row":0}' >"$T/j"
+post /api/start '{"name":"Demo","section":"build"}' >"$T/j"
+has "a section whose session has ended starts again" "$T/j" '"ok": true'
 hasnt "once installed at user scope, no --plugin-dir" "$T/j" "--plugin-dir"
+endsession "$T/j"
 rm -f "$CLAUDE_CONFIG_DIR/plugins/installed_plugins.json"
 printf '{"pid":1,"name":"Demo : Build"}' >"$CLAUDE_CONFIG_DIR/sessions/1.json"
-post /api/start '{"name":"Demo","row":0}' >"$T/j"
+post /api/start '{"name":"Demo","section":"build"}' >"$T/j"
 has "a name an open session has gets a number" "$T/j" '"name": "Demo : Build (2)"'
+cp "$T/j" "$T/dj"
+endsession "$T/dj"
 rm -f "$CLAUDE_CONFIG_DIR/sessions/1.json"
-post /api/start '{"name":"Demo","row":"workflow"}' >"$T/j"
-has "handed to tt-workflow" "$T/j" '"name": "Demo : Workflow"'
-has "with the workflow's own command" "$T/j" "/tt-workflow \\\""
-post /api/start "{\"name\":\"Lite\",\"row\":\"lite\",\"project\":\"$HERE\"}" >"$T/j"
-has "a small change resumes" "$T/j" '"name": "Lite : Lite"'
-has "through tt-workflow-lite" "$T/j" '/tt-workflow-lite \"'
-post /api/start "{\"name\":\"Lite\",\"row\":\"lite\",\"hint\":\"fix <x>   thing\"}" >"$T/j"
-has "a description follows the folder, <> and all" "$T/j" "fix <x> thing"
-[ "$(code -H "X-TT-Token: $K" -H 'Content-Type: application/json' -d "{\"name\":\"Empty\",\"row\":0,\"project\":\"$HERE\"}" "$U/api/start")" = 400 ] &&
-	ok "a placeholder must be filled" || bad "a placeholder must be filled"
-post /api/start "{\"name\":\"Empty\",\"row\":0,\"project\":\"$HERE\",\"values\":{\"idea, spec or ticket\":\"a settings page\"}}" >"$T/j"
-has "an empty feature starts" "$T/j" '"name": "Empty : Start"'
-has "with the placeholder filled" "$T/j" "/tt-adversarial-plan a settings page"
-# Start Workflow and Start Workflow Lite, on a feature with nothing written yet: the person says what it is, and
-# the folder and prefix are handed over as tt-workflow and tt-workflow-lite hand them to their first skill
+for body in '{"name":"Demo","row":0}' '{"name":"Demo","row":"workflow"}' '{"name":"Lite","row":"lite"}'; do
+	[ "$(scode "$body")" = 400 ] && ok "a row body is refused: $body" || bad "a row body is refused: $body"
+	post /api/start "$body" >"$T/j"
+	has "and says there is no such step: $body" "$T/j" "no such step"
+done
+post /api/start "{\"name\":\"Empty\",\"section\":\"explore\",\"project\":\"$HERE\"}" >"$T/j"
+has "an empty feature starts its exploration with nothing to fill in" "$T/j" '"name": "Empty : Explore"'
+pick "$T/j" "d['command']" >"$T/f"
+has "with the title, folder and prefix handed to the first skill" "$T/f" "/tt-familiarise Empty. Folder: "
+has "and the prefix" "$T/f" ". Prefix: Empty."
+hasnt "with no placeholder left" "$T/f" "<"
+endsession "$T/j"
+# Explore and Debug, on a feature with nothing written yet: the folder and the prefix are handed over as the
+# toolbox's own workflow hands them to its first skill
 post /api/new-feature '{"name":"Begin Test"}' >/dev/null
-bcode() { code -H "X-TT-Token: $K" -H 'Content-Type: application/json' -d "$1" "$U/api/start"; }
-[ "$(bcode "{\"name\":\"Begin Test\",\"begin\":\"full\",\"project\":\"$HERE\"}")" = 400 ] &&
-	ok "Start Workflow needs to be told what it is" || bad "Start Workflow needs to be told what it is"
-[ "$(bcode "{\"name\":\"Begin Test\",\"begin\":\"lite\",\"idea\":\"x\",\"project\":\"$HERE\"}")" = 400 ] &&
-	ok "Start Workflow Lite needs a bug or a feature" || bad "Start Workflow Lite needs a bug or a feature"
-[ "$(bcode "{\"name\":\"Demo\",\"begin\":\"full\",\"idea\":\"x\",\"project\":\"$HERE\"}")" = 400 ] &&
-	ok "a feature already started can't be begun again" || bad "a feature already started can't be begun again"
-post /api/start "{\"name\":\"Begin Test\",\"begin\":\"full\",\"idea\":\"Add dark mode\",\"project\":\"$HERE\"}" >"$T/j"
-has "Start Workflow is named Start" "$T/j" '"name": "Begin Test : Start"'
+post /api/start "{\"name\":\"Begin Test\",\"section\":\"explore\",\"project\":\"$HERE\"}" >"$T/j"
+has "Explore is named Explore" "$T/j" '"name": "Begin Test : Explore"'
 pick "$T/j" "d['command']" >"$T/f"
-has "it hands the idea to planning" "$T/f" "/tt-adversarial-plan Add dark mode. Folder: "
-has "with the folder and the prefix" "$T/f" ". Prefix: Begin Test"
+has "it hands the feature to the exploration with the folder" "$T/f" "Folder: "
+has "and the prefix" "$T/f" ". Prefix: Begin Test"
 hasnt "and not through tt-workflow" "$T/f" "tt-workflow"
-post /api/start "{\"name\":\"Begin Test\",\"begin\":\"lite\",\"kind\":\"feature\",\"idea\":\"Tweak the title.\",\"project\":\"$HERE\"}" >"$T/j"
-has "Start Workflow Lite is named Lite" "$T/j" '"name": "Begin Test : Lite"'
+endsession "$T/j"
+post /api/start "{\"name\":\"Begin Test\",\"section\":\"debug\",\"project\":\"$HERE\"}" >"$T/j"
 pick "$T/j" "d['command']" >"$T/f"
-has "a small feature starts the lite exploration" "$T/f" "/tt-familiarise lite Tweak the title. Mode: lite. Folder: "
-has "with the prefix, once" "$T/f" ". Prefix: Begin Test."
-hasnt "and not through tt-workflow-lite" "$T/f" "tt-workflow"
-post /api/start "{\"name\":\"Begin Test\",\"begin\":\"lite\",\"kind\":\"bug\",\"idea\":\"It crashes\",\"project\":\"$HERE\"}" >"$T/j"
-pick "$T/j" "d['command']" >"$T/f"
-has "a bug starts the debugger" "$T/f" "/tt-debug It crashes. Folder: "
+has "Debug starts the debugger" "$T/f" "/tt-debug Begin Test. Folder: "
+endsession "$T/j"
+[ "$(scode '{"name":"Demo","section":"nonsense"}')" = 400 ] && ok "a bad section key is refused" || bad "a bad section key is refused"
+[ "$(scode '{"name":"Empty","section":"build"}')" = 409 ] && ok "a section that can't start yet is refused" || bad "a section that can't start yet is refused"
+post /api/start '{"name":"Empty","section":"build"}' >"$T/j"
+has "and says which section supplies what it needs" "$T/j" '"supplies": "plan"'
 get "/api/feature?name=Empty" >"$T/j"
 has "the chosen project is remembered" "$T/j" '"projectFrom": "chosen"'
 post /api/project "{\"name\":\"Draft\",\"path\":\"$HERE\"}" >"$T/j"
@@ -1202,7 +1207,7 @@ has "a project can be chosen" "$T/j" '"projectFrom": "chosen"'
 	ok "a missing project folder refused" || bad "a missing project folder refused"
 [ "$(code -H "X-TT-Token: $K" -H 'Content-Type: application/json' -d '{"name":"Demo","row":7}' "$U/api/start")" = 400 ] &&
 	ok "no such step" || bad "no such step"
-[ "$(code -H "X-TT-Token: $K" -H 'Content-Type: application/json' -d '{"name":"Nope","row":0}' "$U/api/start")" = 404 ] &&
+[ "$(code -H "X-TT-Token: $K" -H 'Content-Type: application/json' -d '{"name":"Nope","section":"build"}' "$U/api/start")" = 404 ] &&
 	ok "no such feature" || bad "start: no such feature"
 start_files=$(find "$FX/features/Demo" -print | sort | while IFS= read -r path; do
 	if [ -f "$path" ]; then cksum "$path"; else printf '%s\n' "$path"; fi
@@ -1211,7 +1216,7 @@ get "/api/feature?name=Demo" >"$T/start-before"
 start_sessions=$(pick "$T/start-before" "len(d['sessions'])")
 start_model_state=$(if [ -f "$TATTY_HOME/session-models.json" ]; then cksum "$TATTY_HOME/session-models.json"; else echo absent; fi)
 start_code=$(curl -s -o "$T/start-response" -w '%{http_code}' -H "X-TT-Token: $K" -H 'Content-Type: application/json' \
-	-d '{"name":"Demo","row":0,"model":"claude:stale"}' "$U/api/start")
+	-d '{"name":"Demo","section":"build","model":"claude:stale"}' "$U/api/start")
 [ "$start_code" = 400 ] && ok "a stale model is refused before a session starts" ||
 	bad "a stale model is refused before a session starts" "HTTP $start_code: $(head -c 300 "$T/start-response")"
 has "the blocked Start explains how to recover" "$T/start-response" "Choose another in Settings, or refresh the connections."
@@ -1243,23 +1248,26 @@ post /api/feature/delete "{\"name\":\"$N1\",\"confirm\":\"I understand\"}" >/dev
 has "from the branch the repo is on" "$T/j" '"current": "main"'
 [ "$(here_branch)" = main ] && ok "looking changes nothing" || bad "looking changes nothing"
 printf 'x' >>"$GR/a"
-post /api/start "{\"name\":\"Brand New\",\"row\":0,\"project\":\"$GRW\",\"isolate\":false,\"values\":{\"idea, spec or ticket\":\"a thing\"}}" >"$T/j"
+post /api/start "{\"name\":\"Brand New\",\"section\":\"explore\",\"project\":\"$GRW\",\"isolate\":false}" >"$T/j"
 has "the Start makes the branch" "$T/j" '"branch": "feature/Brand-New"'
 has "from the branch the repo was on" "$T/j" '"base": "main"'
 has "says a changed file came with it" "$T/j" "1 changed file(s) already in the tree came with it"
 [ "$(here_branch)" = feature/Brand-New ] && ok "the repo is on it" || bad "the repo is on it" "$(here_branch)"
+endsession "$T/j"
 git -C "$GR" checkout -q -- a
 git -C "$GR" switch -q main
-post /api/start "{\"name\":\"Brand New\",\"row\":\"workflow\",\"project\":\"$GRW\"}" >"$T/j"
+post /api/start "{\"name\":\"Brand New\",\"section\":\"explore\",\"project\":\"$GRW\"}" >"$T/j"
 has "a later Start switches back to it" "$T/j" "Switched to feature/Brand-New"
 [ "$(here_branch)" = feature/Brand-New ] && ok "the repo is on it again" || bad "the repo is on it again" "$(here_branch)"
-post /api/start "{\"name\":\"Brand New\",\"row\":\"workflow\",\"project\":\"$GRW\"}" >"$T/j"
+endsession "$T/j"
+post /api/start "{\"name\":\"Brand New\",\"section\":\"explore\",\"project\":\"$GRW\"}" >"$T/j"
 has "and when it is there already, stays" "$T/j" '"branchNote": "On feature/Brand-New."'
+endsession "$T/j"
 get "/api/feature?name=Brand%20New" >"$T/j"
 has "the feature page knows its branch" "$T/j" '"branch": "feature/Brand-New"'
 git -C "$GR" switch -q main
 post /api/new-feature '{"name":"Brand-New"}' >/dev/null
-post /api/start "{\"name\":\"Brand-New\",\"row\":0,\"project\":\"$GRW\",\"isolate\":false,\"values\":{\"idea, spec or ticket\":\"a thing\"}}" >"$T/j"
+post /api/start "{\"name\":\"Brand-New\",\"section\":\"explore\",\"project\":\"$GRW\",\"isolate\":false}" >"$T/j"
 has "a taken name gets a number" "$T/j" '"branch": "feature/Brand-New-2"'
 get "/api/branch?name=Brand%20New&project=$GRW" >"$T/j"
 has "and the Start panel warns about the other workflow in the repo" "$T/j" '"others": ["brand-new"]'
@@ -1271,8 +1279,9 @@ post /api/branch "{\"name\":\"Brand New\",\"project\":\"$GRW\",\"branch\":\"othe
 has "an existing branch can be chosen for the feature" "$T/j" '"branch": "other-work"'
 has "and the request found for the old one is forgotten" "$T/j" '"state": ""'
 git -C "$GR" switch -q main
-post /api/start "{\"name\":\"Brand New\",\"row\":\"workflow\",\"project\":\"$GRW\"}" >"$T/j"
+post /api/start "{\"name\":\"Brand New\",\"section\":\"explore\",\"project\":\"$GRW\"}" >"$T/j"
 has "the next Start switches to the chosen branch" "$T/j" "Switched to other-work"
+endsession "$T/j"
 post /api/branch "{\"name\":\"Brand New\",\"project\":\"$GRW\",\"branch\":\"feature/Brand-New\"}" >"$T/j"
 has "and it can be changed back" "$T/j" '"branch": "feature/Brand-New"'
 GR2="$T/gitrepo2"
@@ -1289,10 +1298,11 @@ has "and it is recorded as pinned" "$TATTY_HOME/branches.json" '"pinned": true'
 get "/api/branch?name=Brand%20New&project=$GRW" >"$T/j"
 has "the feature's repository is the one chosen, not the project's" "$T/j" '"branch": "elsewhere"'
 has "and it is among the repositories to pick from" "$T/j" "gitrepo2"
-post /api/start "{\"name\":\"Brand New\",\"row\":\"workflow\",\"project\":\"$GRW\"}" >"$T/j"
+post /api/start "{\"name\":\"Brand New\",\"section\":\"explore\",\"project\":\"$GRW\"}" >"$T/j"
 has "a Start switches that repository" "$T/j" "Switched to elsewhere"
 has "and gives the session the repository" "$T/j" "--add-dir"
 [ "$(git -C "$GR2" branch --show-current)" = elsewhere ] && ok "the other repository is on it" || bad "the other repository is on it"
+endsession "$T/j"
 git -C "$GR" switch -q feature/Brand-New-2
 post /api/branch "{\"name\":\"Brand New\",\"project\":\"$GRW\",\"branch\":\"feature/Brand-New\"}" >"$T/j"
 hasnt "choosing the project's own repository again unpins it" "$TATTY_HOME/branches.json" '"pinned": true'
@@ -1304,17 +1314,18 @@ git -C "$GR" switch -q feature/Brand-New-2
 mkdir -p "$T/plain"
 PLW=$(cd "$T/plain" && { pwd -W 2>/dev/null || pwd; })
 post /api/new-feature '{"name":"Plain One"}' >/dev/null
-post /api/start "{\"name\":\"Plain One\",\"row\":0,\"project\":\"$PLW\",\"values\":{\"idea, spec or ticket\":\"a thing\"}}" >"$T/j"
+post /api/start "{\"name\":\"Plain One\",\"section\":\"explore\",\"project\":\"$PLW\"}" >"$T/j"
 has "outside a git repository there is no branch, and no failure" "$T/j" '"ok": true'
 has "and it says so" "$T/j" "Not in a git repository"
-post /api/start '{"name":"Draft","row":"workflow"}' >"$T/j"
+post /api/start '{"name":"Draft","section":"plan"}' >"$T/j"
 has "a feature already under way adopts the branch the repo is on" "$T/j" '"branchNote": "Working on'
+endsession "$T/j"
 git -C "$GR" switch -q feature/Brand-New
 printf 'x' >>"$GR/a"
 git -C "$GR" $GITID commit -q -am other-work
 git -C "$GR" switch -q main
 printf 'conflict' >"$GR/a"
-post /api/start "{\"name\":\"Brand New\",\"row\":\"workflow\",\"project\":\"$GRW\"}" >"$T/j"
+post /api/start "{\"name\":\"Brand New\",\"section\":\"explore\",\"project\":\"$GRW\"}" >"$T/j"
 has "a switch git refuses is an error, and nothing starts" "$T/j" "Couldn't switch"
 git -C "$GR" checkout -q -- a
 git -C "$GR" switch -q main
@@ -1325,7 +1336,7 @@ has "a bad prefix goes back to the default" "$T/j" '"branchPrefix": "feature/"'
 post /api/new-feature '{"name":"Zed"}' >/dev/null
 post /api/settings '{"branchPrefix":"work/"}' >/dev/null
 git -C "$GR" switch -q main
-post /api/start "{\"name\":\"Zed\",\"row\":0,\"project\":\"$GRW\",\"values\":{\"idea, spec or ticket\":\"a thing\"}}" >"$T/j"
+post /api/start "{\"name\":\"Zed\",\"section\":\"explore\",\"project\":\"$GRW\"}" >"$T/j"
 has "new branches take the prefix" "$T/j" '"branch": "work/Zed"'
 post /api/settings '{"branchPrefix":"feature/"}' >/dev/null
 
@@ -1343,7 +1354,7 @@ printf 'dirty' >>"$WR/a"
 post /api/new-feature '{"name":"Wt One"}' >/dev/null
 get "/api/branch?name=Wt%20One&project=$WRW" >"$T/j"
 has "a repo with no pool says so" "$T/j" '"noPool": true'
-post /api/start "{\"name\":\"Wt One\",\"row\":0,\"project\":\"$WRW\",\"isolate\":true,\"values\":{\"idea, spec or ticket\":\"a thing\"}}" >"$T/j"
+post /api/start "{\"name\":\"Wt One\",\"section\":\"explore\",\"project\":\"$WRW\",\"isolate\":true}" >"$T/j"
 has "Own worktree with no pool is refused" "$T/j" "only the pool makes worktrees"
 [ ! -d "$WR.worktrees" ] && ok "and no worktree is made" || bad "and no worktree is made"
 (cd "$WR" && bash "$POOLSH" init --size 3 >/dev/null 2>&1)
@@ -1351,7 +1362,7 @@ get "/api/branch?name=Wt%20One&project=$WRW" >"$T/j"
 has "with a pool Own worktree is offered" "$T/j" '"canIsolate": true'
 has "and the slots are counted" "$T/j" '"free": 3'
 hasnt "and it no longer says no pool" "$T/j" '"noPool": true'
-post /api/start "{\"name\":\"Wt One\",\"row\":0,\"project\":\"$WRW\",\"isolate\":true,\"values\":{\"idea, spec or ticket\":\"a thing\"}}" >"$T/j"
+post /api/start "{\"name\":\"Wt One\",\"section\":\"explore\",\"project\":\"$WRW\",\"isolate\":true}" >"$T/j"
 has "the Start makes the branch" "$T/j" '"branch": "feature/Wt-One"'
 has "from the branch the repo was on" "$T/j" '"base": "scratch"'
 has "in a slot of the pool" "$T/j" 'wtrepo.pool/slot-1"'
@@ -1360,17 +1371,19 @@ has "and the session runs there" "$T/j" 'wtrepo.pool/slot-1 && TATTY_SESSION'
 [ -n "$(git -C "$WR" status --porcelain)" ] && ok "and keeps its uncommitted files" || bad "and keeps its uncommitted files"
 [ "$(git -C "$WR.pool/slot-1" branch --show-current)" = feature/Wt-One ] && ok "the slot is on the branch" || bad "the slot is on the branch"
 has "the record keeps the worktree" "$TATTY_HOME/branches.json" '"worktree"'
+endsession "$T/j"
 get "/api/branch?name=Wt%20One&project=$WRW" >"$T/j"
 has "the Start panel then says it is isolated" "$T/j" '"isolated": true'
 post /api/new-feature '{"name":"Wt Two"}' >/dev/null
-post /api/start "{\"name\":\"Wt Two\",\"row\":0,\"project\":\"$WRW\",\"isolate\":true,\"values\":{\"idea, spec or ticket\":\"a thing\"}}" >"$T/j"
+post /api/start "{\"name\":\"Wt Two\",\"section\":\"explore\",\"project\":\"$WRW\",\"isolate\":true}" >"$T/j"
 has "a second feature gets a slot of its own" "$T/j" 'wtrepo.pool/slot-2"'
 [ "$(git -C "$WR.pool/slot-1" branch --show-current)" = feature/Wt-One ] && ok "the first is not disturbed" || bad "the first is not disturbed"
-post /api/start "{\"name\":\"Wt One\",\"row\":\"workflow\",\"project\":\"$WRW\"}" >"$T/j"
+post /api/start "{\"name\":\"Wt One\",\"section\":\"explore\",\"project\":\"$WRW\"}" >"$T/j"
 has "a later Start finds the worktree again" "$T/j" '"branchNote": "On feature/Wt-One in '
+endsession "$T/j"
 # a slot whose folder is gone is not made again by a Start: the Worktrees page's Validate mends it
 mv "$WR.pool/slot-1" "$T/slot-1-away"
-post /api/start "{\"name\":\"Wt One\",\"row\":\"workflow\",\"project\":\"$WRW\"}" >"$T/j"
+post /api/start "{\"name\":\"Wt One\",\"section\":\"explore\",\"project\":\"$WRW\"}" >"$T/j"
 has "a missing slot is not made again by a Start" "$T/j" "press Validate"
 [ ! -d "$WR.pool/slot-1" ] && ok "and nothing is made in its place" || bad "and nothing is made in its place"
 mv "$T/slot-1-away" "$WR.pool/slot-1"
@@ -1380,10 +1393,10 @@ post /api/new-feature '{"name":"Wt Held"}' >/dev/null
 post /api/branch "{\"name\":\"Wt Held\",\"project\":\"$WRW\",\"branch\":\"main\"}" >/dev/null
 get "/api/branch?name=Wt%20Held&project=$WRW" >"$T/j"
 has "a feature on a shared branch is offered a worktree" "$T/j" '"protected": true'
-post /api/start "{\"name\":\"Wt Held\",\"row\":\"workflow\",\"project\":\"$WRW\"}" >"$T/j"
+post /api/start "{\"name\":\"Wt Held\",\"section\":\"explore\",\"project\":\"$WRW\"}" >"$T/j"
 has "without one, the refusal names where main is" "$T/j" "is checked out in"
 hasnt "and nothing starts" "$T/j" '"ok": true'
-post /api/start "{\"name\":\"Wt Held\",\"row\":\"workflow\",\"project\":\"$WRW\",\"isolate\":true}" >"$T/j"
+post /api/start "{\"name\":\"Wt Held\",\"section\":\"explore\",\"project\":\"$WRW\",\"isolate\":true}" >"$T/j"
 has "with Own worktree it starts" "$T/j" '"ok": true'
 has "on a branch of its own" "$T/j" '"branch": "feature/Wt-Held"'
 has "from the shared branch" "$T/j" '"base": "main"'
@@ -1392,12 +1405,12 @@ has "from the shared branch" "$T/j" '"base": "main"'
 git -C "$WR" worktree add -q -b hand-made "$T/handwt"
 post /api/new-feature '{"name":"Wt Hand"}' >/dev/null
 post /api/branch "{\"name\":\"Wt Hand\",\"project\":\"$WRW\",\"branch\":\"hand-made\"}" >/dev/null
-post /api/start "{\"name\":\"Wt Hand\",\"row\":\"workflow\",\"project\":\"$WRW\"}" >"$T/j"
+post /api/start "{\"name\":\"Wt Hand\",\"section\":\"explore\",\"project\":\"$WRW\"}" >"$T/j"
 has "a branch another worktree holds is used" "$T/j" "where hand-made is checked out"
 has "and the session runs there" "$T/j" 'handwt && TATTY_SESSION'
 # a worktree is opt-in: without it the branch is made in the repo's own checkout
 post /api/new-feature '{"name":"Wt Plain"}' >/dev/null
-post /api/start "{\"name\":\"Wt Plain\",\"row\":0,\"project\":\"$WRW\",\"values\":{\"idea, spec or ticket\":\"a thing\"}}" >"$T/j"
+post /api/start "{\"name\":\"Wt Plain\",\"section\":\"explore\",\"project\":\"$WRW\"}" >"$T/j"
 has "by default the branch is made in the repo's own checkout" "$T/j" '"branchNote": "Made feature/Wt-Plain from scratch.'
 hasnt "with no worktree" "$T/j" 'wtrepo.pool/slot-4'
 [ "$(git -C "$WR" branch --show-current)" = feature/Wt-Plain ] && ok "the repo is on it" || bad "the repo is on it"
@@ -1454,23 +1467,24 @@ done
 git -C "$GR" switch -q main
 post /api/project "{\"name\":\"Shipped\",\"path\":\"$GRW\"}" >/dev/null
 get "/api/feature?name=Shipped" >"$T/j"
-has "the toolbox says the build is complete" "$T/j" '"phase": "complete"'
-has "Tatty adds the Review step after it" "$T/j" '"skill": "tatty:review"'
-hasnt "in place of the toolbox's own review row" "$T/j" '"skill": "tt-branch-review"'
+[ "$(sect "$T/j" build state)" = done ] && ok "the build is done" || bad "the build is done" "$(sect "$T/j" build state)"
+[ "$(sect "$T/j" review state)" != blocked ] && ok "the review is there to start after it" || bad "the review is there to start after it" "$(sect "$T/j" review state)"
+[ "$(pick "$T/j" "(lambda m: (m['state'], m['supplies']))([i for i in d['sections'] if i['key'] == 'merge'][0])")" = "('blocked', 'review')" ] && ok "the merge waits for the review" || bad "the merge waits for the review" "$(sect "$T/j" merge state)"
 bash "$root/plugins/tatty/scripts/suggestions.sh" init "$SH/Shipped - Review Suggestions.md" --branch feature/Brand-New --base main --head 1 >/dev/null
 bash "$root/plugins/tatty/scripts/suggestions.sh" done "$SH/Shipped - Review Suggestions.md" >/dev/null
 get "/api/feature?name=Shipped" >"$T/j"
-has "a finished review leads to the merge phase" "$T/j" '"skill": "tatty:merge"'
-has "named for the stage" "$T/j" '"stage": "Merge"'
-IDX=$(pick "$T/j" "[i for i, r in enumerate(d['rows']) if r['phase'] == 'merge'][0]")
+[ "$(sect "$T/j" review state)" = done ] && ok "a finished review is done" || bad "a finished review is done" "$(sect "$T/j" review state)"
+[ "$(sect "$T/j" merge canStart)" = True ] && ok "and leads to the merge" || bad "and leads to the merge" "$(sect "$T/j" merge canStart)"
+[ "$(sect "$T/j" merge label)" = Merge ] && ok "named for the section" || bad "named for the section"
 [ "$(code -H "X-TT-Token: $K" -H 'Content-Type: application/json' -d '{"name":"Shipped","action":"check"}' "$U/api/merge")" = 409 ] && ok "no branch yet: nothing to check" || bad "no branch yet: nothing to check"
 git -C "$GR" switch -q feature/Brand-New
-post /api/start "{\"name\":\"Shipped\",\"row\":$IDX}" >"$T/j"
+post /api/start '{"name":"Shipped","section":"merge"}' >"$T/j"
 has "the merge session starts" "$T/j" '"name": "Shipped : Merge"'
 has "with the merge skill" "$T/j" "Prompt: /tatty:merge"
 has "the context after it" "$T/j" "Context from Tatty:"
 has "naming the branch" "$T/j" "Branch: feature/Brand-New"
 hasnt "no placeholder to fill" "$T/j" "say what goes in"
+endsession "$T/j"
 # glab stands in for the host: it answers with what $T/glab-answer holds
 printf '#!/usr/bin/env bash\necho "$*" >>"%s/glab.log"\ncat "%s/glab-answer"\n' "$T" "$T" >"$T/glab.sh"
 echo '[]' >"$T/glab-answer"
@@ -1493,7 +1507,7 @@ has "a merged request is found" "$T/j" '"state": "merged"'
 get /api/events >"$T/ev"
 has "and celebrated" "$T/ev" '"event": "merge.merged"'
 get "/api/feature?name=Shipped" >"$T/j"
-hasnt "merged: no merge step left" "$T/j" '"skill": "tatty:merge"'
+[ "$(pick "$T/j" "(lambda m: (m['state'], m['suggested']))([i for i in d['sections'] if i['key'] == 'merge'][0])")" = "('done', False)" ] && ok "merged: the merge is done and no longer suggested" || bad "merged: the merge is done and no longer suggested" "$(sect "$T/j" merge state)"
 echo '[{"web_url":"https://git.example/mr/7","iid":7,"state":"opened"}]' >"$T/glab-answer"
 post /api/merge '{"name":"Shipped","action":"check","force":true}' >"$T/j"
 has "never back from merged" "$T/j" '"state": "merged"'
@@ -1509,18 +1523,18 @@ for n in Skippy Lefty; do
 	post /api/project "{\"name\":\"$n\",\"path\":\"$GRW\"}" >/dev/null
 done
 get "/api/feature?name=Skippy" >"$T/j"
-has "a finished build with no review offers the review" "$T/j" '"skill": "tatty:review"'
+[ "$(sect "$T/j" review canStart)" = True ] && ok "a finished build with no review offers the review" || bad "a finished build with no review offers the review"
 [ "$(pick "$T/j" "d['review']['phase']")" = review ] && ok "the review step is where it stands" || bad "the review step is where it stands"
 post /api/skip '{"name":"Skippy","step":"review"}' >"$T/j"
 has "Skip review is recorded" "$T/j" '"step": "review"'
 get "/api/feature?name=Skippy" >"$T/j"
-has "skipped, the feature goes on to the merge step" "$T/j" '"skill": "tatty:merge"'
-hasnt "and the review row is gone" "$T/j" '"skill": "tatty:review"'
+[ "$(pick "$T/j" "(lambda r: (r['state'], r['skipped']))([i for i in d['sections'] if i['key'] == 'review'][0])")" = "('skipped', 'legacy')" ] && ok "skipped, the review reads as skipped" || bad "skipped, the review reads as skipped" "$(sect "$T/j" review state)"
+[ "$(sect "$T/j" merge canStart)" = True ] && ok "and the feature goes on to the merge step" || bad "and the feature goes on to the merge step"
 [ "$(pick "$T/j" "d['review']['phase'] + ' ' + str(d['review'].get('skipped'))")" = "merge ['review']" ] && ok "the tracker's review phase says merge, skipped" || bad "the tracker's review phase says merge, skipped" "$(pick "$T/j" "d['review']")"
 mkdir -p "$FX/features/Lefty/.tt"; printf 'review\toff\n' >"$FX/features/Lefty/.tt/workflow-stages.tsv"
 get "/api/feature?name=Lefty" >"$T/j"
-has "a workflow with Review left out goes straight to the merge step" "$T/j" '"skill": "tatty:merge"'
-hasnt "with no review row" "$T/j" '"skill": "tatty:review"'
+[ "$(sect "$T/j" merge canStart)" = True ] && ok "a workflow with Review left out goes straight to the merge step" || bad "a workflow with Review left out goes straight to the merge step"
+[ "$(pick "$T/j" "(lambda r: (r['state'], r['skipped']))([i for i in d['sections'] if i['key'] == 'review'][0])")" = "('skipped', 'profile')" ] && ok "with the review skipped by the profile" || bad "with the review skipped by the profile" "$(sect "$T/j" review state)"
 post /api/merge/skill '{"skill":"open-it"}' >/dev/null
 get "/api/feature?name=Lefty" >"$T/j"
 [ "$(pick "$T/j" "d['merge']['skill']")" = "open-it" ] && ok "the page is told which skill opens the request" || bad "the page is told which skill opens the request"
@@ -1529,7 +1543,7 @@ post /api/skip '{"name":"Lefty","step":"merge"}' >"$T/j"
 has "Skip merge is recorded" "$T/j" '"step": "merge"'
 get "/api/feature?name=Lefty" >"$T/j"
 [ "$(pick "$T/j" "(d['merge']['state'], d['merge']['skipped'])")" = "('merged', True)" ] && ok "a skipped merge finishes the feature, marked as skipped" || bad "a skipped merge finishes the feature, marked as skipped" "$(pick "$T/j" "d['merge']")"
-hasnt "and there is no merge step left" "$T/j" '"skill": "tatty:merge"'
+[ "$(pick "$T/j" "(lambda m: (m['state'], m['skipped'], m['canStart']))([i for i in d['sections'] if i['key'] == 'merge'][0])")" = "('skipped', 'legacy', False)" ] && ok "and no merge is offered" || bad "and no merge is offered" "$(sect "$T/j" merge state)"
 get /api/events >"$T/ev"
 hasnt "and no merge is celebrated for it" "$T/ev" '"qualifier": "Lefty"'
 # the skill that opens the request is the person's choice for the project
@@ -1539,16 +1553,19 @@ get "/api/merge/skill?name=Skippy" >"$T/j"
 [ "$(pick "$T/j" "repr(d['skill'])")" = "''" ] && ok "no skill is chosen at first (Auto)" || bad "no skill is chosen at first"
 has "the project's own skills are listed" "$T/j" '"name": "open-it"'
 has "with what they say they do" "$T/j" 'the way this team does'
-get "/api/feature?name=Skippy" >"$T/j"
+post /api/start '{"name":"Skippy","section":"merge"}' >"$T/j"
 hasnt "Auto names no skill to the merge session" "$T/j" "Request skill:"
+endsession "$T/j"
 [ "$(code -H "X-TT-Token: $K" -H 'Content-Type: application/json' -d '{"skill":"a b; rm -rf"}' "$U/api/merge/skill")" = 400 ] && ok "a skill's name has no spaces or shell characters" || bad "a skill's name is checked"
 post /api/merge/skill '{"skill":"open-it"}' >"$T/j"
 has "a chosen skill is kept" "$T/j" '"skill": "open-it"'
-get "/api/feature?name=Skippy" >"$T/j"
+post /api/start '{"name":"Skippy","section":"merge"}' >"$T/j"
 has "and named to the merge session" "$T/j" "Request skill: open-it"
+endsession "$T/j"
 post /api/merge/skill '{"skill":""}' >/dev/null
-get "/api/feature?name=Skippy" >"$T/j"
+post /api/start '{"name":"Skippy","section":"merge"}' >"$T/j"
 hasnt "back to Auto: not named" "$T/j" "Request skill:"
+endsession "$T/j"
 grep -q "Request skill" "$root/plugins/tatty/skills/merge/SKILL.md" && ok "the merge skill knows the chosen skill" || bad "the merge skill knows the chosen skill"
 [ -f "$root/plugins/tatty/skills/merge/SKILL.md" ] && ok "the merge skill is in the plugin" || bad "the merge skill is in the plugin"
 head -n 2 "$root/plugins/tatty/skills/merge/SKILL.md" | tail -n 1 | grep -q '^name: merge' && ok "named merge" || bad "named merge"
@@ -1563,8 +1580,7 @@ for f in "Comprehensive Tech Plan" "Task Breakdown" "Task Status"; do
 done
 post /api/project "{\"name\":\"Reviewing\",\"path\":\"$GRW\"}" >/dev/null
 get "/api/feature?name=Reviewing" >"$T/j"
-has "Tatty's Review step is offered once the build is complete" "$T/j" '"skill": "tatty:review"'
-RV=$(pick "$T/j" "[i for i, r in enumerate(d['rows']) if r.get('skill') == 'tatty:review'][0]")
+[ "$(sect "$T/j" review canStart)" = True ] && ok "Tatty's Review step is offered once the build is complete" || bad "Tatty's Review step is offered once the build is complete" "$(sect "$T/j" review state)"
 OR="$T/otherrepo"
 mkdir -p "$OR" && git -C "$OR" init -q -b main && : >"$OR/b" && git -C "$OR" add -A && git -C "$OR" $GITID commit -q -m first && git -C "$OR" branch feature/other
 ORW=$(cd "$OR" && { pwd -W 2>/dev/null || pwd; })
@@ -1576,7 +1592,7 @@ get "/api/review?name=Reviewing&repo=$T" >"$T/j"
 has "a folder that isn't a repo is said not to be" "$T/j" "isn't in a git repository"
 [ "$(code -H "X-TT-Token: $K" "$U/api/review?name=Nope")" = 404 ] && ok "no such feature" || bad "no such feature"
 cp "$TATTY_HOME/branches.json" "$T/branches.before"
-post /api/start "{\"name\":\"Reviewing\",\"row\":$RV,\"review\":{\"repo\":\"$ORW\",\"branch\":\"feature/other\",\"against\":\"main\"}}" >"$T/j"
+post /api/start "{\"name\":\"Reviewing\",\"section\":\"review\",\"review\":{\"repo\":\"$ORW\",\"branch\":\"feature/other\",\"against\":\"main\"}}" >"$T/j"
 has "the review session starts" "$T/j" "Prompt: /tatty:review"
 has "with the branch" "$T/j" "Branch: feature/other"
 has "and the base" "$T/j" "Against: main"
@@ -1584,20 +1600,23 @@ has "and the document it writes" "$T/j" "Document: "
 has "and the script that writes it" "$T/j" "suggestions.sh"
 has "in the other repo" "$T/j" "otherrepo"
 hasnt "the toolbox's placeholder is never sent" "$T/j" "[branch]"
+endsession "$T/j"
 get "/api/feature?name=Reviewing" >"$T/j"
 has "the feature keeps its own project" "$T/j" "gitrepo"
 hasnt "which is not changed" "$TATTY_HOME/projects.tsv" "otherrepo"
 cmp -s "$TATTY_HOME/branches.json" "$T/branches.before" && ok "and its branch record" || bad "and its branch record"
 [ "$(git -C "$OR" branch --show-current)" = main ] && ok "a review switches nothing" || bad "a review switches nothing"
-post /api/start "{\"name\":\"Reviewing\",\"row\":$RV,\"review\":{\"repo\":\"$ORW\"}}" >"$T/j"
+post /api/start "{\"name\":\"Reviewing\",\"section\":\"review\",\"review\":{\"repo\":\"$ORW\"}}" >"$T/j"
 has "no branch: the one checked out" "$T/j" "Branch: (the branch that is checked out)"
 hasnt "and no placeholder" "$T/j" "[branch]"
 hasnt "nor a base" "$T/j" "Against:"
-post /api/start "{\"name\":\"Reviewing\",\"row\":$RV}" >"$T/j"
+endsession "$T/j"
+post /api/start '{"name":"Reviewing","section":"review"}' >"$T/j"
 hasnt "started without the panel, the placeholder still isn't sent" "$T/j" "[branch]"
-[ "$(code -H "X-TT-Token: $K" -H 'Content-Type: application/json' -d "{\"name\":\"Reviewing\",\"row\":$RV,\"review\":{\"repo\":\"$ORW\",\"branch\":\"a b\"}}" "$U/api/start")" = 400 ] && ok "a branch with a space is refused" || bad "a branch with a space is refused"
-[ "$(code -H "X-TT-Token: $K" -H 'Content-Type: application/json' -d "{\"name\":\"Reviewing\",\"row\":$RV,\"review\":{\"repo\":\"$T\"}}" "$U/api/start")" = 400 ] && ok "a folder that isn't a repo is refused" || bad "a folder that isn't a repo is refused"
-[ "$(code -H "X-TT-Token: $K" -H 'Content-Type: application/json' -d "{\"name\":\"Reviewing\",\"row\":$RV,\"review\":{\"repo\":\"$T/nowhere\"}}" "$U/api/start")" = 400 ] && ok "a folder that isn't there is refused" || bad "a folder that isn't there is refused"
+endsession "$T/j"
+[ "$(code -H "X-TT-Token: $K" -H 'Content-Type: application/json' -d "{\"name\":\"Reviewing\",\"section\":\"review\",\"review\":{\"repo\":\"$ORW\",\"branch\":\"a b\"}}" "$U/api/start")" = 400 ] && ok "a branch with a space is refused" || bad "a branch with a space is refused"
+[ "$(code -H "X-TT-Token: $K" -H 'Content-Type: application/json' -d "{\"name\":\"Reviewing\",\"section\":\"review\",\"review\":{\"repo\":\"$T\"}}" "$U/api/start")" = 400 ] && ok "a folder that isn't a repo is refused" || bad "a folder that isn't a repo is refused"
+[ "$(code -H "X-TT-Token: $K" -H 'Content-Type: application/json' -d "{\"name\":\"Reviewing\",\"section\":\"review\",\"review\":{\"repo\":\"$T/nowhere\"}}" "$U/api/start")" = 400 ] && ok "a folder that isn't there is refused" || bad "a folder that isn't there is refused"
 
 fi
 if section commit; then
@@ -1736,8 +1755,12 @@ $PY -c "import json,os,sys; p=sys.argv[1]+'/branches.json'; d=json.load(open(p))
 mkdir -p "$GR/src"; printf s >"$GR/src/store.txt"; printf o >"$GR/other.txt"
 upost() { curl -s -o "$T/ug" -w '%{http_code}' -H "X-TT-Token: $K" -H 'Content-Type: application/json' -d "$2" "$U/api/$1"; }
 get "/api/feature?name=Gate%20Demo" >"$T/j"
+[ "$(pick "$T/j" "d['unitGate']")" = None ] && ok "no break until the Build session has finished" || bad "no break until the Build session has finished"
+mkdir -p "$GD/.tt"; printf '1	build	r1	tt-execute
+' >"$GD/.tt/section-finished.tsv"
+$PY -c "import json,os,sys; p=sys.argv[1]+'/section-runs.json'; d=json.load(open(p)) if os.path.exists(p) else {}; d['gate demo']={'build':['r1']}; json.dump(d,open(p,'w'))" "$TATTY_HOME"
+get "/api/feature?name=Gate%20Demo" >"$T/j"
 [ "$(pick "$T/j" "d['unitGate']['unit'] + ' ' + d['unitGate']['next']")" = "WU1 WU2" ] && ok "a Done unit with one still to start is a break" || bad "a Done unit with one still to start is a break" "$(head -c 400 "$T/j")"
-[ "$(pick "$T/j" "d['action']['kind']")" = unitgate ] && ok "and the page's first action says so" || bad "and the page's first action says so"
 gate_status "In Progress" "Not Started"; get "/api/feature?name=Gate%20Demo" >"$T/j"
 [ "$(pick "$T/j" "d['unitGate']")" = None ] && ok "no break while the first unit is not yet Done" || bad "no break while the first unit is not yet Done"
 gate_status Done "In Progress"; get "/api/feature?name=Gate%20Demo" >"$T/j"
@@ -1759,10 +1782,13 @@ if [ "$TOOLBOX" = 1 ]; then
 	post /api/project "{\"name\":\"Gate Demo\",\"path\":\"$GRW\"}" >/dev/null
 	[ "$(upost unit-continue '{"name":"Gate Demo"}')" = 200 ] && ok "Continue opens a new session" || bad "Continue opens a new session" "$(cat "$T/ug")"
 	has "which was started" "$T/ug" '"ok": true'
+	has "as a Build session" "$T/ug" '"name": "Gate Demo : Build"'
+	has "that runs the build skill" "$T/ug" "Prompt: /tt-execute"
+	has "and says which section it is for" "$T/ug" "TT_SECTION=build"
 	get "/api/feature?name=Gate%20Demo" >"$T/j"
 	[ "$(pick "$T/j" "d['unitGate']")" = None ] && ok "and the break is over" || bad "and the break is over"
 else
-	echo "skip  no toolbox: Continue needs the workflow's next step"
+	echo "skip  no toolbox: starting a section needs the toolbox's skill table"
 fi
 gate_status Done "In Progress"
 [ "$(upost unit-commit '{"name":"Gate Demo"}')" = 409 ] && ok "no break, no commit" || bad "no break, no commit"
@@ -2327,10 +2353,8 @@ for f in "Comprehensive Tech Plan" "Task Breakdown" "Task Status"; do
 done
 rpost() { curl -s -o "$T/rv" -w '%{http_code}' -H "X-TT-Token: $K" -H 'Content-Type: application/json' -d "$2" "$U/api/review/$1"; }
 get "/api/feature?name=Commit%20Demo" >"$T/j"
-has "after the build: the Review step" "$T/j" '"skill": "tatty:review"'
-has "named for the step" "$T/j" '"stage": "Review"'
-hasnt "the toolbox's own review row is hidden" "$T/j" '"skill": "tt-branch-review"'
-hasnt "and there is no merge row yet" "$T/j" '"skill": "tatty:merge"'
+[ "$(pick "$T/j" "(lambda r: (r['state'] != 'blocked', r['canStart']))([i for i in d['sections'] if i['key'] == 'review'][0])")" = "(True, True)" ] && ok "after the build: the Review step can start" || bad "after the build: the Review step can start" "$(sect "$T/j" review state)"
+[ "$(sect "$T/j" merge state)" = blocked ] && ok "and the merge is not yet open" || bad "and the merge is not yet open" "$(sect "$T/j" merge state)"
 has "the page is told where the step stands" "$T/j" '"review": {"phase": "review"}'
 [ "$(rpost done '{"name":"Commit Demo"}')" = 409 ] && ok "a review that isn't applied can't be marked done" || bad "a review that isn't applied can't be marked done"
 [ "$(code -H "X-TT-Token: $K" "$U/api/review/suggestions?name=Commit%20Demo")" = 404 ] && ok "no suggestions yet: a 404" || bad "no suggestions yet: a 404"
@@ -2350,10 +2374,11 @@ finding: The helper's name is vague.
 option: A | Rename | Use a clearer name | recommended
 EOF
 get "/api/feature?name=Commit%20Demo" >"$T/j"
-has "suggestions to decide: a link to the page" "$T/j" '"link": "#feature/Commit%20Demo/review"'
-has "the step says how many" "$T/j" "2 suggestions for you to decide on (0 decided)"
-has "the feature carries the step's state" "$T/j" '"phase": "decide"'
+[ "$(pick "$T/j" "d['review']['phase']")" = decide ] && ok "suggestions to decide: the feature carries the step's state" || bad "suggestions to decide: the feature carries the step's state" "$(pick "$T/j" "d['review']")"
+[ "$(rpost apply '{"name":"Commit Demo"}')" = 409 ] && ok "changes can't be made while suggestions are undecided" || bad "changes can't be made while suggestions are undecided"
+has "and it says nothing is waiting" "$T/rv" "There is nothing waiting to be applied"
 get "/api/review/suggestions?name=Commit%20Demo" >"$T/j"
+[ "$(pick "$T/j" "(d['counts']['total'], d['counts']['decided'])")" = "(2, 0)" ] && ok "the step says how many, none decided" || bad "the step says how many, none decided" "$(pick "$T/j" "d['counts']")"
 [ "$(pick "$T/j" "(d['counts']['total'], [o['key'] for o in d['items'][0]['options']])")" = "(2, ['A', 'B'])" ] && ok "the page gets the suggestions with their options" || bad "the page gets the suggestions with their options" "$(head -c 300 "$T/j")"
 [ "$(rpost decide '{"name":"Commit Demo","id":"RS01","choice":"Z"}')" = 409 ] && ok "an option that isn't there is refused" || bad "an option that isn't there is refused"
 [ "$(rpost decide '{"name":"Commit Demo","id":"RS01","choice":"other"}')" = 409 ] && ok "'other' needs words" || bad "'other' needs words"
@@ -2369,14 +2394,14 @@ has "in the reviewed repo" "$T/rv" "commitrepo"
 [ "$(rpost apply '{"name":"Commit Demo"}')" = 409 ] && ok "it isn't started twice" || bad "it isn't started twice"
 [ "$(rpost decide '{"name":"Commit Demo","id":"RS01","choice":"B"}')" = 200 ] && ok "a decision can still be changed before the changes are made" || bad "a decision can still be changed before the changes are made"
 get "/api/feature?name=Commit%20Demo" >"$T/j"
-has "the step waits for the changes" "$T/j" '"phase": "apply"'
-has "its row is the apply skill" "$T/j" '"skill": "tatty:apply-review"'
+[ "$(pick "$T/j" "d['review']['phase']")" = apply ] && ok "the step waits for the changes" || bad "the step waits for the changes" "$(pick "$T/j" "d['review']")"
 bash "$SUG" result "$DOC" RS01 applied "guarded the widget" >/dev/null
 bash "$SUG" result "$DOC" RS02 skipped "left, by choice" >/dev/null
 bash "$SUG" finish "$DOC" >/dev/null
 get "/api/feature?name=Commit%20Demo" >"$T/j"
-has "then the commit: a link to the Commit page" "$T/j" '"link": "#feature/Commit%20Demo/commit"'
-has "with what became of the suggestions" "$T/j" "1 applied, 1 skipped, 0 blocked"
+[ "$(pick "$T/j" "d['review']['phase']")" = commit ] && ok "then the commit" || bad "then the commit" "$(pick "$T/j" "d['review']")"
+get "/api/review/suggestions?name=Commit%20Demo" >"$T/j"
+[ "$(pick "$T/j" "(d['counts']['applied'], d['counts']['skipped'], d['counts']['blocked'])")" = "(1, 1, 0)" ] && ok "with what became of the suggestions: 1 applied, 1 skipped, 0 blocked" || bad "with what became of the suggestions" "$(pick "$T/j" "d['counts']")"
 [ "$(rpost decide '{"name":"Commit Demo","id":"RS01","choice":"A"}')" = 409 ] && ok "a decision can't change once the changes are made" || bad "a decision can't change once the changes are made"
 printf 'applied' >"$CR/applied.txt"
 get "/api/commit?name=Commit%20Demo" >"$T/j"
@@ -2386,9 +2411,8 @@ has "listing what was applied" "$T/j" "Guard the widget"
 [ "$(cpost '{"name":"Commit Demo","files":["applied.txt"],"message":"fix: address review suggestions"}')" = 200 ] && ok "committed" || bad "committed" "$(cat "$T/fc")"
 has "which finishes the review" "$T/fc" '"reviewDone": true'
 get "/api/feature?name=Commit%20Demo" >"$T/j"
-has "the merge phase follows" "$T/j" '"skill": "tatty:merge"'
-has "the review is done" "$T/j" '"status": "Done"'
-hasnt "no review row is left" "$T/j" '"skill": "tatty:review"'
+[ "$(sect "$T/j" merge canStart)" = True ] && ok "the merge follows" || bad "the merge follows" "$(sect "$T/j" merge state)"
+[ "$(sect "$T/j" review state)" = done ] && ok "the review is done" || bad "the review is done" "$(sect "$T/j" review state)"
 for s in review apply-review; do
 	head -n 2 "$root/plugins/tatty/skills/$s/SKILL.md" | tail -n 1 | grep -q "^name: $s" && ok "the $s skill is in the plugin" || bad "the $s skill is in the plugin"
 done
@@ -2397,14 +2421,14 @@ BF="$FX/features/Broken"; mkdir -p "$BF"
 for f in "Comprehensive Tech Plan" "Task Breakdown" "Task Status"; do sed 's/Demo/Broken/g; s/^- State: .*/- State: Complete/' "$FX/features/Demo/Demo - $f.md" >"$BF/Broken - $f.md"; done
 printf 'not a review document' >"$BF/Broken - Review Suggestions.md"
 get "/api/feature?name=Broken" >"$T/j"
-has "a broken document is a warning row" "$T/j" '"phase": "review-broken"'
-has "and the page is told" "$T/j" '"phase": "broken"'
+[ "$(pick "$T/j" "d['review']['phase']")" = broken ] && ok "a broken document is said to be broken" || bad "a broken document is said to be broken" "$(pick "$T/j" "d['review']")"
+[ "$(sect "$T/j" review state)" = doing ] && ok "and the review section is held where it was" || bad "and the review section is held where it was" "$(sect "$T/j" review state)"
 rm -rf "$BF"
 
 fi
 if section live; then
 echo "# a started session, live"
-post /api/start '{"name":"Demo","row":0}' >"$T/j"
+post /api/start '{"name":"Demo","section":"build"}' >"$T/j"
 TAG=$(pick "$T/j" "d['tag']")
 case $TAG in s-*) ok "the session has a tag" ;; *) bad "the session has a tag" "$(cat "$T/j")" ;; esac
 get "/api/sessions?name=Demo" >"$T/j"
@@ -2631,9 +2655,9 @@ register() { printf '{"pid":%s,"sessionId":"%s","name":"%s"}' "$(winpid "$1")" "
 sleep 300 & PA=$!
 sleep 300 & PB=$!
 sleep 300 & PC=$!
-post /api/start '{"name":"Demo","row":0}' >"$T/j"
+post /api/start '{"name":"Demo","section":"build"}' >"$T/j"
 TA=$(pick "$T/j" "d['tag']")
-post /api/start '{"name":"Draft","row":"workflow"}' >"$T/j"
+post /api/start '{"name":"Draft","section":"plan"}' >"$T/j"
 TB=$(pick "$T/j" "d['tag']")
 post /api/hello "{\"session\":\"sess-a\",\"tag\":\"$TA\"}" >/dev/null
 post /api/hello "{\"session\":\"sess-b\",\"tag\":\"$TB\"}" >/dev/null
@@ -2658,7 +2682,7 @@ hasnt "a late goodbye doesn't bring the tab back" "$T/j" "\"tag\": \"$TB\""
 [ "$(code -H "X-TT-Token: $K" -H 'Content-Type: application/json' -d '{"tag":"s-nope"}' "$U/api/session/stop")" = 404 ] &&
 	ok "stopping an unknown session refused" || bad "stopping an unknown session refused"
 # Not heard from yet: found by the name it was started with.
-post /api/start '{"name":"Demo","row":0}' >"$T/j"
+post /api/start '{"name":"Demo","section":"plan"}' >"$T/j"
 TC=$(pick "$T/j" "d['tag']")
 NC=$(pick "$T/j" "d['name']")
 register "$PC" "" "$NC"
@@ -3260,10 +3284,11 @@ TK="$FX/features/ABC-1/ABC-1 - Ticket.md"
 has "as a document" "$TK" "# ABC-1: Fix the thing"
 has "with its description" "$TK" "1. Open it"
 has "and its link" "$TK" "(https://example.atlassian.net/browse/ABC-1)"
-has "the workflow's own first step, on the ticket" "$T/js" "Prompt: /tt-adversarial-plan the Jira ticket ABC-1 in"
-has "naming the folder and prefix as tt-workflow does" "$T/js" "Prefix: ABC-1"
-hasnt "the prefix is only the key" "$T/js" "Prefix: ABC-1 -"
-has "the session is named by the key, with the summary" "$T/js" "Name: ABC-1 \u00b7 Fix the thing : "
+has "the answer links to the feature's page" "$T/js" '"link": "#feature/ABC-1"'
+hasnt "and carries no command to run" "$T/js" "Prompt:"
+hasnt "and no session name" "$T/js" "Name:"
+get "/api/sessions?name=ABC-1" >"$T/f"
+[ "$(pick "$T/f" "len(d)")" = 0 ] && ok "no session is started for it" || bad "no session is started for it" "$(head -c 300 "$T/f")"
 has "the ticket moves" "$T/js" '"moving": true'
 jira_wait
 has "by the transition to In Progress" "$T/jira-move.args" "transition id 7"
@@ -3313,16 +3338,12 @@ post /api/jira/move '{"key":"ABC-2","to":"In Progress"}' >/dev/null; jira_wait
 has "a ticket under way is moved to In Progress when that is picked" "$T/jira-move.args" "transition id 7"
 [ "$(code -H "X-TT-Token: $K" -H 'Content-Type: application/json' -d "{\"key\":\"ABC-2\",\"project\":\"$HERE\",\"workdir\":\"$FX/nope\"}" "$U/api/jira/start")" = 400 ] && ok "a work folder must exist" || bad "a work folder must exist"
 post /api/jira/start "{\"key\":\"ABC-2\",\"project\":\"$HERE\",\"workdir\":\"$FX\",\"mode\":\"lite\",\"feature\":\"ABC-2 - Under way\"}" >"$T/js"
-has "a lite workflow starts from a ticket, with a work folder" "$T/js" '"ok": true'
+has "a start from a ticket takes a work folder (an old mode field is ignored)" "$T/js" '"ok": true'
 has "named as it is asked" "$T/js" '"feature": "ABC-2 - Under way"'
-has "with the lite route's own command" "$T/js" "Prompt: /tt-workflow-lite \\\""
-has "on the ticket" "$T/js" "the Jira ticket ABC-2 in"
-has "named as lite" "$T/js" "Name: ABC-2 - Under way \\u00b7 "
-has "as lite" "$T/js" " : Lite\\nPrompt:"
-has "the session adds the work folder" "$T/js" "--add-dir $FX"
-has "and still runs in the project" "$T/js" "cd $HERE &&"
-has "and says where the work is done" "$T/js" "Never read, build or verify against $HERE"
+hasnt "it carries no command to run" "$T/js" "Prompt:"
+hasnt "and starts no session" "$T/js" "--add-dir"
 TW="$FX/features/ABC-2 - Under way/ABC-2 - Under way - Ticket.md"
+has "the ticket says where the work is done" "$TW" "Never read, build or verify against $HERE"
 has "the ticket says it too" "$TW" "## Working folder"
 has "and which repo to write in its documents" "$TW" "Write **Repo:** $FX in every document"
 jira_wait
@@ -3339,14 +3360,14 @@ jira_wait
 [ "$(pick "$T/jb" "repr(d['workdir'])")" = "''" ] && ok "so none is remembered" || bad "so none is remembered" "$(pick "$T/jb" "repr(d['workdir'])")"
 # what the board says of a started ticket's workflow (after a refresh that puts the tickets back where the fixture has them)
 post /api/jira/refresh '{}' >/dev/null; jira_wait
-[ "$(pick "$T/jb" "(d['workflows']['ABC-1']['route'], d['workflows']['ABC-2']['route'], 'ABC-3' in d['workflows'])")" = "('full', 'lite', False)" ] && ok "a card knows the route: full, or lite before its documents say; a done ticket's isn't asked" || bad "a card knows the route" "$(pick "$T/jb" "d['workflows']")"
-[ "$(pick "$T/jb" "(d['workflows']['ABC-2']['session']['status'], d['workflows']['ABC-2']['ticketOnly'], d['workflows']['ABC-2']['phase'])")" = "('starting', True, 'empty')" ] && ok "and its session, and where it stands" || bad "and its session, and where it stands" "$(pick "$T/jb" "d['workflows']['ABC-2']")"
+[ "$(pick "$T/jb" "(len(d['workflows']['ABC-1']['sections']), 'ABC-3' in d['workflows'])")" = "(7, False)" ] && ok "a card knows its seven sections; a done ticket's isn't asked" || bad "a card knows its seven sections" "$(pick "$T/jb" "d['workflows']")"
+[ "$(pick "$T/jb" "(d['workflows']['ABC-2']['suggested'], d['workflows']['ABC-2']['ticketOnly'], d['workflows']['ABC-2']['session'])")" = "('explore', True, None)" ] && ok "and the section to start, with no session yet" || bad "and its session, and where it stands" "$(pick "$T/jb" "d['workflows']['ABC-2']")"
 get "/api/feature?name=ABC-2%20-%20Under%20way" >"$T/j"
 [ "$(pick "$T/j" "(d['ticket'], d['task'])")" = "('ABC-2', None)" ] && ok "a feature knows its ticket" || bad "a feature knows its ticket" "$(pick "$T/j" "(d['ticket'], d['task'])")"
 # cancel: the session ended, the ticket unlinked (Jira is not asked to move it back), the ticket-only folder out of the way
 rm -f "$T/jira-move.args"
 [ "$(wcancel '{"name":"ABC-2 - Under way"}')" = 200 ] && ok "a ticket's workflow is cancelled" || bad "a ticket's workflow is cancelled" "$(cat "$T/wc")"
-has "its session ended" "$T/wc" '"stopped": 1'
+has "nothing was running, so no session ended" "$T/wc" '"stopped": 0'
 has "it names the ticket" "$T/wc" '"ticket": "ABC-2"'
 has "its ticket-only folder was removed" "$T/wc" '"folder": "removed"'
 [ ! -e "$FX/features/ABC-2 - Under way" ] && ls "$FX/features/.deleted/ABC-2 - Under way/"*Ticket.md >/dev/null 2>&1 && ok "into features/.deleted, not gone" || bad "into features/.deleted, not gone" "$(ls -a "$FX/features" "$FX/features/.deleted")"
@@ -3354,8 +3375,18 @@ jira_wait
 [ ! -f "$T/jira-move.args" ] && ok "and Jira isn't asked to move the ticket back" || bad "and Jira isn't asked to move the ticket back"
 [ "$(pick "$T/jb" "('ABC-2' in d['started'], 'ABC-2' in d['workflows'])")" = "(False, False)" ] && ok "the board forgets the start" || bad "the board forgets the start" "$(pick "$T/jb" "(d['started'], d['workflows'])")"
 hasnt "begun.json too" "$TATTY_HOME/jira/begun.json" "ABC-2"
-post /api/jira/start "{\"key\":\"ABC-2\",\"project\":\"$HERE\",\"mode\":\"lite\"}" >"$T/js"
+post /api/jira/start "{\"key\":\"ABC-2\",\"project\":\"$HERE\",\"workdir\":\"$FX\"}" >"$T/js"
 has "the ticket can be started again" "$T/js" '"ok": true'
+# the work folder saved at create is applied at the feature's first Start
+post /api/start '{"name":"ABC-2","section":"explore"}' >"$T/js"
+has "the first Start of a ticket's feature starts" "$T/js" '"ok": true'
+has "the session adds the work folder" "$T/js" "--add-dir $FX"
+has "and still runs in the project" "$T/js" "cd $HERE &&"
+endsession "$T/js"
+# a begun.json entry from before still holds a mode: it is read and ignored
+$PY -c "import json, sys; p = sys.argv[1]; d = json.load(open(p, encoding='utf-8')); d['ABC-2'] = {'from': 'Open', 'mode': 'lite'}; json.dump(d, open(p, 'w', encoding='utf-8'))" "$TATTY_HOME/jira/begun.json"
+get /api/jira >"$T/jb"
+[ "$(pick "$T/jb" "'mode' in d['workflows']['ABC-2']")" = "False" ] && ok "an old mode in begun.json changes nothing on the board" || bad "an old mode in begun.json changes nothing on the board" "$(pick "$T/jb" "d['workflows']['ABC-2']")"
 # delete unlinks too
 post /api/feature/delete '{"name":"ABC-3 - Done one","confirm":"I understand"}' >"$T/j"
 has "a started ticket's feature is deleted" "$T/j" '"ok": true'
@@ -3549,54 +3580,54 @@ get "/api/tasks/task?name=Game&id=T-0004" >"$T/j"
 has "as a feature named for it" "$T/tk" '"feature": "T-0006"'
 TK="$FX/features/T-0006/T-0006 - Ticket.md"
 [ -f "$TK" ] && ok "the task is written into its folder" || bad "the task is written into its folder"
-has "the session is named by the ID, with the title" "$T/tk" "Name: T-0006 \u00b7 Pause: menu? : Start"
+has "the answer links to the feature's page" "$T/tk" '"link": "#feature/T-0006"'
+hasnt "and carries no command to run" "$T/tk" "Prompt:"
 get "/api/feature?name=T-0006" >"$T/j"
 [ "$(pick "$T/j" "d['title']")" = "Pause: menu?" ] && ok "the feature's title is the task's" || bad "the feature's title is the task's" "$(pick "$T/j" "d.get('title')")"
 has "as its ticket" "$TK" "# T-0006: Pause: menu?"
 has "with where it came from" "$TK" '- **Task:** T-0006 on the Tasks board "Game"'
 has "type: the ticket carries the task's type" "$TK" "- **Type:** Task"
-has "the workflow's own first step, on the task" "$T/tk" "Prompt: /tt-adversarial-plan the task T-0006 in"
 has "the task moves on" "$T/tk" '"moved": "Doing"'
 has "its file says so" "$(taskfile T-0006)" "- **Status:** Doing"
 has "and names its feature" "$(taskfile T-0006)" "- **Feature:** T-0006"
 [ "$(tk start "{\"name\":\"Game\",\"id\":\"T-0006\",\"project\":\"$HERE\"}")" = 409 ] && ok "not started twice" || bad "not started twice"
 get "/api/tasks/board?name=Game" >"$T/j"
 [ "$(pick "$T/j" "(d['started'].get('T-0006'), d['options']['project'])")" = "('T-0006', '$HERE')" ] && ok "the board remembers the feature and the project" || bad "the board remembers the feature and the project" "$(pick "$T/j" "(d['started'], d['options'])")"
-hasnt "no work folder: the session isn't widened" "$T/tk" "--add-dir"
+hasnt "nothing was started, so no session is widened" "$T/tk" "--add-dir"
+[ "$(pick "$TATTY_HOME/start-choices.json" "'workdir' in d['T-0006']")" = "False" ] && ok "and no work folder is saved for its first Start" || bad "and no work folder is saved for its first Start"
 hasnt "and the ticket has no work-folder section" "$TK" "## Working folder"
 # the linked project is where the session runs; the work folder is added to it
 [ "$(tk start "{\"name\":\"Game\",\"id\":\"T-0005\",\"project\":\"$HERE\",\"workdir\":\"$FX/nope\"}")" = 400 ] && ok "a work folder must exist" || bad "a work folder must exist"
 [ "$(tk start "{\"name\":\"Game\",\"id\":\"T-0005\",\"project\":\"$HERE\",\"workdir\":\"$FX\"}")" = 200 ] && ok "a workflow starts with a work folder" || bad "a workflow starts with a work folder" "$(cat "$T/tk")"
+hasnt "nothing was started, so no session is widened yet" "$T/tk" "--add-dir"
+has "and the work folder is saved for the first Start" "$TATTY_HOME/start-choices.json" "$FX"
+TW=$(ls "$FX/features/T-0005"*/*Ticket.md | head -1)
+has "the ticket says where the work is done" "$TW" "Never read, build or verify against $HERE"
+has "the ticket says it too" "$TW" "## Working folder"
+post /api/start '{"name":"T-0005","section":"explore"}' >"$T/tk"
+has "the first Start of the new feature starts its Explore section" "$T/tk" '"ok": true'
 has "the session adds the work folder" "$T/tk" "--add-dir $FX"
 has "and still runs in the project" "$T/tk" "cd $HERE &&"
-has "the planning command is the full one" "$T/tk" "Prompt: /tt-adversarial-plan the task T-0005 in"
-has "and says where the work is done" "$T/tk" "Never read, build or verify against $HERE"
-TW=$(ls "$FX/features/T-0005"*/*Ticket.md | head -1)
-has "the ticket says it too" "$TW" "## Working folder"
 has "and which repo to write in its documents" "$TW" "Write **Repo:** $FX in every document"
 get "/api/tasks/board?name=Game" >"$T/j"
 [ "$(pick "$T/j" "d['options']['workdir']")" = "$FX" ] && ok "the board remembers the work folder" || bad "the board remembers the work folder" "$(pick "$T/j" "d['options']")"
 # the lite button
-[ "$(tk start "{\"name\":\"Game\",\"id\":\"T-0007\",\"project\":\"$HERE\",\"workdir\":\"$FX\",\"mode\":\"lite\"}")" = 200 ] && ok "a lite workflow starts from a task" || bad "a lite workflow starts from a task" "$(cat "$T/tk")"
-has "with the lite route's own command" "$T/tk" "Prompt: /tt-workflow-lite \\\""
-has "on the task" "$T/tk" "the task T-0007 in"
-has "named as lite" "$T/tk" "Name: T-0007 \u00b7 Some idea : Lite"
-has "with the work folder added" "$T/tk" "--add-dir $FX"
+[ "$(tk start "{\"name\":\"Game\",\"id\":\"T-0007\",\"project\":\"$HERE\",\"workdir\":\"$FX\",\"mode\":\"lite\"}")" = 200 ] && ok "a start from a task ignores an old mode field" || bad "a start from a task ignores an old mode field" "$(cat "$T/tk")"
+hasnt "it carries no command to run" "$T/tk" "Prompt:"
 has "and the task moves on" "$T/tk" '"moved": "Doing"'
-[ "$(tk start "{\"name\":\"Game\",\"id\":\"T-0007\",\"project\":\"$HERE\",\"mode\":\"lite\"}")" = 409 ] && ok "lite isn't started twice either" || bad "lite isn't started twice either"
+[ "$(tk start "{\"name\":\"Game\",\"id\":\"T-0007\",\"project\":\"$HERE\"}")" = 409 ] && ok "a task isn't started twice either" || bad "a task isn't started twice either"
 # what the board says of a started task's workflow
 get "/api/tasks/board?name=Game" >"$T/j"
-[ "$(pick "$T/j" "(d['workflows']['T-0005']['route'], d['workflows']['T-0007']['route'])")" = "('full', 'lite')" ] && ok "a card knows the route: full, or lite before its documents say" || bad "a card knows the route" "$(pick "$T/j" "d['workflows']")"
-[ "$(pick "$T/j" "d['workflows']['T-0007']['session']['status']")" = "starting" ] && ok "and its session" || bad "and its session" "$(pick "$T/j" "d['workflows']['T-0007']")"
-has "and where it stands" "$T/j" '"phase": "empty"'
-[ "$(pick "$T/j" "d['begun']['T-0007']['from']")" = "backlog" ] && ok "the board remembers where the task came from" || bad "the board remembers where the task came from" "$(pick "$T/j" "d['begun']")"
+[ "$(pick "$T/j" "(sorted(d['workflows']['T-0005']['sections'][0]), len(d['workflows']['T-0007']['sections']))")" = "(['key', 'state'], 7)" ] && ok "a card knows its sections, each with a key and a state" || bad "a card knows its sections" "$(pick "$T/j" "d['workflows']")"
+[ "$(pick "$T/j" "(d['workflows']['T-0007']['suggested'], d['workflows']['T-0007']['ticketOnly'], d['workflows']['T-0007']['session'])")" = "('explore', True, None)" ] && ok "and the section to start, with no session yet" || bad "and the section to start" "$(pick "$T/j" "d['workflows']['T-0007']")"
+[ "$(pick "$T/j" "(d['begun']['T-0007']['from'], 'mode' in d['begun']['T-0007'])")" = "('backlog', False)" ] && ok "the board remembers where the task came from, and no mode" || bad "the board remembers where the task came from" "$(pick "$T/j" "d['begun']")"
 get "/api/feature?name=T-0007" >"$T/j"
 [ "$(pick "$T/j" "(d['task'], d['ticketOnly'])")" = "({'board': 'Game', 'id': 'T-0007'}, True)" ] && ok "a feature knows its task, and that it holds only the ticket" || bad "a feature knows its task" "$(pick "$T/j" "(d['task'], d['ticketOnly'])")"
 # cancel: sessions ended, the start undone, a ticket-only folder moved out of the way
 wcancel() { curl -s -o "$T/wc" -w '%{http_code}' -H "X-TT-Token: $K" -H 'Content-Type: application/json' -d "$1" "$U/api/workflow/cancel"; }
 [ "$(wcancel '{"name":"No such feature"}')" = 404 ] && ok "cancelling a feature there isn't is a 404" || bad "cancelling a feature there isn't is a 404"
 [ "$(wcancel '{"name":"T-0007"}')" = 200 ] && ok "a workflow is cancelled" || bad "a workflow is cancelled" "$(cat "$T/wc")"
-has "its session ended" "$T/wc" '"stopped": 1'
+has "nothing was running, so no session ended" "$T/wc" '"stopped": 0'
 has "the task went back" "$T/wc" '"movedTo": "Backlog"'
 has "its ticket-only folder was removed" "$T/wc" '"folder": "removed"'
 [ ! -e "$FX/features/T-0007" ] && ls "$FX/features/.deleted/T-0007/"*Ticket.md >/dev/null 2>&1 && ok "into features/.deleted, not gone" || bad "into features/.deleted, not gone" "$(ls -a "$FX/features" "$FX/features/.deleted")"
@@ -3606,7 +3637,7 @@ get "/api/tasks/board?name=Game" >"$T/j"
 [ "$(pick "$T/j" "('T-0007' in d['started'], 'T-0007' in d['begun'], 'T-0007' in d['workflows'])")" = "(False, False, False)" ] && ok "the board forgets the start" || bad "the board forgets the start" "$(pick "$T/j" "(d['started'], d['begun'])")"
 get /api/sessions >"$T/j"
 hasnt "and no tab is left for it" "$T/j" '"feature": "T-0007"'
-[ "$(tk start "{\"name\":\"Game\",\"id\":\"T-0007\",\"project\":\"$HERE\",\"mode\":\"lite\"}")" = 200 ] && ok "the task can be started again" || bad "the task can be started again" "$(cat "$T/tk")"
+[ "$(tk start "{\"name\":\"Game\",\"id\":\"T-0007\",\"project\":\"$HERE\"}")" = 200 ] && ok "the task can be started again" || bad "the task can be started again" "$(cat "$T/tk")"
 # a folder with documents in it stays
 F5=$(ls -d "$FX/features/T-0005"* | head -1)
 printf '# Notes\n' >"$F5/Notes.md"
@@ -4532,42 +4563,51 @@ rm -rf "$FX/documents"
 fi
 if section models; then
 echo "# model and effort at start"
-post /api/start '{"name":"Demo","row":0}' >"$T/j"
+post /api/start '{"name":"Demo","section":"build"}' >"$T/j"
 hasnt "nothing is forced when nothing is chosen" "$T/j" "--model"
+endsession "$T/j"
 if [ -n "$HAVE_LLMS" ]; then
-	post /api/start '{"name":"Demo","row":0,"model":"opus","effort":"high"}' >"$T/j"
+	post /api/start '{"name":"Demo","section":"build","model":"opus","effort":"high"}' >"$T/j"
 	has "started on the chosen model and effort" "$T/j" "--model opus --effort high"
 	has "the answer says which" "$T/j" '"model": "opus"'
 	[ "$(pick "$T/j" "d['said'].index('--model') < d['said'].index(' -n ')")" = True ] && ok "the flags go before the session's name" || bad "the flags go before the session's name"
-	post /api/start '{"name":"Demo","row":0,"model":"sonnet","effort":""}' >"$T/j"
+	endsession "$T/j"
+	post /api/start '{"name":"Demo","section":"build","model":"sonnet","effort":""}' >"$T/j"
 	has "a model alone" "$T/j" "--model sonnet"
 	hasnt "with no effort flag" "$T/j" "--effort"
-	post /api/start '{"name":"Demo","row":0,"model":"","effort":"low"}' >"$T/j"
+	endsession "$T/j"
+	post /api/start '{"name":"Demo","section":"build","model":"","effort":"low"}' >"$T/j"
 	has "an effort alone" "$T/j" "--effort low"
 	hasnt "with no model flag" "$T/j" "--model"
-	[ "$(scode '{"name":"Demo","row":0,"model":"gpt-9"}')" = 400 ] && ok "an unknown model is refused" || bad "an unknown model is refused"
-	[ "$(scode '{"name":"Demo","row":0,"model":"opus","effort":"loud"}')" = 400 ] && ok "an unknown effort is refused" || bad "an unknown effort is refused"
-	[ "$(scode '{"name":"Demo","row":0,"model":"opus; rm -rf /"}')" = 400 ] && ok "a model is a single word" || bad "a model is a single word"
+	endsession "$T/j"
+	[ "$(scode '{"name":"Demo","section":"build","model":"gpt-9"}')" = 400 ] && ok "an unknown model is refused" || bad "an unknown model is refused"
+	[ "$(scode '{"name":"Demo","section":"build","model":"opus","effort":"loud"}')" = 400 ] && ok "an unknown effort is refused" || bad "an unknown effort is refused"
+	[ "$(scode '{"name":"Demo","section":"build","model":"opus; rm -rf /"}')" = 400 ] && ok "a model is a single word" || bad "a model is a single word"
 	post /api/model-config '{"action":"set","role":"session","model":"sonnet","effort":"-"}' >"$T/j"
 	has "the session setting is kept by the toolbox" "$T/j" '"mode": "recommended"'
-	post /api/start '{"name":"Demo","row":0}' >"$T/j"
+	post /api/start '{"name":"Demo","section":"build"}' >"$T/j"
 	has "a Start that chooses nothing uses the session setting" "$T/j" "--model sonnet"
-	post /api/start '{"name":"Demo","row":0,"model":"","effort":""}' >"$T/j"
+	endsession "$T/j"
+	post /api/start '{"name":"Demo","section":"build","model":"","effort":""}' >"$T/j"
 	hasnt "choosing Claude Code's own beats the setting" "$T/j" "--model"
-	post /api/start '{"name":"Demo","row":0,"model":"claude-sonnet-5-5","effort":"high"}' >"$T/j"
+	endsession "$T/j"
+	post /api/start '{"name":"Demo","section":"build","model":"claude-sonnet-5-5","effort":"high"}' >"$T/j"
 	has "a Start can choose a specific version" "$T/j" "--model claude-sonnet-5-5 --effort high"
+	endsession "$T/j"
 	post /api/model-config '{"action":"set","role":"session","model":"claude-sonnet-5","effort":"-"}' >"$T/j"
 	has "the session setting can hold a version" "$T/j" '"mode": "recommended"'
-	post /api/start '{"name":"Demo","row":0}' >"$T/j"
+	post /api/start '{"name":"Demo","section":"build"}' >"$T/j"
 	has "and a Start that chooses nothing uses it" "$T/j" "--model claude-sonnet-5"
+	endsession "$T/j"
 	get /api/model-config >"$T/j"
 	[ "$(pick "$T/j" "any(m['scope'] == 'session' for m in d['models'])")" = False ] && ok "the step table is offered the aliases only" || bad "the step table is offered the aliases only"
 	[ "$(code -H "X-TT-Token: $K" -H 'Content-Type: application/json' -d '{"action":"set","role":"coder","model":"claude-sonnet-5-5","effort":"-"}' "$U/api/model-config")" = 400 ] && ok "a step refuses a version" || bad "a step refuses a version"
 	post /api/model-config '{"action":"set","role":"coder","model":"claude-sonnet-5-5","effort":"-"}' >"$T/j"
 	has "and says only the session can use it" "$T/j" "only the session can use"
 	post /api/model-config '{"action":"set","role":"session","model":"-","effort":"-"}' >/dev/null
-	post /api/start '{"name":"Demo","row":0,"model":"","effort":""}' >/dev/null # what the chats below expect the feature to be on
+	post /api/start '{"name":"Demo","section":"build","model":"","effort":""}' >"$T/j" # what the chats below expect the feature to be on
 	has "what a feature was started on is remembered for its chats" "$TATTY_HOME/session-models.json" '"Demo"'
+	endsession "$T/j"
 fi
 [ "$(code "$U/static/models.js")" = 200 ] && ok "models.js served" || bad "models.js served"
 get /static/models.js >"$T/js"
@@ -4687,7 +4727,7 @@ def without_worker(call):
 st = blocked_state()
 ((code, answer), no_worker) = without_worker(lambda: m.start_session(st, feature, {}))
 chk("Start creates nothing when its model is unavailable", code == 400 and "switched off" in answer["error"]
-    and not st.sessions and not (feature / "routes.json").exists() and no_worker, answer)
+    and not st.sessions and no_worker, answer)
 st = blocked_state()
 ((code, answer), no_worker) = without_worker(lambda: m.intake_start(st, {}))
 chk("typed intake creates nothing when its model is unavailable",
@@ -4802,7 +4842,7 @@ for blocked_name in ("disconnected", "disabled", "missing", "non-runnable", "unr
     check_blocked_operation(
         blocked_name, "Start",
         lambda state: m.start_session(state, feature, {}),
-        lambda state: not state.sessions and not (feature / "routes.json").exists())
+        lambda state: not state.sessions)
     check_blocked_operation(
         blocked_name, "typed intake",
         lambda state: m.intake_start(state, {}),
@@ -4948,8 +4988,8 @@ if [ -n "$HAVE_LLMS" ]; then
 	post /api/llms '{"action":"connect","provider":"copilot"}' >"$T/j"
 	[ "$(pick "$T/j" "[m['id'] for m in d['models'] if m['provider'] == 'copilot']")" = "['gpt-5', 'claude-sonnet-4.5', 'o4-mini']" ] && ok "connecting lists the tool's models" || bad "connect copilot" "$(head -c 400 "$T/j")"
 	[ "$(pick "$T/j" "any(m['runnable'] for m in d['models'] if m['provider'] == 'copilot')")" = False ] && ok "which can't run yet" || bad "copilot models are not runnable"
-	[ "$(scode '{"name":"Demo","row":0,"model":"gpt-5"}')" = 400 ] && ok "a session can't start on a model that can't run yet" || bad "a session can't start on a model that can't run yet"
-	post /api/start '{"name":"Demo","row":0,"model":"gpt-5"}' >"$T/j"
+	[ "$(scode '{"name":"Demo","section":"build","model":"gpt-5"}')" = 400 ] && ok "a session can't start on a model that can't run yet" || bad "a session can't start on a model that can't run yet"
+	post /api/start '{"name":"Demo","section":"build","model":"gpt-5"}' >"$T/j"
 	has "and says why" "$T/j" "can't run a workflow session yet"
 	post /api/llms '{"action":"disconnect","provider":"copilot"}' >"$T/j"
 	hasnt "disconnecting forgets its models" "$T/j" "gpt-5"
@@ -4979,8 +5019,9 @@ if [ -n "$HAVE_LLMS" ]; then
 		[ "$(pick "$T/j" "d['families'][0]['chosen']")" = "$OLDEST" ] && ok "a family is pinned to a version" || bad "a family is pinned to a version" "$(head -c 300 "$T/j")"
 		[ "$(pick "$T/j" "d['families'][0]['source']")" = chosen ] && ok "and says it was chosen" || bad "and says it was chosen"
 		OLDEST_NATIVE=${OLDEST#claude:}
-		post /api/start '{"name":"Demo","row":0}' >"$T/j"
+		post /api/start '{"name":"Demo","section":"build"}' >"$T/j"
 		has "a started session is given the pinned version" "$T/j" "ANTHROPIC_DEFAULT_SONNET_MODEL=$OLDEST_NATIVE"
+		endsession "$T/j"
 		[ "$(code -H "X-TT-Token: $K" -H 'Content-Type: application/json' -d '{"action":"family","family":"cat","model":"-"}' "$U/api/model-config")" = 400 ] && ok "an unknown family is refused" || bad "an unknown family is refused"
 		[ "$(code -H "X-TT-Token: $K" -H 'Content-Type: application/json' -d '{"action":"family","family":"sonnet","model":"claude-nonsense-9"}' "$U/api/model-config")" = 400 ] && ok "so is a version it doesn't have" || bad "so is a version it doesn't have"
 		[ "$(code -H "X-TT-Token: $K" -H 'Content-Type: application/json' -d '{"action":"family","family":"sonnet","model":"x; rm -rf /"}' "$U/api/model-config")" = 400 ] && ok "a version is a single word" || bad "a version is a single word"
@@ -5429,14 +5470,13 @@ fi
 if section intake; then
 echo "# starting a task by typing (the Engineering home's box)"
 if [ "$TOOLBOX" != 1 ]; then
-	echo "skip  the TT toolbox isn't here: a typed task is started with its workflow"
+	echo "skip  the TT toolbox isn't here: a typed task's first Start needs it"
 else
 # A repository of its own: every Start here makes a branch in it.
 IGIT="-c user.name=t -c user.email=t@example.com"
 mkdir -p "$T/intakerepo/src" && git -C "$T/intakerepo" init -q -b main && : >"$T/intakerepo/src/x" &&
 	git -C "$T/intakerepo" add -A && git -C "$T/intakerepo" $IGIT commit -q -m first
 IR=$(cd "$T/intakerepo" && { pwd -W 2>/dev/null || pwd; })
-HAVE_QUICK=0; [ -f "${TATTY_TOOLBOX:-/none}/plugins/engineering/skills/tt-workflow-quick/SKILL.md" ] && HAVE_QUICK=1
 # What the stand-in claude answers an intake chat's next turn with (the claude-chat.sh of the chats section reads it).
 intake_reply() {
 	$PY -c "import json, sys
@@ -5445,16 +5485,15 @@ print(json.dumps({'type': 'assistant', 'message': {'content': [{'type': 'text', 
 print(json.dumps({'type': 'result', 'subtype': 'success', 'is_error': False, 'result': t, 'total_cost_usd': 0.01}))" "$1" >"$T/intake-out"
 }
 newchat() { cpost /api/chat/new "{\"kind\":\"intake\",\"project\":\"$IR\"}" >/dev/null; pick "$T/j" "d['id']"; }
-# istart <chat> <level> [more JSON fields]: confirm the card; prints the HTTP status, the answer is in $T/j
-istart() { cpost /api/intake/start "{\"chat\":\"$1\",\"title\":\"Retry button\",\"summary\":\"Show Retry.\",\"acceptance\":[\"The dialog shows Retry\"],\"kind\":\"feature\",\"level\":\"$2\",\"project\":\"$IR\"${3:+,$3}}"; }
+# istart <chat> [more JSON fields]: confirm the card; prints the HTTP status, the answer is in $T/j
+istart() { cpost /api/intake/start "{\"chat\":\"$1\",\"title\":\"Retry button\",\"summary\":\"Show Retry.\",\"acceptance\":[\"The dialog shows Retry\"],\"kind\":\"feature\",\"project\":\"$IR\"${2:+,$2}}"; }
 nfeat() { ls "$FX/features" | wc -l; }
 qs() { $PY -c "import sys, urllib.parse; print(urllib.parse.quote(sys.argv[1], safe=''))" "$1"; }
 TASK_JSON='{"title":"Retry button on the upload dialog","summary":"Show Retry when an upload fails.","acceptance":["The dialog shows Retry","Retry uploads again"],"kind":"feature","level":"low","why":"One dialog and a retry to copy.","unknowns":[]}'
 [ "$(code "$U/static/intake.js")" = 200 ] && ok "intake.js served" || bad "intake.js served"
 [ "$(code "$U/static/intake.css")" = 200 ] && ok "intake.css served" || bad "intake.css served"
 get /api/intake/info >"$T/c"
-[ "$(pick "$T/c" "sorted(d)")" = "['nextId', 'project', 'projects', 'quick', 'toolbox']" ] && ok "the box asks what it needs" || bad "the box asks what it needs" "$(head -c 300 "$T/c")"
-[ "$(pick "$T/c" "d['quick']")" = "$([ $HAVE_QUICK = 1 ] && echo True || echo False)" ] && ok "and whether the toolbox has the quick route" || bad "and whether the toolbox has the quick route" "$(head -c 300 "$T/c")"
+[ "$(pick "$T/c" "sorted(d)")" = "['nextId', 'project', 'projects', 'toolbox']" ] && ok "the box asks what it needs" || bad "the box asks what it needs" "$(head -c 300 "$T/c")"
 case "$(pick "$T/c" "d['nextId']")" in *-[0-9][0-9][0-9][0-9]) ok "and the ID a task would get" ;; *) bad "and the ID a task would get" "$(pick "$T/c" "d['nextId']")" ;; esac
 # the chat
 [ "$(cpost /api/chat/new "{\"kind\":\"intake\",\"project\":\"$IR\"}")" = 200 ] && ok "an intake chat" || bad "an intake chat" "$(cat "$T/j")"
@@ -5479,7 +5518,7 @@ intake_reply "$BLOCK"
 cpost /api/chat/say "{\"id\":\"$I1\",\"text\":\"the one in UploadFailedPopup\"}" >/dev/null; chat_done "$I1" 2
 get "/api/chat?id=$I1" >"$T/c"
 [ "$(pick "$T/c" "d['task']['title']")" = "Retry button on the upload dialog" ] && ok "the block becomes the chat's task" || bad "the block becomes the chat's task" "$(head -c 400 "$T/c")"
-[ "$(pick "$T/c" "(d['task']['level'], d['task']['kind'], d['task']['acceptance'])")" = "('low', 'feature', ['The dialog shows Retry', 'Retry uploads again'])" ] && ok "with its level, kind and what done looks like" || bad "with its level, kind and what done looks like"
+[ "$(pick "$T/c" "(d['task']['kind'], d['task']['acceptance'], 'level' not in d['task'], 'why' not in d['task'])")" = "('feature', ['The dialog shows Retry', 'Retry uploads again'], True, True)" ] && ok "with its kind and what done looks like, and neither a level nor a reason" || bad "with its kind and what done looks like, and neither a level nor a reason" "$(head -c 300 "$T/c")"
 pick "$T/c" "d['messages'][-1]['text']" >"$T/f"
 hasnt "the block is not text to read" "$T/f" "tatty-task"
 has "the question stays" "$T/f" "Is that right?"
@@ -5499,7 +5538,7 @@ LONG=$(printf 'x%.0s' $(seq 1 120))
 intake_reply "$(printf 'Ok.\n%s\n{"title":"%s","summary":"s","kind":"nonsense","level":"extreme","acceptance":"one\\ntwo","unknowns":[]}\n%s' '```tatty-task' "$LONG" '```')"
 cpost /api/chat/say "{\"id\":\"$I1\",\"text\":\"once more\"}" >/dev/null; chat_done "$I1" 5
 get "/api/chat?id=$I1" >"$T/c"
-[ "$(pick "$T/c" "(len(d['task']['title']), d['task']['kind'], d['task']['level'], d['task']['acceptance'])")" = "(80, 'feature', 'medium', ['one', 'two'])" ] && ok "the title is cut, an unknown kind or level falls back, lines are lines" || bad "the title is cut, an unknown kind or level falls back, lines are lines" "$(head -c 400 "$T/c")"
+[ "$(pick "$T/c" "(len(d['task']['title']), d['task']['kind'], d['task']['acceptance'])")" = "(80, 'feature', ['one', 'two'])" ] && ok "the title is cut, an unknown kind falls back, lines are lines" || bad "the title is cut, an unknown kind falls back, lines are lines" "$(head -c 400 "$T/c")"
 # the branch the card proposes
 get "/api/intake/branch?project=$(qs "$IR")&title=Retry%20button" >"$T/c"
 case "$(pick "$T/c" "d['branch']")" in feature/*-[0-9][0-9][0-9][0-9]-retry-button) ok "the card proposes a branch: the ID and the title's words" ;; *) bad "the card proposes a branch: the ID and the title's words" "$(head -c 300 "$T/c")" ;; esac
@@ -5510,83 +5549,65 @@ get "/api/intake/branch?project=$(qs "$T")&title=x" >"$T/c"
 [ "$(pick "$T/c" "d['repo']")" = "" ] && ok "no repository, no branch to propose" || bad "no repository, no branch to propose" "$(head -c 300 "$T/c")"
 # confirming the card
 [ "$(cpost /api/intake/start '{"chat":"c-00000000"}')" = 404 ] && ok "start: no such task" || bad "start: no such task"
-[ "$(cpost /api/intake/start "{\"chat\":\"$I1\",\"title\":\" \",\"summary\":\"x\",\"level\":\"low\",\"project\":\"$IR\"}")" = 400 ] && ok "start: it needs a title" || bad "start: it needs a title"
-[ "$(cpost /api/intake/start "{\"chat\":\"$I1\",\"title\":\"T\",\"summary\":\"x\",\"level\":\"extreme\",\"project\":\"$IR\"}")" = 400 ] && ok "start: a level is low, medium or high" || bad "start: a level is low, medium or high"
-[ "$(cpost /api/intake/start "{\"chat\":\"$I1\",\"title\":\"T\",\"summary\":\"x\",\"level\":\"low\",\"project\":\"C:/no/such/place\"}")" = 400 ] && ok "start: the project must be there" || bad "start: the project must be there"
+[ "$(cpost /api/intake/start "{\"chat\":\"$I1\",\"title\":\" \",\"summary\":\"x\",\"project\":\"$IR\"}")" = 400 ] && ok "start: it needs a title" || bad "start: it needs a title"
+[ "$(cpost /api/intake/start "{\"chat\":\"$I1\",\"title\":\"T\",\"summary\":\"x\",\"project\":\"C:/no/such/place\"}")" = 400 ] && ok "start: the project must be there" || bad "start: the project must be there"
 N0=$(nfeat)
-if [ $HAVE_QUICK = 1 ]; then
-	[ "$(istart "$I1" low)" = 200 ] && ok "low starts the quick route" || bad "low starts the quick route" "$(cat "$T/j")"
-	IF1=$(pick "$T/j" "d['feature']")
-	pick "$T/j" "d['command']" >"$T/f"
-	has "through tt-workflow-quick" "$T/f" '/tt-workflow-quick "'
-	has "on the new feature's folder" "$T/f" "/features/$IF1\" the task $IF1 in \""
-	has "naming its Ticket" "$T/f" " - Ticket.md\". Folder: "
-	has "and its prefix" "$T/f" ". Prefix: $IF1"
-	has "the session is named for it" "$T/j" '\u00b7 Retry button : Quick'
-	TK="$FX/features/$IF1/$IF1 - Ticket.md"
-	[ -f "$TK" ] && ok "its Ticket is written" || bad "its Ticket is written"
-	has "headed by the ID and the title as the card left them" "$TK" "# $IF1: Retry button"
-	has "with the summary" "$TK" "Show Retry."
-	has "and what done looks like" "$TK" "- The dialog shows Retry"
-	has "and the person's own words" "$TK" "> add a Retry button to the upload failed dialog"
-	has "and the level" "$TK" "**Effort:** Low (quick)"
-	[ "$(git -C "$IR" branch --show-current)" = "feature/$IF1-retry-button" ] && ok "the branch is made in the repo" || bad "the branch is made in the repo" "$(git -C "$IR" branch --show-current)"
-	get "/api/chat?id=$I1" >"$T/c"
-	[ "$(pick "$T/c" "(d['closed'], d['started'] == '$IF1')")" = "(True, True)" ] && ok "the box's chat is closed, and says what it became" || bad "the box's chat is closed, and says what it became" "$(head -c 200 "$T/c")"
-	[ "$(istart "$I1" low)" = 404 ] && ok "a task starts once" || bad "a task starts once"
-	# its documents are the lite route's: Tatty labels it Quick because it started it that way
-	mkdir -p "$FX/features/$IF1/.tt/$IF1 - Familiarisation"
-	printf -- '- **Mode:** lite\n- **Status:** Exploring\n' >"$FX/features/$IF1/.tt/$IF1 - Familiarisation/focus-log.md"
-	get "/api/feature?name=$IF1" >"$T/j"
-	[ "$(pick "$T/j" "d['route']")" = quick ] && ok "a feature started quick is labelled Quick while its focus isn't confirmed (the state says exploring, as a full feature's does)" || bad "a feature started quick is labelled Quick while its focus isn't confirmed" "$(pick "$T/j" "d['route']")"
-	printf -- '- **Mode:** lite\n- **Pace:** quick\n- **Status:** Focus confirmed 2026-11-12\n' >"$FX/features/$IF1/.tt/$IF1 - Familiarisation/focus-log.md"
-	get "/api/feature?name=$IF1" >"$T/j"
-	[ "$(pick "$T/j" "d['route']")" = quick ] && ok "and once the go-ahead is given" || bad "and once the go-ahead is given" "$(pick "$T/j" "d['route']")"
-	if [ -f "$TATTY_TOOLBOX/plugins/core/skills/tt-common/scripts/workflow-state.sh" ] && grep -q "tt-workflow-quick" "$TATTY_TOOLBOX/plugins/core/skills/tt-common/scripts/workflow-state.sh"; then
-		[ "$(pick "$T/j" "d['rows'][0]['skill']")" = tt-workflow-quick ] && ok "Continue is the toolbox's own: tt-workflow-quick" || bad "Continue is the toolbox's own: tt-workflow-quick" "$(pick "$T/j" "d['rows'][0]")"
-	fi
-	: >"$FX/features/$IF1/$IF1 - Comprehensive Tech Plan.md"
-	get "/api/feature?name=$IF1" >"$T/j"
-	[ "$(pick "$T/j" "d['route']")" != quick ] && ok "but not once it has moved on to a plan" || bad "but not once it has moved on to a plan"
-else
-	[ "$(istart "$I1" low)" = 409 ] && ok "low is refused when the toolbox has no quick route" || bad "low is refused when the toolbox has no quick route" "$(cat "$T/j")"
-	has "and says what to do" "$T/j" "update its engineering plugin"
-	[ "$(nfeat)" = "$N0" ] && ok "and makes nothing" || bad "and makes nothing"
-fi
+[ "$(istart "$I1")" = 200 ] && ok "a confirmed card makes the feature" || bad "a confirmed card makes the feature" "$(cat "$T/j")"
+IF1=$(pick "$T/j" "d['feature']")
+has "and answers with the link to its page" "$T/j" "\"link\": \"#feature/$IF1\""
+has "and with it ok" "$T/j" '"ok": true'
+hasnt "it carries no command to run" "$T/j" "Prompt:"
+hasnt "and no session" "$T/j" '"tag"'
+get "/api/sessions?name=$(qs "$IF1")" >"$T/c"
+[ "$(pick "$T/c" "len(d)")" = 0 ] && ok "no session is open for it" || bad "no session is open for it" "$(head -c 300 "$T/c")"
+TK="$FX/features/$IF1/$IF1 - Ticket.md"
+[ -f "$TK" ] && ok "its Ticket is written" || bad "its Ticket is written"
+has "headed by the ID and the title as the card left them" "$TK" "# $IF1: Retry button"
+has "with the summary" "$TK" "Show Retry."
+has "and what done looks like" "$TK" "- The dialog shows Retry"
+has "and the person's own words" "$TK" "> add a Retry button to the upload failed dialog"
+hasnt "and no effort line" "$TK" "**Effort:**"
+[ "$(git -C "$IR" branch --show-current)" = main ] && ok "nothing is branched when the feature is made" || bad "nothing is branched when the feature is made" "$(git -C "$IR" branch --show-current)"
+get "/api/chat?id=$I1" >"$T/c"
+[ "$(pick "$T/c" "(d['closed'], d['started'] == '$IF1')")" = "(True, True)" ] && ok "the box's chat is closed, and says what it became" || bad "the box's chat is closed, and says what it became" "$(head -c 200 "$T/c")"
+[ "$(istart "$I1")" = 404 ] && ok "a task starts once" || bad "a task starts once"
+# the first Start applies the card's saved choices
+post /api/start "{\"name\":\"$IF1\",\"section\":\"explore\"}" >"$T/j"
+has "the first Start of the feature starts" "$T/j" '"ok": true'
+has "its session is named for the section" "$T/j" '\u00b7 Retry button : Explore'
+[ "$(git -C "$IR" branch --show-current)" = "feature/$IF1-retry-button" ] && ok "and makes the branch in the repo" || bad "and makes the branch in the repo" "$(git -C "$IR" branch --show-current)"
 I2=$(newchat)
-[ "$(istart "$I2" medium)" = 200 ] && ok "medium starts a small change" || bad "medium starts a small change" "$(cat "$T/j")"
+[ "$(istart "$I2" '"level":"high","why":"anything"')" = 200 ] && ok "a card that still carries a level and a reason is accepted" || bad "a card that still carries a level and a reason is accepted" "$(cat "$T/j")"
 IF2=$(pick "$T/j" "d['feature']")
-pick "$T/j" "d['command']" >"$T/f"
-has "through tt-workflow-lite" "$T/f" '/tt-workflow-lite "'
-has "with the task named" "$T/f" "the task $IF2 in \""
-mkdir -p "$FX/features/$IF2/.tt/$IF2 - Familiarisation"
-printf -- '- **Mode:** lite\n- **Status:** Focus confirmed 2026-11-12\n' >"$FX/features/$IF2/.tt/$IF2 - Familiarisation/focus-log.md"
-get "/api/feature?name=$IF2" >"$T/j"
-[ "$(pick "$T/j" "d['route']")" = lite ] && ok "and is a small change, not Quick" || bad "and is a small change, not Quick"
-I3=$(newchat)
-[ "$(istart "$I3" high)" = 200 ] && ok "high starts the full workflow" || bad "high starts the full workflow" "$(cat "$T/j")"
-IF3=$(pick "$T/j" "d['feature']")
-pick "$T/j" "d['command']" >"$T/f"
-has "with the task handed to planning" "$T/f" "/tt-adversarial-plan the task $IF3 in \""
+hasnt "and neither is written in its Ticket" "$FX/features/$IF2/$IF2 - Ticket.md" "high"
 I4=$(newchat)
-[ "$(cpost /api/intake/start "{\"chat\":\"$I4\",\"title\":\"It crashes\",\"summary\":\"The app crashes on save.\",\"kind\":\"bug\",\"level\":\"low\",\"project\":\"$IR\"}")" = 200 ] && ok "a bug starts the debugger, whatever the level" || bad "a bug starts the debugger, whatever the level" "$(cat "$T/j")"
+[ "$(cpost /api/intake/start "{\"chat\":\"$I4\",\"title\":\"It crashes\",\"summary\":\"The app crashes on save.\",\"kind\":\"bug\",\"project\":\"$IR\"}")" = 200 ] && ok "a bug card makes its feature the same way" || bad "a bug card makes its feature the same way" "$(cat "$T/j")"
+IF4=$(pick "$T/j" "d['feature']")
+has "with its link" "$T/j" "\"link\": \"#feature/$IF4\""
+hasnt "and no session" "$T/j" '"tag"'
+has "its Ticket says it is a bug" "$FX/features/$IF4/$IF4 - Ticket.md" "**Type:** Bug"
+post /api/start "{\"name\":\"$IF4\",\"section\":\"debug\"}" >"$T/j"
 pick "$T/j" "d['command']" >"$T/f"
-has "tt-debug, with the task" "$T/f" "/tt-debug the task "
-# the branch the card shows is the one made; a bad one makes nothing
+has "its first Start runs the debugger on the task" "$T/f" "/tt-debug "
+# the branch the card shows is the one made at its first Start; a bad one makes nothing
 I5=$(newchat)
-[ "$(istart "$I5" medium '"branchName":"feature/my-own-name"')" = 200 ] && ok "a branch name typed on the card is the one made" || bad "a branch name typed on the card is the one made" "$(cat "$T/j")"
-[ "$(git -C "$IR" branch --show-current)" = "feature/my-own-name" ] && ok "in the repo" || bad "in the repo" "$(git -C "$IR" branch --show-current)"
+[ "$(istart "$I5" '"branchName":"feature/my-own-name"')" = 200 ] && ok "a branch name typed on the card is kept" || bad "a branch name typed on the card is kept" "$(cat "$T/j")"
+IF5=$(pick "$T/j" "d['feature']")
+[ "$(git -C "$IR" branch --list "feature/my-own-name")" = "" ] && ok "and not made until the first Start" || bad "and not made until the first Start"
+post /api/start "{\"name\":\"$IF5\",\"section\":\"explore\"}" >"$T/j"
+[ "$(git -C "$IR" branch --show-current)" = "feature/my-own-name" ] && ok "which makes it in the repo" || bad "which makes it in the repo" "$(git -C "$IR" branch --show-current)"
 I6=$(newchat); N1=$(nfeat)
-[ "$(istart "$I6" medium '"branchName":"has space"')" = 400 ] && ok "a name git refuses is refused" || bad "a name git refuses is refused" "$(cat "$T/j")"
-[ "$(istart "$I6" medium '"branchName":"main"')" = 400 ] && ok "so is a branch that exists" || bad "so is a branch that exists" "$(cat "$T/j")"
+[ "$(istart "$I6" '"branchName":"has space"')" = 400 ] && ok "a name git refuses is refused" || bad "a name git refuses is refused" "$(cat "$T/j")"
+[ "$(istart "$I6" '"branchName":"main"')" = 400 ] && ok "so is a branch that exists" || bad "so is a branch that exists" "$(cat "$T/j")"
 [ "$(nfeat)" = "$N1" ] && ok "and nothing is left behind" || bad "and nothing is left behind" "$(nfeat) features, was $N1"
-# a Start that fails after the feature was made takes it back, so the card can try again
-[ "$(istart "$I6" medium '"isolate":true,"base":"no-such-branch"')" = 400 ] && ok "a Start that fails is refused" || bad "a Start that fails is refused" "$(cat "$T/j")"
+# a card whose base is no branch is made all the same; its first Start is the one that fails
+[ "$(istart "$I6" '"isolate":true,"base":"no-such-branch"')" = 200 ] && ok "a card with a base that isn't there is made" || bad "a card with a base that isn't there is made" "$(cat "$T/j")"
+IF6=$(pick "$T/j" "d['feature']")
+[ "$(scode "{\"name\":\"$IF6\",\"section\":\"explore\"}")" = 400 ] && ok "its first Start is refused" || bad "its first Start is refused"
+post /api/start "{\"name\":\"$IF6\",\"section\":\"explore\"}" >"$T/j"
 has "saying why" "$T/j" "no-such-branch"
-[ "$(nfeat)" = "$N1" ] && ok "and the feature it made is taken back" || bad "and the feature it made is taken back" "$(nfeat) features, was $N1"
-get "/api/chat?id=$I6" >"$T/c"
-[ "$(pick "$T/c" "(d['closed'], d['started'])")" = "(False, '')" ] && ok "the card is still open to try again" || bad "the card is still open to try again" "$(head -c 200 "$T/c")"
-[ "$(istart "$I6" medium)" = 200 ] && ok "and it works the next time" || bad "and it works the next time" "$(cat "$T/j")"
+[ -d "$FX/features/$IF6" ] && ok "the feature stays" || bad "the feature stays"
+has "and its choices are still saved for the next Start" "$TATTY_HOME/start-choices.json" "$IF6"
 rm -f "$T/intake-out" # (the stand-in claude answers every chat turn with it while it is there: the sections after this one use the stand-in too)
 fi
 fi
@@ -5926,7 +5947,7 @@ for e in call("/api/events"):
             pass
 PYEOF
 # A session Start opened, heard from: the one a restart has to keep.
-post /api/start '{"name":"Demo","row":0,"model":"","effort":""}' >"$T/j"
+post /api/start '{"name":"Demo","section":"build","model":"","effort":""}' >"$T/j"
 RT=$(pick "$T/j" "d['tag']")
 RN=$(pick "$T/j" "d['name']")
 post /api/hello "{\"tag\":\"$RT\",\"session\":\"claude-keep\"}" >/dev/null
@@ -5979,8 +6000,10 @@ if [ -f "$STAGES_SH" ]; then
 	scode() { curl -s -o "$T/sj" -w '%{http_code}' -H "X-TT-Token: $K" -H 'Content-Type: application/json' -d "$1" "$U/api/stages"; }
 	mkdir -p "$FX/features/Stage One"; cp -r "$FX/features/Draft" "$FX/features/Stage Draft"
 	get "/api/feature?name=Stage%20One" >"$T/j"
-	pick "$T/j" "d['profile']['route'] + ' ' + str(len(d['profile']['stages']))" >"$T/f"
-	has "a new feature includes every stage" "$T/f" "full 11"
+	pick "$T/j" "str(len(d['profile']['stages'])) + ' ' + str('route' in d['profile'])" >"$T/f"
+	has "a new feature includes every stage, and the profile names no route" "$T/f" "13 False"
+	pick "$T/j" "' '.join(s['key'] for s in d['profile']['stages'] if s['key'] in ('debug', 'merge'))" >"$T/f"
+	has "debug and merge are stages too" "$T/f" "debug merge"
 	pick "$T/j" "[s['why'] for s in d['profile']['stages'] if s['key'] == 'requirements'][0]" >"$T/f"
 	has "requirements say why they stay" "$T/f" "Always included"
 	[ "$(scode '{"name":"Stage One","stage":"scope","on":false}')" = 200 ] && ok "scope left out" || bad "scope left out" "$(cat "$T/sj")"
@@ -5996,17 +6019,20 @@ if [ -f "$STAGES_SH" ]; then
 	[ "$(scode '{"name":"Stage One","stage":"scope","on":true}')" = 200 ] && ok "scope back in" || bad "scope back in"
 	[ "$(scode '{"name":"Stage One","stage":"plan","on":false}')" = 200 ] && ok "plan left out" || bad "plan left out"
 	get "/api/feature?name=Stage%20One" >"$T/j"
-	pick "$T/j" "d['profile']['route'] + ' ' + str(d['liteFirst']) + ' ' + str(d['action']['modes'])" >"$T/f"
-	has "a new feature without Plan is a small change, lite first" "$T/f" "lite True ['lite']"
-	has "its lite step says why" "$T/j" "leave out Plan"
+	pick "$T/j" "[s['on'] for s in d['profile']['stages'] if s['key'] == 'plan'][0]" >"$T/f"
+	has "Plan is left out" "$T/f" False
+	pick "$T/j" "('route' in d['profile'], 'liteFirst' in d)" >"$T/f"
+	has "a feature without Plan is not a different route" "$T/f" "(False, False)"
 	pick "$T/j" "[s['on'] for s in d['profile']['stages'] if s['key'] == 'breakdown'][0]" >"$T/f"
-	has "the breakdown goes with Plan" "$T/f" False
+	has "the breakdown stays on without Plan" "$T/f" True
 	# a draft plan: a stage left out shows as skipped in the plan's stages
 	[ "$(scode '{"name":"Stage Draft","stage":"approach","on":false}')" = 200 ] && ok "approach left out of a draft" || bad "approach left out of a draft" "$(cat "$T/sj")"
 	get "/api/feature?name=Stage%20Draft" >"$T/j"
 	pick "$T/j" "' '.join(s['stage'] + '=' + s['status'] for s in d['stages'])" >"$T/f"
 	has "the plan's table follows" "$T/f" "Approach=Skipped: not selected"
-	[ "$(scode '{"name":"Stage Draft","stage":"scope","on":false}')" = 409 ] && ok "a stage in progress can't be left out" || bad "a stage in progress can't be left out"
+	[ "$(scode '{"name":"Stage Draft","stage":"scope","on":false}')" = 200 ] && ok "a stage in progress can be left out, as the toolbox allows" || bad "a stage in progress can be left out, as the toolbox allows" "$(cat "$T/sj")"
+	[ "$(scode '{"name":"Stage Draft","stage":"design","on":false}')" = 409 ] && ok "technical design can't be left out" || bad "technical design can't be left out"
+	has "with the toolbox's reason" "$T/sj" "Always included"
 else
 	echo "skip  choosing stages: the toolbox checkout has no stages.sh"
 fi
@@ -6025,17 +6051,20 @@ if [ -f "$BREAKS_SH" ]; then
 	[ "$(pick "$T/j" "d['gate']")" = None ] && ok "no break recorded: no gate" || bad "no break recorded: no gate" "$(pick "$T/j" "d['gate']")"
 	bash "$BREAKS_SH" wait "$GD" --kind challenge --step requirements --label "the Requirements challenge" --prefix GateOne --skill tt-adversarial-plan >/dev/null
 	get "/api/feature?name=Gate%20One" >"$T/j"
-	[ "$(pick "$T/j" "d['action']['kind']")" = gate ] && ok "a recorded break is the page's first action" || bad "a recorded break is the page's first action" "$(pick "$T/j" "d['action']")"
-	pick "$T/j" "(d['gate']['kind'], d['gate']['step'], d['gate']['skippable'], d['action']['label'], d['action']['skippable'])" >"$T/f"
-	has "with what comes next, and that it can be skipped" "$T/f" "('challenge', 'requirements', True, 'the Requirements challenge', True)"
+	pick "$T/j" "(d['gate']['kind'], d['gate']['step'], d['gate']['skippable'], d['gate']['label'])" >"$T/f"
+	has "a recorded break says what comes next, and that it can be skipped" "$T/f" "('challenge', 'requirements', True, 'the Requirements challenge')"
 	sleep 3; get /api/events >"$T/ev"
 	has "and the page is told (a gate event)" "$T/ev" '"type": "gate"'
 	[ "$(gpost '{"name":"Gate One","choice":"maybe"}')" = 400 ] && ok "an answer is continue, skip or stop" || bad "an answer is continue, skip or stop"
 	[ "$(gpost '{"name":"No Such","choice":"continue"}')" = 404 ] && ok "a break of no such feature" || bad "a break of no such feature"
 	[ "$(gpost '{"name":"Gate One","choice":"skip"}')" = 200 ] && ok "Skip is carried out" || bad "Skip is carried out" "$(cat "$T/gj")"
 	has "the challenge was skipped, by the toolbox's script" "$GD/Gate One - Comprehensive Tech Plan.md" "| Requirements | Closed (challenge skipped: skipped by the engineer) | R | |"
-	has "and, with no session open, the next one is started" "$T/gj" '"ok": true'
-	has "which records its breaks for Tatty" "$T/gj" "TT_BREAK=elsewhere"
+	has "with no session open, the answer asks which section to start" "$T/gj" '"ask": true'
+	hasnt "and starts none" "$T/gj" '"started"'
+	[ "$(pick "$T/gj" "(d['sections'][0]['suggested'], len(d['sections']))")" = "(True, 7)" ] && ok "the suggested section comes first of the seven" || bad "the suggested section comes first of the seven" "$(head -c 300 "$T/gj")"
+	hasnt "nothing was launched" "$T/gj" "TT_BREAK=elsewhere"
+	get "/api/sessions?name=Gate%20One" >"$T/f"
+	[ "$(pick "$T/f" "len(d)")" = 0 ] && ok "and no session is open" || bad "and no session is open"
 	[ ! -e "$GD/.tt/break" ] && ok "and the wait is cleared" || bad "and the wait is cleared"
 	get "/api/feature?name=Gate%20One" >"$T/j"
 	[ "$(pick "$T/j" "d['gate']")" = None ] && ok "so the gate is gone" || bad "so the gate is gone"
@@ -6043,12 +6072,13 @@ if [ -f "$BREAKS_SH" ]; then
 	gate_feature "Gate Two"; GD="$FX/features/Gate Two"
 	bash "$BREAKS_SH" wait "$GD" --kind stage --step design --label "Technical Design" --prefix GateTwo >/dev/null
 	get "/api/feature?name=Gate%20Two" >"$T/j"
-	pick "$T/j" "(d['action']['kind'], d['action']['skippable'], d['action']['why'])" >"$T/f"
-	has "Skip is not offered where the toolbox says no" "$T/f" "('gate', False, 'Always included"
+	pick "$T/j" "(d['gate']['skippable'], d['gate']['why'])" >"$T/f"
+	has "Skip is not offered where the toolbox says no" "$T/f" "(False, 'Always included"
 	[ "$(gpost '{"name":"Gate Two","choice":"skip"}')" = 409 ] && ok "and is refused if asked" || bad "and is refused if asked" "$(cat "$T/gj")"
 	has "with the toolbox's reason" "$T/gj" "Always included"
 	[ -e "$GD/.tt/break" ] && ok "the wait stays" || bad "the wait stays"
 	[ "$(gpost '{"name":"Gate Two","choice":"continue"}')" = 200 ] && ok "Continue is always fine" || bad "Continue is always fine" "$(cat "$T/gj")"
+	has "and asks which section to start" "$T/gj" '"ask": true'
 	# Stop clears it and starts nothing
 	gate_feature "Gate Three"; GD="$FX/features/Gate Three"
 	bash "$BREAKS_SH" wait "$GD" --kind stage --step approach --label Approach --prefix GateThree >/dev/null
@@ -6091,7 +6121,7 @@ if [ -f "$DECIDE_SH" ]; then
 	[ "$(dpost '{"name":"No Such","doc":"x - Challenges.md","id":"CH3","choice":"accept"}')" = 404 ] && ok "no such feature" || bad "no such feature"
 	# a session open for the feature is told to carry on once the last one is decided
 	post /api/project "{\"name\":\"Decide Draft\",\"path\":\"$HERE\"}" >/dev/null
-	post /api/start '{"name":"Decide Draft","row":0}' >"$T/j"
+	post /api/start '{"name":"Decide Draft","section":"plan"}' >"$T/j"
 	DTAG=$(pick "$T/j" "d['tag']")
 	has "the session records its questions for Tatty" "$T/j" "TT_DECIDE=elsewhere"
 	get "/api/inbox?wait=0&tag=$DTAG&client=claude-mod" >/dev/null
@@ -6315,7 +6345,7 @@ has "a new commit makes it stale" "$T/j" '"stale": "There are new commits'
 git -C "$DGR" reset -q --hard HEAD~1
 # a feature's branch, two work units (named in the commits), against main
 post /api/new-feature '{"name":"Diagrammed"}' >/dev/null
-post /api/start "{\"name\":\"Diagrammed\",\"row\":0,\"project\":\"$DGRW\",\"isolate\":false,\"values\":{\"idea, spec or ticket\":\"a thing\"}}" >"$T/j"
+post /api/start "{\"name\":\"Diagrammed\",\"section\":\"explore\",\"project\":\"$DGRW\",\"isolate\":false}" >"$T/j"
 has "the feature has its branch" "$T/j" '"branch": "feature/Diagrammed"'
 printf 'namespace G { public class Core { public int A; public Lib L; } }\n' >"$DGR/Assets/Game/Core.cs"
 git -C "$DGR" add -A && git -C "$DGR" $GITID commit -q -m "core uses lib (WU1)"
@@ -6388,6 +6418,20 @@ for f in diagram.js diagram-layout.js diagram.css; do
 	[ "$(code -H "X-TT-Token: $K" "$U/static/$f")" = 200 ] && ok "serves $f" || bad "serves $f"
 done
 git -C "$DGR" switch -q main
+fi
+if section sections; then
+echo "# sections: each part of a feature, starting by section"
+# tools/test-tatty-sections.py is run like the cache checks: it keeps its own folders, prints a line a check in this
+# script's own format, counted here, and needs a toolbox.
+$PY -I "$root/tools/test-tatty-sections.py" >"$T/sec.out" 2>&1; sec_rc=$?
+while IFS= read -r line; do
+	case "$line" in
+	"ok "*) pass=$((pass + 1)) ;;
+	FAIL*) fail=$((fail + 1)) ;;
+	esac
+	case "$line" in "ok "* | *" passed, "*) ;; *) printf '%s\n' "$line" ;; esac
+done <"$T/sec.out"
+[ "$sec_rc" = 0 ] && ok "the sections checks ran to the end" || bad "the sections checks ran to the end" "exit $sec_rc: $(tail -n 3 "$T/sec.out")"
 fi
 section end # (a mark for TATTY_TIMES)
 echo "# close"

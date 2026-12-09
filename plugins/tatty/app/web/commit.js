@@ -1,5 +1,5 @@
 // Committing what the workflow left (the server's "committing what the workflow left").
-// Once a build is complete, a card in "Where it stands" says when the feature's branch has
+// Once Build is done (or Review is under way), a card in the attention strip says when the feature's branch has
 // uncommitted files (a review only reads commits), and the Commit page (#feature/<name>/commit)
 // lists them, marks the ones the workflow's own task results name, suggests a message and
 // stages and commits what is chosen -- or everything -- on a click. A click on a file shows what
@@ -25,7 +25,7 @@ const skipCommit = f => skipStep(f, "commit");
 // A quiet look at the repo, in the background (git can be slow in a big repo): the card appears
 // only when there is something to commit (or git couldn't say), and the review step says to commit first.
 function commitCard(f) {
-  if (f.phase !== "complete") return "";
+  if (sectionState(f, "build") !== "done" && sectionState(f, "review") !== "doing") return "";
   const slot = el("div", { id: "commit-slot" });
   const load = () => api("/api/commit?name=" + encodeURIComponent(f.name)).then(info => {
     if (!slot.isConnected || !info.repo || info.skipped) return;
@@ -88,26 +88,46 @@ async function commitDiffPane(f, x, pane) {
     who.length ? el("div", { class: "cd-who" }, ...who) : "", body);
 }
 
-async function commitPage(f, main) {
+async function commitPage(f, main, pick = {}) {
   const enc = encodeURIComponent;
   main.replaceChildren(el("p", { class: "dim pad" }, "Looking at the repo…"));
   const put = (...nodes) => main.replaceChildren(el("div", { class: "commit-page" }, ...nodes));
   const back = el("a", { href: featureHref(f.name) }, "← Overview");
   let info;
-  try { info = await api("/api/commit?name=" + enc(f.name) + "&detail=1"); }
+  const again = next => commitPage(f, main, next || pick);
+  try { info = await api("/api/commit?name=" + enc(f.name) + "&detail=1" + (pick.repo ? "&repo=" + enc(pick.repo) : "") + (pick.branch ? "&branch=" + enc(pick.branch) : "")); }
   catch (e) { put(el("h2", {}, "Commit your changes"), el("p", { class: "st missing" }, String(e.message || e)), back); return; }
   const head = el("h2", {}, "Commit your changes");
-  if (!info.repo) { put(head, el("p", { class: "st missing" }, info.note), back); return; }
-  const where = el("div", { class: "small" }, "Repo ", el("code", {}, info.repo), " · branch ", el("code", {}, info.current || "(detached HEAD)"));
+  if (!info.repo) {
+    put(head, el("p", { class: "st missing" }, info.note), pick.repo || pick.branch ? el("button", { type: "button", id: "commit-target-reset", onclick: () => again({}) }, "Back to the feature's own repo and branch") : "", back);
+    return;
+  }
+  // Which repo (or worktree) and branch the commit goes to: the feature's own unless the person picks another here.
+  const repoSel = el("select", { id: "commit-repo", "aria-label": "repository or worktree to commit in" },
+    ...info.repos.map(r => el("option", { value: r, selected: r.toLowerCase() === info.repo.toLowerCase() }, r + (r.toLowerCase() === String(info.ownRepo).toLowerCase() ? " (the feature's)" : ""))));
+  const branches = info.branches.includes(info.branch) || !info.branch ? info.branches : [info.branch, ...info.branches];
+  const branchSel = el("select", { id: "commit-branch", "aria-label": "branch to commit on" },
+    ...branches.map(b => el("option", { value: b, selected: b === (info.branch || info.current) }, b + (b === info.current ? " (checked out)" : ""))));
+  repoSel.addEventListener("change", () => again({ repo: repoSel.value }));
+  branchSel.addEventListener("change", () => again({ repo: info.repo, branch: branchSel.value }));
+  const where = el("div", { class: "card commit-target", id: "commit-target" },
+    el("div", { class: "start-actions" }, el("label", {}, "Repo ", repoSel), el("label", {}, "Branch ", branchSel),
+      info.picked ? el("button", { type: "button", class: "linkish", id: "commit-target-reset", onclick: () => again({}) }, "Use the feature's own") : ""),
+    el("p", { class: "small dim" }, "Checked out now: ", el("code", {}, info.current || "(detached HEAD)"), ". The commit lands on the branch that is checked out in the repo chosen here."));
   const skipBtn = el("button", { type: "button", id: "commit-skip", onclick: () => skipCommit(f) }, "Skip commit");
   if (info.error) {
     put(head, where, el("p", { class: "st missing", id: "commit-git-error" }, "git couldn't list the changes: " + info.error),
-      el("div", { class: "start-actions" }, el("button", { type: "button", id: "commit-retry", onclick: () => commitPage(f, main) }, "Try again"), skipBtn), back);
+      el("div", { class: "start-actions" }, el("button", { type: "button", id: "commit-retry", onclick: () => again() }, "Try again"), skipBtn), back);
     return;
   }
   const wrong = info.branch && info.current !== info.branch;
   const warn = [
-    wrong ? el("p", { class: "st missing", id: "commit-wrong-branch" }, `The repo is on ${info.current || "a detached HEAD"}, not this feature's branch ${info.branch}. Switch it first, so the commit lands on the right branch.`) : "",
+    wrong ? el("div", {}, el("p", { class: "st missing", id: "commit-wrong-branch" }, `The repo is on ${info.current || "a detached HEAD"}, not ${info.picked ? "the branch you chose" : "this feature's branch"} ${info.branch}. Switch it, so the commit lands on the right branch.`),
+      el("button", { type: "button", id: "commit-switch", onclick: async ev => {
+        ev.target.disabled = true;
+        try { await api("/api/commit/switch", { name: f.name, repo: info.repo, branch: info.branch }); again(); }
+        catch (e) { ev.target.disabled = false; alert(e.message || e); }
+      } }, `Switch the repo to ${info.branch}`)) : "",
     !wrong && !info.current ? el("p", { class: "st missing", id: "commit-detached" }, "The repo is on a detached HEAD. Switch it to a branch first, so the commit isn't lost.") : "",
     info.conflicts.length ? el("p", { class: "st missing" }, `Files in conflict: ${info.conflicts.slice(0, 3).join(", ")}. Resolve them first.`) : "",
     info.truncated ? el("p", { class: "st missing", id: "commit-truncated" }, "More files changed than are listed here (folders of new files are shown as one line). Choose files to commit; Commit everything is off.") : ""];
@@ -171,16 +191,16 @@ async function commitPage(f, main) {
     selectedBtn.disabled = allBtn.disabled = true;
     result.replaceChildren(el("span", { class: "dim small" }, "Committing…"));
     try {
-      const r = await api("/api/commit", { name: f.name, message: message.value, ...body, ...(Object.keys(prints).length ? { prints } : {}) });
+      const r = await api("/api/commit", { name: f.name, message: message.value, ...body, ...(pick.repo ? { repo: pick.repo } : {}), ...(pick.branch ? { branch: pick.branch } : {}), ...(Object.keys(prints).length ? { prints } : {}) });
       featureCache.delete(f.name);
       put(el("h2", {}, "Committed"), el("div", { class: "card", id: "commit-done" },
         el("p", {}, el("code", {}, r.commit), " ", r.subject), el("p", { class: "small dim" }, `${r.files} file${r.files === 1 ? "" : "s"} on ${info.current}. Nothing was pushed.` + (r.reviewDone ? " The review is done." : "")),
         el("div", { class: "start-actions" },
           el("a", { class: "go-btn", id: "commit-next", href: featureHref(f.name) }, r.reviewDone ? "Back to the feature: on to the request" : "Back to the feature: review it"),
-          el("button", { type: "button", id: "commit-more", onclick: () => commitPage(f, main) }, "Commit more files"))));
+          el("button", { type: "button", id: "commit-more", onclick: () => again() }, "Commit more files"))));
     } catch (e) {
       result.replaceChildren(el("pre", { class: "st missing commit-error" }, String(e.message || e)),
-        el("button", { type: "button", id: "commit-reload", onclick: () => commitPage(f, main) }, "Reload the list"));
+        el("button", { type: "button", id: "commit-reload", onclick: () => again() }, "Reload the list"));
       sync();
     }
   };

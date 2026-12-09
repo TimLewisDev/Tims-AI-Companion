@@ -582,11 +582,11 @@ async function mrPage(f, main) {
   await view.reload("", false);
 }
 
-// The Overview's button to this page: a request exists, so this is where to look after it. It is not tied to the
-// step the workflow is on (a session may be running, a break waiting), and says in a line what needs attention.
+// The feature page's way to this page once a request exists: this is where to look after it. It is not tied to
+// the step the workflow is on (a session may be running, a break waiting), and says in a line what needs attention.
 function mrGateButton(f) {
   const m = f.merge || {};
-  if (f.phase !== "complete" || !m.url || m.skipped) return "";
+  if (!m.url || m.skipped) return "";
   const n = m.mr || {};
   const bits = [];
   if (n.open) bits.push(["warn", `${n.open} open comment${n.open === 1 ? "" : "s"}`]);

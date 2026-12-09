@@ -1,7 +1,7 @@
 // The board that Tatty's Tasks (tasks.js) and Jira (jira.js) pages share, as
 // whiteboard.js is the one the design pages share: columns of cards you drag
 // between (or move with Alt+arrows), a filter, the ⋯ menu of each column, the
-// panel at the right, and the Start workflow section with its Start lite and the
+// panel at the right, and the Start workflow section with the
 // folder the work is done in. A page makes one with makeTaskBoard(o) and keeps
 // what is its own: where the data comes from, what a card shows, what a drop
 // does, and the panel's fields.
@@ -9,7 +9,7 @@
 // o (the host's):
 //   box, id, item   the page's element; the prefix of the board's DOM ids
 //                   (id "tasks": #tasks-board, #tasks-filter, ...); of the panel's
-//                   (item "task": #task-start, #task-start-lite, #task-workdir, ...)
+//                   (item "task": #task-start,#task-workdir, ...)
 //   noun            "task" or "ticket", for what the board says
 //   client          sent with a cancel, so the host's own event isn't news to it
 //   load()          the board's data, as { columns: [{ id, name, tasks[], cat? }],
@@ -34,7 +34,7 @@
 //   workflowSection, wfWords, wfLine, destroy }; s is the state (data, view, filter, ...).
 // Uses app.js's el, api and tell, and features.js's chip, copyable, featureHref,
 // pickFolder, cancelWorkflow, cancelWorkflowText, sessionStatus, sessionInfo,
-// sessionEvents, ROUTES and PHASES; models.js's modelPicker.
+// sessionEvents and SECTION_LABELS; models.js's modelPicker.
 "use strict";
 
 const TB_MODE_SHORT = { starting: "opening", thinking: "working", tool: "working", ask: "waiting for you", waiting: "waiting on a command", idle: "idle", lost: "not heard from", ended: "ended" };
@@ -133,8 +133,8 @@ function makeTaskBoard(o) {
       "data-cat": c.cat || null }, head, list, more, foot);
   }
 
-  // A card's workflow in a few words (route · stage · session), for its line; the
-  // server sends one for each started card that isn't done (data.workflows).
+  // A card's feature in a few words (sections done · next section · session), for
+  // its line; the server sends one for each started card that isn't done (data.workflows).
   function wfWords(w) {
     if (!w || w.missing) return null;
     const sess = w.session;
@@ -143,7 +143,10 @@ function makeTaskBoard(o) {
       const [, , mode, , n] = sessionStatus(sessionInfo.get(sess.tag) || sess, sessionEvents.get(sess.tag) || []);
       word = mode === "agents" ? `${n} subagent${n > 1 ? "s" : ""} working` : TB_MODE_SHORT[mode] || sess.status;
     }
-    return [ROUTES[w.route] || w.route, PHASES[w.phase] || w.stage || w.phase, word];
+    const list = w.sections || [];
+    const done = list.filter(x => x.state === "done" || x.state === "skipped").length;
+    const next = w.suggested ? (SECTION_LABELS[w.suggested] || w.suggested) : "";
+    return [`${done} of ${list.length} sections done`, next ? `Next: ${next}` : "Nothing to start", word];
   }
   function wfLine(id) {
     const words = wfWords(((s.data || {}).workflows || {})[id]);
@@ -498,8 +501,8 @@ function makeTaskBoard(o) {
 
   // ----------------------------------------------------------- Start workflow
 
-  // The workflow started from a card: which route it is on, where it stands, its
-  // session, a way to its feature and its tab, and Cancel. The box is filled again
+  // The feature made from a card: how many of its sections are done, the one to
+  // start next, its session, a way to its feature and its tab, and Cancel. The box is filled again
   // whenever the board is read (the status of its session moves without the
   // card's own file changing). c: { id, feature, close(), cancelled(answer) }.
   function workflowSection(c) {
@@ -517,7 +520,7 @@ function makeTaskBoard(o) {
         c.cancelled(r);
       } }, "Cancel workflow");
       box.replaceChildren(
-        el("div", { class: "start-title" }, `A workflow was started from this ${o.noun}`),
+        el("div", { class: "start-title" }, `A feature was made from this ${o.noun}`),
         words ? el("div", { id: o.item + "-workflow-state" }, chip(words[0], "route"), " ", chip(words[1], "now"), " ",
           sess ? el("a", { href: "#workflows/" + encodeURIComponent(sess.tag), onclick: () => c.close(true), title: sess.name }, words[2])
             : el("span", { class: "dim" }, words[2]))
@@ -530,11 +533,11 @@ function makeTaskBoard(o) {
     return box;
   }
 
-  // Start workflow, and Start lite: the feature's name, the project the session
-  // runs in, the folder the work is done in when that is another, the model; then
-  // the host's server makes the folder, writes the card in as its Ticket, starts
-  // the session and moves the card on. c: { id, label, name, project, workdir,
-  // started, send(fields), close(force), after(), more(answer), moves, cancelled(answer) }.
+  // Start workflow: the feature's name, the project the work is done in, the
+  // folder it is done in when that is another, the model; then the host's server
+  // makes the folder, writes the card in as its Ticket and moves the card on, and
+  // the page goes to the feature. c: { id, label, name, project, workdir,
+  // started, send(fields), close(force), moves, cancelled(answer) }.
   function startSection(c) {
     if (c.started) return workflowSection({ id: c.id, feature: c.started, close: c.close, cancelled: c.cancelled, stays: c.stays });
     const name = el("input", { id: o.item + "-feature", value: c.name, "aria-label": "Feature name" });
@@ -543,7 +546,6 @@ function makeTaskBoard(o) {
     const where = el("span", {});
     const whereWork = el("span", {});
     const go = el("button", { type: "button", class: "primary", id: o.item + "-start" }, "Start workflow");
-    const goLite = el("button", { type: "button", id: o.item + "-start-lite" }, "Start lite");
     const result = el("div", { class: "start-result" });
     const picker = modelPicker(o.item + "-start-" + c.id);
     // Ticked, the workflow gets a branch in a worktree of its own (see the Start panel on a feature's page); unticked, the branch
@@ -591,7 +593,7 @@ function makeTaskBoard(o) {
     const drawWhere = () => {
       where.replaceChildren(project ? copyable(project) : el("strong", { class: "st missing" }, "no project chosen yet"));
       whereWork.replaceChildren(workdir ? copyable(workdir) : el("span", { class: "dim" }, "the project itself"));
-      go.disabled = goLite.disabled = !project || !name.value.trim();
+      go.disabled = !project || !name.value.trim();
     };
     const redrawBranch = () => { clearTimeout(branchTimer); branchTimer = setTimeout(proposeBranch, 300); };
     const choose = el("button", { type: "button", onclick: async () => {
@@ -604,27 +606,22 @@ function makeTaskBoard(o) {
     } }, "Choose…");
     const clearWork = el("button", { type: "button", onclick: () => { workdir = ""; drawWhere(); loadPool(); proposeBranch(); } }, "Clear");
     name.addEventListener("input", () => { drawWhere(); redrawBranch(); });
-    const begin = mode => async () => {
-      go.disabled = goLite.disabled = true;
-      result.replaceChildren(el("span", { class: "dim small" }, "Making the feature and opening a session…"));
+    const begin = async () => {
+      go.disabled = true;
+      result.replaceChildren(el("span", { class: "dim small" }, "Making the feature…"));
       tell("allow-foreground");
       try {
-        const r = await c.send({ id: c.id, project, workdir, mode, feature: name.value.trim(), ...(branchEdited && branchBox.value.trim() ? { branchName: branchBox.value.trim() } : {}), ...(own.checked ? { isolate: true, ...(slotSel.value && !slotRow.hidden ? { slot: slotSel.value } : {}) } : {}), ...picker.fields() });
+        const r = await c.send({ id: c.id, project, workdir, feature: name.value.trim(), ...(branchEdited && branchBox.value.trim() ? { branchName: branchBox.value.trim() } : {}), ...(own.checked ? { isolate: true, ...(slotSel.value && !slotRow.hidden ? { slot: slotSel.value } : {}) } : {}), ...picker.fields() });
         if (r.ok) {
           c.close(true);
-          location.hash = featureHref(r.feature); // its page shows the session as it runs
-          return;
+          location.hash = typeof r.link === "string" && r.link.startsWith("#") ? r.link : featureHref(r.feature);
         }
-        result.replaceChildren(el("p", { class: "st missing" }, "Couldn't open a terminal here. Run this yourself:"), el("pre", {}, r.said),
-          c.more ? c.more(r) : "");
-        if (c.after) c.after(r);
       } catch (e) {
         result.replaceChildren(el("p", { class: "st missing" }, String(e.message || e)));
         drawWhere();
       }
     };
-    go.addEventListener("click", begin("full"));
-    goLite.addEventListener("click", begin("lite"));
+    go.addEventListener("click", begin);
     drawWhere();
     loadPool();
     proposeBranch();
@@ -638,10 +635,9 @@ function makeTaskBoard(o) {
       el("div", { class: "own-worktree small" }, el("label", {}, own, " Own worktree (a branch in a free slot of the worktree pool, so other workflows can run at the same time)"), slotRow),
       el("div", { class: "small dim" }, "Only the worktree pool makes worktrees (create one on the Worktrees page). Ticked for you when the project has a pool; unticked, the branch is made in the checkout as it is."),
       picker.node,
-      el("div", { class: "small dim" }, `Writes the ${o.noun} into the feature's folder as its Ticket and opens a new Claude session. `,
-        "Start workflow plans it in full; Start lite writes a one-page brief for a small change. ",
+      el("div", { class: "small dim" }, `Writes the ${o.noun} into the feature's folder as its Ticket and opens the feature's page, where you start the sections you want. `,
         "When it works in another folder, code, git and checks are for that folder only", c.moves ? `. ${c.moves}` : "."),
-      el("div", { class: "start-actions" }, go, " ", goLite),
+      el("div", { class: "start-actions" }, go),
       result);
   }
 

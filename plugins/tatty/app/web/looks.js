@@ -12,8 +12,10 @@
 //
 // A journey draws a model, never a feature: { nodes: [{k, l, plan, units}], st: [done|now|next|todo|
 // skip|out], cur, mode: running|gate|decide|complete, units, dec, base }. features.js makes it from a
-// feature (journeyModel); the shop draws a sample one. (waiting: a session is open but idle, the
-// stage being worked on is where it stands.) When the same feature's model changes between two
+// feature (journeyModel); the shop draws a sample one. A node's k is what onNode is called with when
+// the node is clicked. (waiting: a session is open but idle, the stage being worked on is where it
+// stands.) idle (a session is open but is waiting for the person) and session (the working session's
+// name) are optional model fields that only heroText reads. When the same feature's model changes between two
 // draws, the change is played: a stage closed, the route moved on, a skip, a decision, the merge.
 //
 // The page's CSP allows no inline styles: SVG is built through the DOM, styling is classes and the
@@ -22,7 +24,7 @@
 // the window is visible.
 //
 // window.TattyLooks: register(look), kit, worn(), wear(id), follow(id), tryOn(id), tryOff(), load(id),
-// journey(model, {key, mini, look, still}), voc(), continueLabel(model), sample(state).
+// journey(model, {key, mini, look, still, onNode}), voc(), continueLabel(model), sample(state).
 "use strict";
 
 (() => {
@@ -123,14 +125,20 @@
   function heroText(m) {
     const cur = m.nodes[m.cur] || { l: "" }, ld = lastDone(m, m.cur);
     const unit = cur.units && m.st[m.cur] !== "todo" ? ` · unit ${Math.min(m.units + 1, cur.units)} of ${cur.units}` : "";
+    const sess = m.session ? ` ${m.session}` : "";
     switch (m.mode) {
-      case "running": return { kick: "Now", big: cur.l + unit, sub: "A session is working on it" };
+      case "running": return { kick: "Now", big: cur.l + unit, sub: m.session ? `A ${m.session} session is working on it` : "A session is working on it" };
       case "decide": return m.dec
         ? { kick: cur.l, big: `${m.dec} ${m.dec === 1 ? "decision needs" : "decisions need"} you`, sub: "Answer them and the work goes on" }
         : { kick: cur.l, big: "Waiting on you", sub: m.what === "validate" ? "Checks wait for your result" : "Something needs your call" };
       case "complete": return { kick: "Merged", big: "Journey complete", sub: m.base ? `Merged into ${m.base}` : "The work is merged" };
-      case "waiting": return { kick: cur.l + unit, big: "Waiting for you", sub: "Its session is idle: open it to carry on" };
-      default: return { kick: ld >= 0 ? `${m.nodes[ld].l} complete` : "Ready to start", big: `Next: ${cur.l}`, sub: "Nothing starts until you continue" };
+      case "waiting": if (m.idle) return { kick: cur.l + unit, big: "Waiting for you", sub: `The${sess} session is open but idle: open it to carry on` };
+      // falls through: no session is open
+      default: {
+        const some = m.st.some(x => x === "done");
+        if (!some) return { kick: "Ready to start", big: "Nothing started yet", sub: `Suggested next: ${cur.l}. Pick any section below to start it.` };
+        return { kick: "Part-built", big: `Suggested next: ${cur.l}`, sub: m.mode === "gate" ? "It stopped at a break: answer it below" : "Nothing runs until you start a section." };
+      }
     }
   }
   function heroNode(card) {
@@ -199,7 +207,7 @@
   function journey(model, o) {
     o = o || {};
     const mock = H("div", "");
-    const card = { dir: null, mock, m: model, uid: ++UID, mini: !!o.mini, ev: null, refs: null, visible: true, pending: true, born: performance.now(), seen: false, follows: !o.look, still: !!o.still };
+    const card = { onNode: typeof o.onNode === "function" ? o.onNode : null, dir: null, mock, m: model, uid: ++UID, mini: !!o.mini, ev: null, refs: null, visible: true, pending: true, born: performance.now(), seen: false, follows: !o.look, still: !!o.still };
     if (o.key) { card.ev = change(lastModels.get(o.key), model); lastModels.set(o.key, JSON.parse(JSON.stringify(model))); }
     mock.append(...(card.mini ? [] : [H("div", "jy-hero")]));
     const scene = H("div", "jy-scene");
@@ -297,7 +305,7 @@
     view: "0 52 1000 132",
     voc: { cont: "Continue to", skip: "Skip", stop: "Stop here" },
     pts(m) { const N = m.nodes.length; return m.nodes.map((n, i) => [60 + 880 * i / Math.max(1, N - 1), 120]); },
-    draw(svg, m) {
+    draw(svg, m, card) {
       const pts = this.pts(m), g = S("g", {}, svg), mk = markerAt(m), y = 120, N = m.nodes.length, span = planSpan(m);
       if (span) {
         const bx0 = pts[span[0]][0] - 12, bx1 = pts[span[1]][0] + 12;
@@ -311,6 +319,11 @@
         if (s === "now") S("circle", { r: r + 9, class: "halo" }, ng);
         if (s === "next") S("circle", { r: r + 6, class: "nring" }, ng);
         S("circle", { r: s === "out" ? 3 : r, class: "dotf" }, ng);
+        if (n.k) outer.setAttribute("data-k", n.k);
+        if (card && card.onNode && n.k) {
+          outer.classList.add("hl-go");
+          outer.addEventListener("click", () => card.onNode(n.k));
+        }
         const lb = T(n.l, { y: 30, class: "lbl" }, outer);
         if (s === "todo") lb.classList.add("todo"); if (s === "skip") lb.classList.add("struck");
         if (s === "out") { lb.classList.add("faint"); T("left out", { y: 43, class: "lbl2" }, outer); }

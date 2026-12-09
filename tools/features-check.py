@@ -12,30 +12,33 @@ usage: features-check.py <browser exe> <page url> [feature | --stories | --tasks
 --settings only the Settings page's connections, session and step models, and a model picker; it
 changes a step's model and puts it back, so run it on a server with a throwaway TT_CONFIG_DIR;
 --tabs only the workflow tabs on the Features page, from sample sessions (nothing is started);
---actions only the one thing a feature's page offers first (Start Workflow / Start Workflow Lite, Continue, Decisions Needed,
-Commit, Open session) and More options, from stand-in features (the page's api() stood in for: nothing is started);
+--actions only the section list of a feature's page, from stand-in features (the page's api() stood in for: nothing is
+started): a Start button per section, Quick start, Revise or start fresh, the units a plan revision may affect with Reopen
+and Accept, a running section, going back from Review and Merge, and the attention strip (Decisions Needed, the break's
+Continue, Skip and Stop and the section choice that follows, the unit gate, Commit);
 --sections only the Features page's Live Features and other features sections, from sample live states (the page's api() stood in for: nothing is started);
 --split only the documents split beside a workflow tab: it starts two sessions (no terminal opens), uses real mouse input and
 writes nothing to the features, so a throwaway home is still best;
 --chats only the chats: side chats from selected text and from a code block in a workflow's reply, the "+" on
-either side of the split, a reload; it starts a session (no terminal opens) and sends messages, so run it on a
-throwaway home whose server has a stand-in claude (TATTY_CLAUDE), or every message is a real turn;
+either side of the split, a reload; it starts a session (no terminal opens) and sends messages, and a section
+already running answers 409, so run it on its own fresh throwaway root and home whose server has a stand-in claude (TATTY_CLAUDE), or every message is a real turn;
 --archive only Archive, Restore and Delete on a feature it makes itself ("Walk archive"): real mouse and
 keys on the split button, its menu, the Delete panel and the Archived section. It deletes a folder, so only ever on a
 throwaway root;
 --stages only the Stages button on a feature it makes itself ("Walk stages"): real mouse and keys on its menu,
-leaving Scope, Plan and Review out and putting them back. It writes the feature's stage profile, so a throwaway root only;
+leaving Scope, Plan and Review out and putting them back, and the section list's Needed switch. It writes the feature's stage profile, so a throwaway root only;
 --review only the review step's Start panel (the page's api() stood in for: nothing is started);
 --mrs only the Merge requests page: the inbox, a request's Files, Discussion and Review, and the confirm sheet (the page's api() stood in for: nothing is sent);
 --commit only the Commit page and its card (the page's api() and confirm() stood in for: nothing is committed);
---intake      only the Engineering home's task box: the box and the card it draws, the effort slider's stops, a bug, Create and start
+--intake      only the Engineering home's task box: the box and the card it draws (no slider, no Feature or Bug choice), Create and open
+sending what the card shows and going to the new feature's page, and a bug's hint to start with Debug
 (the page's api() stood in for: nothing is made);
 --decide      only the Decide page and its overview line (the page's api() stood in for: nothing is written);
 --debug       only Settings' Debug section (coins in and out, unlocks locked again) and the shop's line saying whose wallet it is (the page's api() stood in: nothing is written);
 --modes       only the top bar's modes while in the shop: choosing one leaves it for that mode's home page (modes set on the page);
 --launcher    only the Hub as a launcher that stays: Open on a card, a second project, a window closed elsewhere, the form left
 alone (the page's api() stood in for: nothing is opened);
---suggestions only the Review step on the page: the tracker's chips, the link rows and the Review page (the page's api() stood in for: nothing is written);
+--suggestions only the Review step on the page: the Review row's chips, the attention strip's links and the Review page (the page's api() stood in for: nothing is written);
 --diff only the Code Diff section: it puts T03 In Progress in the Demo feature's Task Status (and puts it back), starts a
 session (no terminal opens) that reports one edit, and reports the rail item, the red and green cells, the progress bar
 and the task's chip; a throwaway root and home only;
@@ -322,11 +325,9 @@ def check_sections(p):
             headings: [...document.querySelectorAll('#page-home .fsec-head h3')].map(h => h.textContent) }})""")
         res["cardParts"] = p.js(f"""{cards}.map(c => {{
             const t = s => (c.querySelector(s) || {{}}).textContent || '';
-            const chips = [...c.querySelectorAll('.chip')];
-            const phase = chips.find(x => !x.classList.contains('route') && !x.classList.contains('live'));
-            return {{ name: t('strong.hcard-name'), route: t('.chip.route'), live: t('.chip.live'), phase: phase ? phase.textContent : '',
-                      text: t('.hcard-text'), bar: !!c.querySelector('.bar'), barLabel: (c.querySelector('.bar') || {{}}).textContent || '',
-                      foot: t('.hcard-foot'), next: t('.hcard-next .copyable code') }}; }})""")
+            return {{ name: t('strong.hcard-name'), live: t('.chip.live'), dots: [...c.querySelectorAll('.sec-dots .sec-dot')].map(d => d.title),
+                      suggested: t('.hcard-sug'), bar: !!c.querySelector('.bar'), barLabel: (c.querySelector('.bar') || {{}}).textContent || '',
+                      foot: t('.hcard-foot') }}; }})""")
         p.js("window.__liveNames = []; renderHome(true); 1")
         wait(p, "document.querySelectorAll('#page-home .fsec-live .hcard').length === 0 && !!document.querySelector('#page-home .fsec-live .fsec-empty')")
         res["noneLive"] = p.js(f"""({{ liveCards: document.querySelectorAll('#page-home .fsec-live .hcard').length,
@@ -520,8 +521,8 @@ def check_split(p):
     p.js("window.confirm = m => { window.__asked.push(m); return window.__yes; }; window.__asked = []; window.__yes = true; location.hash = '#home'; 1")
     wait(p, "!!document.querySelector('#page-home .wtabs')")
     p.js("""window.__t = null; api('/api/root').then(r => Promise.all([
-            api('/api/start', { name: 'Draft', row: 'workflow', project: r.root }),
-            api('/api/start', { name: 'Demo', row: 'workflow', project: r.root })])).then(([a, b]) => {
+            api('/api/start', { name: 'Draft', section: 'explore', project: r.root }),
+            api('/api/start', { name: 'Demo', section: 'build', project: r.root })])).then(([a, b]) => {
               window.__t = [a.tag, b.tag];
               return api('/api/hello', { session: 'sess-d', tag: a.tag }).then(() => api('/api/activity', { tag: a.tag, kind: 'reply',
                 text: 'The question is CH1, the requirement it concerns is R1, and the proposal is P1.' }));
@@ -673,7 +674,7 @@ def check_chats(p):
     wait(p, "!!document.querySelector('#page-home .wtabs')")
     res["oldChat"] = p.js("""({ column: getComputedStyle(document.querySelector('.feed-col')).display,
                               box: !!document.querySelector('#say'), toggle: !!document.querySelector('#chat-toggle') })""")
-    p.js("""window.__t = null; api('/api/root').then(r => api('/api/start', { name: 'Draft', row: 'workflow', project: r.root })).then(a => {
+    p.js("""window.__t = null; api('/api/root').then(r => api('/api/start', { name: 'Draft', section: 'explore', project: r.root })).then(a => {
               window.__t = a.tag;
               return api('/api/hello', { session: 'sess-chat', tag: a.tag }).then(() => api('/api/activity', { tag: a.tag, kind: 'reply',
                 text: 'Run the checks first.\\n\\n```bash\\nbash tools/test-tatty.sh\\n```\\n\\nThen retry the upload when they pass.' }));
@@ -765,7 +766,7 @@ def check_chats(p):
 def check_jira(p):
     """The Jira board, drawn from a sample board in the page with the page's api() stood in for by a small
     Jira (nothing is fetched from Jira, nothing started), and real mouse input: its columns, a ticket's
-    panel (Start workflow, Start lite, the folder the work is done in), Esc, the column menu (move, hide,
+    panel (Start, which makes the feature and opens its page, and the folder the work is done in), Esc, the column menu (move, hide,
     show), a card dragged to another status (a move in Jira, shown where it was dropped until Jira has
     made it) and within one status (only a place), and the nav item shown in the production mode only."""
     res = {}
@@ -820,7 +821,7 @@ def check_jira(p):
           return view();
         }
         if (path === '/api/jira/move') { st.busy = ['move:' + body.key]; st.moves.push([body.key, body.to]); return view(); }
-        if (path === '/api/jira/start') { st.starts.push(body); return { ok: true, feature: body.feature }; }
+        if (path === '/api/jira/start') { st.starts.push(body); return { ok: true, feature: body.feature, link: '#feature/' + body.feature }; }
         if (path.startsWith('/api/jira/issue?')) return { key: path.split('=')[1], cached: false };
         return window.__apiWas(path, body);
       };
@@ -844,13 +845,14 @@ def check_jira(p):
                              name: (document.querySelector('#jira-feature') || {}).value,
                              moveTo: [...document.querySelectorAll('.jmove-to')].map(b => b.textContent),
                              start: (document.querySelector('#jira-start') || {}).disabled,
-                             startLite: (document.querySelector('#jira-start-lite') || {}).disabled,
                              workdirPicker: !!document.querySelector('#jira-workdir') })""")
-    # Start lite, with the project and the folder the work is done in set
+    # Start, with the project and the folder the work is done in set: the feature is made and its page opens
     p.js("""(() => { jiraNow.project = '/work/project'; jiraNow.workdir = '/work/other'; showTicket('S-2'); })(); 1""")
-    p.js("document.querySelector('#jira-start-lite').click(); 1")
+    p.js("document.querySelector('#jira-start').click(); 1")
     wait(p, "__jira.starts.length > 0")
-    res["startLite"] = p.js("__jira.starts[0]")
+    res["start"] = p.js("__jira.starts[0]")
+    wait(p, "location.hash.startsWith('#feature/')")
+    res["opened"] = p.js("decodeURIComponent(location.hash)")
     p.js("location.hash = '#jira'; 1")
     wait(p, "!document.querySelector('.tpanel')")
     # Esc closes the panel
@@ -1542,11 +1544,26 @@ def check_archive(p):
     return res
 
 
+def install_section_helpers(p):
+    """Defines window.__sec, window.__secs and window.__list in the page: stand-in section rows for a
+    feature built by hand, so a walk can give a stand-in feature `sections: window.__secs({ build: 'done' })`
+    (a section not named is `todo`; the second argument adds fields to a named section)."""
+    p.js("""(() => {
+      const CHAINS = { explore: ['tt-familiarise', 'tt-familiarisation-doc'], debug: ['tt-debug', 'tt-debug-doc'], plan: ['tt-adversarial-plan'], breakdown: ['tt-task-breakdown'],
+                       build: ['tt-execute'], review: ['tatty:review', 'tatty:apply-review'], merge: ['tatty:merge'] };
+      window.__sec = (key, state, extra = {}) => ({ key, label: SECTION_LABELS[key], state, why: '', missing: '', supplies: '', docs: [], stale: [], chain: CHAINS[key], next: null,
+        suggested: false, canStart: state !== 'blocked' && state !== 'skipped', running: null, skipped: state === 'skipped' ? 'profile' : null, quickOk: false, ...extra });
+      window.__secs = (states, extra = {}) => { window.__list = SECTION_ORDER.map(k => window.__sec(k, states[k] || 'todo', extra[k] || {})); return window.__list; };
+      window.__list = [];
+      return 1; })()""")
+
+
 def check_stages(p):
     """The Stages button on a feature of its own ("Walk stages"), with real mouse and keys: the
     menu's rows and which are locked, leaving Scope out and the menu opening again with it
-    unticked, Plan out (a new feature then starts on the lite route), Review out (the tracker
-    loses its step), and putting each back. It writes the feature's stage profile, so only ever
+    unticked, Plan out (the Plan section is marked skipped; Task Breakdown and Build stay as they were),
+    Review out (the Review node leaves the scene, and the section list's Needed checkbox, #needed-review,
+    is read as unchecked), and putting each back. It writes the feature's stage profile, so only ever
     on a throwaway root."""
     res, name = {}, "Walk stages"
     q = json.dumps(name)
@@ -1555,6 +1572,7 @@ def check_stages(p):
     p.js(f"location.hash = '#feature/' + encodeURIComponent({q}); 1")
     wait(p, "!!document.querySelector('#feature-stages')")
     rows = "[...document.querySelectorAll('.linkmenu-item')].map(b => b.textContent.trim() + (b.disabled ? ' (locked)' : ''))"
+    review_row = """(() => { const r = document.querySelector('#sec-review'), n = document.querySelector('#needed-review'); return { row: r ? r.className : null, neededChecked: n ? n.checked : null }; })()"""
 
     def open_menu():
         click(p, *center(p, "#feature-stages"))
@@ -1569,6 +1587,8 @@ def check_stages(p):
     res["button"] = p.js("document.querySelector('#feature-stages').getAttribute('aria-haspopup')")
     res["opens"] = open_menu()
     res["menu"] = p.js(rows)
+    locked = "[...document.querySelectorAll('.linkmenu-item')].filter(b => b.disabled).map(b => b.textContent.trim())"
+    res["locked"] = p.js(locked)
     res["requirements"] = p.js("""(() => { const b = [...document.querySelectorAll('.linkmenu-item')].find(b => b.textContent.includes('Requirements'));
                                            return { disabled: b.disabled, why: b.title }; })()""")
     res["scopeOut"] = choose("Scope")
@@ -1580,117 +1600,160 @@ def check_stages(p):
     res["scopeIn"] = choose("Scope")
     res["planOut"] = choose("Plan")
     res["afterPlan"] = p.js(rows)
+    res["lockedAfterPlan"] = p.js(locked)
+    res["breakdownKept"] = any(r.startswith('☑') and 'Task Breakdown' in r for r in res["afterPlan"])
     key(p, "Escape", 27)
-    res["liteFirst"] = p.js("""[...document.querySelectorAll('#page-feature .action-main')].map(x => x.textContent)""")
+    res["planSkipped"] = p.js("""(() => { const r = document.querySelector('#sec-plan'), b = document.querySelector('#start-plan'); return { row: r ? r.className : null, startDisabled: b ? b.disabled : null }; })()""")
     time.sleep(0.4)
     open_menu()
     res["planIn"] = choose("Plan")
     res["reviewOut"] = choose("Review")
     key(p, "Escape", 27)
-    res["trackerNoReview"] = p.js("[...(document.querySelector('#journey') || { dataset: { stages: '' } }).dataset.stages.split('|')].filter(x => x && !x.endsWith(':out')).map(x => x.split(':')[0])")  # (the journey's stages, less those left out)
+    res["trackerNoReview"] = p.js("[...(document.querySelector('#journey') || { dataset: { stages: '' } }).dataset.stages.split('|')].filter(x => x && !x.endsWith(':out') && !x.endsWith(':skip')).map(x => x.split(':')[0])")  # (the journey's nodes, less those left out)
+    res["reviewRow"] = p.js(review_row)
     time.sleep(0.4)
     open_menu()
     res["reviewIn"] = choose("Review")
     key(p, "Escape", 27)
-    res["trackerBack"] = p.js("[...(document.querySelector('#journey') || { dataset: { stages: '' } }).dataset.stages.split('|')].filter(x => x && !x.endsWith(':out')).map(x => x.split(':')[0])")
+    res["trackerBack"] = p.js("[...(document.querySelector('#journey') || { dataset: { stages: '' } }).dataset.stages.split('|')].filter(x => x && !x.endsWith(':out') && !x.endsWith(':skip')).map(x => x.split(':')[0])")
+    res["reviewRowBack"] = p.js(review_row)
     return res
 
 
 def check_actions(p):
-    """The one thing a feature's page offers first (actionBar), drawn from stand-in features with the page's api()
-    stood in for (nothing is started): Start Workflow and Start Workflow Lite on a feature with nothing written
-    (the panel asks what it is, and for Lite a bug or a feature; Start is held until it is said; what is sent), only
-    Lite when the stages leave out Plan, Continue with the other steps folded under More options, Decisions Needed,
-    Commit, and Open session while one is going (Continue then folded away); the buttons are large."""
+    """The section list of a feature's page (sectionList and the attention strip), drawn from stand-in features
+    with the page's api() stood in for (nothing is started): a fresh feature (a Start button per section, the
+    Start panel and what it sends, the plan's lite choice, Quick start), a revised plan (the units it may affect
+    with Reopen and Accept, Revise or start fresh), a running section, going back from Review and Merge, a blocked
+    section, the attention strip (Decisions Needed, the break's Continue, Skip and Stop and the section choice
+    that follows, the unit gate, Commit) and a finished feature."""
     res = {}
+    install_section_helpers(p)
     p.js("""(() => {
       window.__real = { api: window.api }; window.__sent = [];
       window.api = async (path, body) => {
-        if (path === '/api/start') { window.__sent.push(body); return { ok: false, said: 'stand-in' }; }
+        if (['/api/start', '/api/section/revise', '/api/section/fresh', '/api/section/answer'].includes(path)) { window.__sent.push({ path, ...body }); return { ok: false, said: 'stand-in' }; }
+        if (path === '/api/gate') { window.__sent.push({ path, ...body }); return { ok: true, choice: body.choice, ask: body.choice !== 'stop', sections: (window.__list || []).filter(s => s.canStart) }; }
         if (path.startsWith('/api/branch')) return { repo: '', note: 'stand-in' };
         return window.__real.api(path, body);
       };
-      window.__base = { name: 'Demo', folder: 'C:/f/Demo', project: 'C:/work/proj', projectFrom: 'chosen', phase: 'planning', route: 'full', stages: [], merge: {}, review: {},
-                        sessions: [], toolbox: true, unitList: [], events: [], docList: [], notes: [], tasks: { done: 0, total: 0 }, units: { done: 0, total: 0 }, updated: Date.now() / 1000, decide: null };
-      window.__empty = { kind: 'primary', phase: 'empty', skill: 'tt-adversarial-plan', verb: '', arg: '', text: 'No tt documents in C:/f/Demo.', hint: '<idea, spec or ticket>', stage: 'Planning', prefix: '' };
-      window.__next = { kind: 'primary', phase: 'building', skill: 'tt-execute', verb: '', arg: 'C:/f/Demo/Demo - Task Status.md', text: 'building (1 of 2 units Done).', hint: '', stage: 'Build', prefix: 'Demo' };
-      window.__alt = { kind: 'alt', phase: 'building', skill: 'tt-lite-brief', verb: '', arg: '', text: 'or write a lite brief:', hint: '', stage: 'Build', prefix: 'Demo' };
-      window.__draw = f => {
-        document.querySelectorAll('.overview').forEach(n => n.remove());
-        const o = overview({ ...window.__base, ...f }); document.body.append(o); return o; };
+      window.__base = { name: 'Demo', folder: 'C:/f/Demo', project: 'C:/work/proj', projectFrom: 'chosen', stages: [], profile: null, merge: {}, review: {}, gate: null, unitGate: null, decide: null, validate: null,
+                        sessions: [], toolbox: true, unitList: [], events: [], docList: [], notes: [], tasks: { done: 0, total: 0 }, units: { done: 0, total: 0 }, updated: Date.now() / 1000,
+                        sections: [], suggested: '' };
+      window.__draw = f => { document.querySelectorAll('.overview').forEach(n => n.remove()); const o = overview({ ...window.__base, ...f }); document.body.append(o); return o; };
       window.__bar = () => { const o = document.querySelector('.overview');
-        return { buttons: [...o.querySelectorAll('.action-main')].map(b => b.textContent + (b.id ? ' #' + b.id : '') + (b.disabled ? ' (disabled)' : '')),
-                 said: (o.querySelector('.action-said') || {}).textContent || null,
-                 more: o.querySelector('.more-options') ? { open: o.querySelector('.more-options').open, steps: [...o.querySelectorAll('.more-options .stand p')].map(x => x.textContent) } : null }; };
-      window.__type = (el, v) => { el.value = v; el.dispatchEvent(new Event('input', { bubbles: true })); };
+        return { rows: [...o.querySelectorAll('#sections .sec-row')].map(r => { const k = r.id.slice(4), b = r.querySelector('#start-' + k);
+                   return k + ':' + r.className.replace('sec-row', '').trim() + (b ? ' [' + b.textContent + (b.disabled ? ' (disabled)' : '') + ']' : ''); }),
+                 attention: (o.querySelector('#attention') || {}).innerText || null }; };
+      window.__cancel = () => { document.querySelectorAll('.start-panel').forEach(pn => [...pn.querySelectorAll('button')].filter(b => b.textContent === 'Cancel').forEach(b => b.click())); };
+      window.__pick = b => (({ path, name, section, step, variant }) => ({ path, name, section, step, variant }))(b);
       return 1; })()""")
+    DOC = "{ file: 'Demo - Comprehensive Tech Plan.md', doc: 'Comprehensive Tech Plan', updated: Date.now() / 1000 - 3600, revision: 3 }"
+    BD = "{ file: 'Demo - Task Breakdown.md', doc: 'Task Breakdown', updated: Date.now() / 1000 - 1800, revision: 2 }"
+    STALE = "{ pair: 'plan-breakdown', reason: 'The plan was revised after the breakdown was made', units: ['WU1', 'WU2'] }"
+    panel = """(() => { const q = s => document.querySelector(s);
+        return { title: (q('.start-panel .start-title') || {}).textContent || null, picker: !!q('.start-panel select[aria-label="Model"]'),
+                 project: (q('.start-panel .project-line') || {}).textContent || null, idea: !!q('.start-panel textarea'), kinds: !!q('.start-panel .kind-toggle'),
+                 running: (q('.start-panel code') || {}).textContent || null }; })()"""
 
-    # nothing written yet: both ways in, and nothing else
-    p.js("window.__draw({ phase: 'empty', route: 'new', rows: [window.__empty], action: { kind: 'start', modes: ['full', 'lite'] } }); 1")
-    res["new"] = p.js("window.__bar()")
-    res["size"] = p.js("""(() => { const b = document.querySelector('#start-full'), r = b.getBoundingClientRect(), c = getComputedStyle(b);
-                              return { height: Math.round(r.height), font: c.fontSize, tall: r.height >= 40 }; })()""")
-    p.js("document.querySelector('#start-full').click(); 1")
-    res["fullPanel"] = p.js("""({ title: document.querySelector('.start-panel .start-title').textContent,
-                               idea: !!document.querySelector('.start-panel textarea.start-idea'), kinds: !!document.querySelector('.start-panel .kind-toggle'),
-                               startHeld: document.querySelector('.start-panel .start-actions button.primary').disabled,
-                               buttons: window.__bar().buttons })""")
-    p.js("window.__type(document.querySelector('.start-panel textarea.start-idea'), 'Add dark mode')")
-    res["fullSaid"] = p.js("""({ startHeld: document.querySelector('.start-panel .start-actions button.primary').disabled,
-                              running: [...document.querySelectorAll('.start-panel code')].pop().textContent })""")
-    p.js("document.querySelector('.start-panel .start-actions button.primary').click(); 1")
+    # fresh: nothing written, every section to start
+    p.js("window.__sent = []; window.__draw({ sections: window.__secs({}, { explore: { quickOk: true } }), suggested: 'explore' }); 1")
+    res["fresh"] = p.js("window.__bar()")
+    res["size"] = p.js("""(() => { const b = document.querySelector('#start-explore'), r = b.getBoundingClientRect(), c = getComputedStyle(b);
+                              return { height: Math.round(r.height), font: c.fontSize }; })()""")
+    p.js("document.querySelector('#start-explore').click(); 1")
+    res["startPanel"] = p.js(panel)
+    p.js("document.querySelector('#start-session').click(); 1")
     wait(p, "window.__sent.length === 1")
-    res["fullSent"] = p.js("(({ name, begin, idea, kind, row }) => ({ name, begin, idea, kind, row }))(window.__sent[0])")
-    p.js("[...document.querySelectorAll('.start-panel .start-actions button')].find(b => b.textContent === 'Cancel').click(); 1")
-    res["closedBack"] = p.js("window.__bar().buttons")
-
-    p.js("document.querySelector('#start-lite').click(); 1")
-    res["litePanel"] = p.js("""({ title: document.querySelector('.start-panel .start-title').textContent, kinds: !!document.querySelector('.start-panel .kind-toggle'),
-                                 chosen: document.querySelector('.start-panel .kind-toggle input:checked').value })""")
-    p.js("window.__type(document.querySelector('.start-panel textarea.start-idea'), 'It crashes')")
-    p.js("document.querySelector('.start-panel .kind-toggle input[value=bug]').click(); 1")
-    res["liteBug"] = [p.js("[...document.querySelectorAll('.start-panel code')].pop().textContent")]
-    p.js("document.querySelector('.start-panel .kind-toggle input[value=feature]').click(); 1")
-    res["liteBug"].append(p.js("[...document.querySelectorAll('.start-panel code')].pop().textContent"))
-    p.js("document.querySelector('.start-panel .kind-toggle input[value=bug]').click(); document.querySelector('.start-panel .start-actions button.primary').click(); 1")
+    res["exploreSent"] = p.js("window.__pick(window.__sent[0])")
+    p.js("window.__cancel(); 1")
+    res["afterCancel"] = p.js("window.__bar()")
+    p.js("document.querySelector('#plan-variant').value = 'lite'; document.querySelector('#start-plan').click(); 1")
+    res["litePanel"] = p.js(panel)
+    p.js("document.querySelector('#start-session').click(); 1")
     wait(p, "window.__sent.length === 2")
-    res["liteSent"] = p.js("(({ name, begin, idea, kind }) => ({ name, begin, idea, kind }))(window.__sent[1])")
-
-    # the stages leave out Plan: only the small-change way in
-    p.js("window.__draw({ phase: 'empty', route: 'new', rows: [window.__empty], liteFirst: true, action: { kind: 'start', modes: ['lite'], note: 'The stages chosen for this feature leave out Plan.' } }); 1")
-    res["liteFirst"] = p.js("window.__bar()")
-
-    # under way: Continue, and the other steps folded away
-    p.js("window.__draw({ rows: [window.__next, window.__alt], action: { kind: 'continue', label: 'Continue', row: 0 } }); 1")
-    res["continue"] = p.js("window.__bar()")
-    p.js("document.querySelector('#step-continue').click(); 1")
-    res["continuePanel"] = p.js("""({ running: [...document.querySelectorAll('.start-panel code')].pop().textContent, idea: !!document.querySelector('.start-panel textarea.start-idea') })""")
-    p.js("document.querySelector('.start-panel .start-actions button.primary').click(); 1")
+    res["liteSent"] = p.js("window.__pick(window.__sent[1])")
+    p.js("window.__cancel(); document.querySelector('#quick-start').click(); 1")
+    res["quickPanel"] = p.js(panel)
+    p.js("document.querySelector('#start-session').click(); 1")
     wait(p, "window.__sent.length === 3")
-    res["continueSent"] = p.js("(({ name, row, begin }) => ({ name, row, begin }))(window.__sent[2])")
+    res["quickSent"] = p.js("window.__pick(window.__sent[2])")
+    p.js("window.__cancel(); window.__draw({ sections: window.__secs({}), suggested: 'explore' }); 1")
+    res["quickGone"] = p.js("!document.querySelector('#quick-start')")
 
-    # questions wait, or the review's suggestions: Decisions Needed (the Continue step is under More options)
-    p.js("""window.__draw({ rows: [window.__next], decide: { open: 2, apply: 0, kinds: ['challenge'] },
-                          action: { kind: 'decide', label: 'Decisions Needed', count: 2, href: '#feature/Demo/decide' } }); 1""")
-    res["decide"] = p.js("""(() => { const a = document.querySelector('.action-main'); return { ...window.__bar(), href: a.getAttribute('href'), id: a.id }; })()""")
+    # a plan revised after its breakdown: the units it may affect, and Revise or start fresh
+    revised = ("window.__sent = []; window.__draw({ suggested: 'build', sections: window.__secs({ explore: 'done', plan: 'done', breakdown: 'done', build: 'doing' }, "
+               "{ plan: { docs: [" + DOC + "] }, breakdown: { docs: [" + BD + "], stale: [" + STALE + "] }%s }) }); 1")
+    p.js(revised % "")
+    res["revised"] = p.js("({ ...window.__bar(), flag: (document.querySelector('#sec-breakdown .sec-flag') || {}).textContent || null })")
+    res["unitButtons"] = p.js("""[...document.querySelectorAll('[id^="unit-reopen-"], [id^="unit-accept-"]')].map(b => b.id)""")
+    p.js("document.querySelector('#unit-reopen-WU1').click(); 1")
+    wait(p, "window.__sent.length === 1")
+    res["reopenSent"] = p.js("(({ path, name, unit, answer, revision }) => ({ path, name, unit, answer, revision }))(window.__sent[0])")
+    res["planButton"] = p.js("document.querySelector('#start-plan').textContent")
+    p.js("document.querySelector('#start-plan').click(); 1")
+    res["backDialog"] = p.js("({ revise: !!document.querySelector('#plan-revise'), fresh: !!document.querySelector('#plan-fresh') })")
+    p.js("document.querySelector('#plan-revise').click(); 1")
+    wait(p, "window.__sent.length === 2")
+    p.js("document.querySelector('#plan-fresh').click(); 1")
+    wait(p, "window.__sent.length === 3")
+    res["reviseSent"] = p.js("window.__sent.slice(1).map(b => ({ path: b.path, name: b.name }))")
 
-    # the review's changes are made: Commit
-    p.js("""window.__draw({ phase: 'complete', rows: [{ kind: 'primary', phase: 'commit', skill: '-', verb: '', arg: '', hint: '', stage: 'Review', prefix: '', link: '#feature/Demo/commit',
-                                                  text: 'The changes are made (2 applied, 0 skipped, 0 blocked). Commit them.' }],
-                          action: { kind: 'commit', label: 'Commit', href: '#feature/Demo/commit' } }); 1""")
-    res["commit"] = p.js("""(() => { const a = document.querySelector('.action-main'); return { ...window.__bar(), href: a.getAttribute('href') }; })()""")
+    # a session is going on the build
+    p.js(revised % ", build: { canStart: false, running: { tag: 's-act', name: 'Demo : Build' } }")
+    res["running"] = p.js("""(() => { const a = document.querySelector('#sec-build .sec-acts a');
+                            return { ...window.__bar(), chip: (document.querySelector('#sec-build .sec-run') || {}).textContent || null,
+                              link: a ? a.textContent : null, href: a ? a.getAttribute('href') : null,
+                              others: [...document.querySelectorAll('#sections [id^="start-"]')].filter(b => b.id !== 'start-build').map(b => b.id + (b.disabled ? ' (disabled)' : '')) }; })()""")
 
-    # a session is going: its card has the button, and Continue is folded away
-    p.js("""window.__draw({ rows: [window.__next], sessions: [{ tag: 's-act', name: 'Demo : Build', status: 'running', started: Date.now() / 1000 - 30, feature: 'Demo', project: 'p', command: '/tt-execute', usage: null }],
-                          action: { kind: 'session', label: 'Open session', tag: 's-act' } }); 1""")
-    res["session"] = p.js("""(() => { const g = document.querySelector('.live-link .go-btn'); return { ...window.__bar(), card: g ? g.textContent : null,
-                              large: g ? g.classList.contains('action-main') : null, href: g ? g.getAttribute('href') : null,
-                              continueButton: !!document.querySelector('#step-continue') }; })()""")
+    # Review under way, then merged
+    rm = ("window.__draw({ suggested: 'review', review: { phase: 'decide', total: 3, decided: 1, doc: 'Demo - Review Suggestions.md' }, merge: %s,"
+          " sections: window.__secs({ explore: 'done', plan: 'done', breakdown: 'done', build: 'done', review: '%s'%s }, { plan: { docs: [" + DOC + "] } }) }); 1")
+    p.js(rm % ("{ branch: 'feature/x' }", "doing", ""))
+    res["reviewMerge"] = p.js("""({ ...window.__bar(), chips: [...document.querySelectorAll('#sec-review .chip')].map(c => c.textContent + ':' + c.className),
+                                 back: [...document.querySelectorAll('#sections [id^="back-"]')].map(b => b.id + ':' + b.textContent) })""")
+    p.js("document.querySelector('#back-review').click(); 1")
+    res["backFromReview"] = p.js("({ revise: !!document.querySelector('#plan-revise'), fresh: !!document.querySelector('#plan-fresh') })")
+    p.js(rm % ("{ branch: 'feature/x', state: 'merged' }", "done", ", merge: 'done'"))
+    res["merged"] = p.js("""({ ...window.__bar(), back: [...document.querySelectorAll('#sections [id^="back-"]')].map(b => b.id),
+                              revise: !!document.querySelector('#plan-revise'), startPlan: !!document.querySelector('#start-plan'),
+                              note: (document.querySelector('#sec-merge .sec-why') || {}).textContent || null })""")
+
+    # a section that can't start yet, and the one that supplies what it needs
+    p.js("""window.__draw({ sections: window.__secs({ explore: 'done', plan: 'done', breakdown: 'done', build: 'todo', review: 'blocked' },
+        { review: { missing: 'Review needs commits on the feature branch', supplies: 'build' } }) }); 1""")
+    res["blocked"] = p.js("""({ ...window.__bar(), text: document.querySelector('#sec-review').innerText.replace(/\\s+/g, ' ').trim(),
+                              supplied: [...document.querySelectorAll('#sec-review .sec-body button')].map(b => b.textContent) })""")
+
+    # the attention strip
+    building = "sections: window.__secs({ explore: 'done', plan: 'done', breakdown: 'done', build: 'doing' }), suggested: 'build'"
+    p.js("window.__sent = []; window.__draw({ " + building + ", decide: { open: 2, apply: 0, kinds: ['challenge'] } }); 1")
+    res["decide"] = p.js("""(() => { const a = document.querySelector('#attention #decide-waiting');
+                            return { ...window.__bar(), text: a ? a.textContent : null, href: a ? a.getAttribute('href') : null }; })()""")
+    p.js("window.__draw({ " + building + ", gate: { label: 'Scope', skippable: true, why: '', answer: '' } }); 1")
+    res["gate"] = p.js("""({ continue: !!document.querySelector('#gate-continue'), skip: !!document.querySelector('#gate-skip'), stop: !!document.querySelector('#gate-stop'),
+                            skipDisabled: document.querySelector('#gate-skip').disabled, text: document.querySelector('#attention').innerText.replace(/\\s+/g, ' ').trim() })""")
+    p.js("document.querySelector('#gate-continue').click(); 1")
+    wait(p, "typeof sectionAsk !== 'undefined' && !!sectionAsk && sectionAsk.name === 'Demo'")
+    res["gateSent"] = p.js("(({ path, name, choice }) => ({ path, name, choice }))(window.__sent[0])")
+    p.js("window.__draw({ " + building + " }); 1")
+    wait(p, "!!document.querySelector('#section-ask')")
+    res["sectionAsk"] = p.js("[...document.querySelectorAll('#section-ask button')].map(b => b.textContent + (b.className ? ' [' + b.className + ']' : ''))")
+    p.js("document.querySelector('#section-ask button').click(); 1")
+    res["askClicked"] = p.js("({ panel: !!document.querySelector('.start-panel'), title: (document.querySelector('.start-panel .start-title') || {}).textContent || null })")
+    p.js("document.querySelector('#start-session').click(); 1")
+    wait(p, "window.__sent.length === 2")
+    res["askSent"] = p.js("window.__pick(window.__sent[1])")
+    p.js("window.__cancel(); window.__draw({ " + building + ", gate: { label: 'Review', skippable: false, why: 'Review is needed', answer: '' } }); 1")
+    res["gateHeld"] = p.js("({ skipDisabled: document.querySelector('#gate-skip').disabled, why: (document.querySelector('#gate-why') || {}).textContent || null })")
+    p.js("window.__draw({ " + building + ", unitGate: { unit: 'WU1', outcome: 'The first unit', next: 'WU2', committed: '' } }); 1")
+    res["unitGate"] = p.js("({ buttons: [...document.querySelectorAll('#unit-gate button')].map(b => b.textContent), text: document.querySelector('#unit-gate p').innerText })")
+    p.js("window.__draw({ sections: window.__secs({ explore: 'done', plan: 'done', breakdown: 'done', build: 'done' }), suggested: 'review' }); 1")
+    res["commit"] = p.js("({ ...window.__bar(), slot: !!document.querySelector('#commit-slot') })")
 
     # nothing left to do
-    p.js("window.__draw({ phase: 'complete', rows: [], action: { kind: 'none' } }); 1")
-    res["none"] = p.js("""({ ...window.__bar(), where: [...document.querySelectorAll('.overview .card')].find(c => c.querySelector('h4') && c.querySelector('h4').textContent === 'Where it stands')
-                                                      .innerText.replace(/\\s+/g, ' ').trim() })""")
+    p.js("window.__draw({ merge: { state: 'merged' }, sections: window.__secs({ explore: 'done', plan: 'done', breakdown: 'done', build: 'done', review: 'done', merge: 'done' }) }); 1")
+    res["complete"] = p.js("({ ...window.__bar(), merged: ((document.querySelector('.ov-head .chip') || {}).textContent) || null })")
 
     p.js("window.api = window.__real.api; document.querySelectorAll('.overview').forEach(n => n.remove()); 1")
     return res
@@ -1699,16 +1762,15 @@ def check_actions(p):
 def check_intake(p):
     """The box on the Engineering home (intake.js), with the page's api() stood in for (nothing is made): it is on the
     Engineering mode's home and not on Design's; the first message makes a chat and says it; the card shows what Tatty
-    understood (title, summary, done when, the level on the slider, the branch it proposes); the slider snaps (by value, by
-    arrow key, by a click on its labels) and the description of the chosen level is the one marked; a bug hides the slider;
-    Create and start sends what the card shows and opens the session's tab; and with no quick route in the toolbox,
-    Low is held."""
+    understood (title, summary, done when, the project, the branch it proposes, the model) with no slider and no Feature or
+    Bug choice; Create and open sends what the card shows and opens the new feature's page (no session tab); and a task
+    that looks like a bug carries the hint to start with Debug."""
     res = {}
     p.js("""(() => {
       window.__real = { api: window.api }; window.__sent = []; window.__chat = null;
       window.__task = { title: 'Retry button on the upload dialog', summary: 'Show Retry when an upload fails.', acceptance: ['The dialog shows Retry', 'Retry uploads again'],
-                        kind: 'feature', level: 'low', why: 'One dialog and a retry to copy.', unknowns: [] };
-      window.__info = { project: 'C:/work/proj', projects: [], quick: true, nextId: 'TAT-0007', toolbox: true };
+                        kind: 'feature', unknowns: [] };
+      window.__info = { project: 'C:/work/proj', projects: [], nextId: 'TAT-0007', toolbox: true };
       window.api = async (path, body) => {
         if (path === '/api/intake/info') return window.__info;
         if (path === '/api/chat/new') { window.__sent.push(['new', body]); window.__chat = { id: 'c-0000abcd', kind: 'intake', title: 'New task', project: body.project, feature: '', messages: [], task: null, cost: 0, busy: false, step: '' }; return window.__chat; }
@@ -1716,18 +1778,12 @@ def check_intake(p):
         if (path.startsWith('/api/chat?id=')) return window.__chat;
         if (path === '/api/chat/close') { window.__sent.push(['close', body]); return { ok: true }; }
         if (path.startsWith('/api/intake/branch')) return { repo: 'C:/work/proj', branch: 'feature/TAT-0007-retry-button', base: 'main' };
-        if (path === '/api/intake/start') { window.__sent.push(['start', body]); return { ok: true, tag: 's-intake', feature: 'TAT-0007', name: 'TAT-0007 : Quick', command: '/tt-workflow-quick', project: 'C:/work/proj' }; }
+        if (path === '/api/intake/start') { window.__sent.push(['start', body]); return { ok: true, feature: 'TAT-0007', link: '#feature/TAT-0007' }; }
         return window.__real.api(path, body);
       };
       window.__type = (el, v) => { el.value = v; el.dispatchEvent(new Event('input', { bubbles: true })); };
       window.__reset = () => { sessionStorage.removeItem('tt-intake-chat'); intakeBox = null; window.__chat = null; window.__sent = []; };
-      window.__card = () => { const c = document.querySelector('.intake-card'); if (!c) return null; const s = c.querySelector('.intake-slider'); return {
-        slider: s.value, valuetext: s.getAttribute('aria-valuetext'),
-        ticks: [...c.querySelectorAll('.intake-tick')].map(b => b.textContent + (b.classList.contains('on') ? '*' : '')),
-        levels: [...c.querySelectorAll('.intake-level')].map(d => d.dataset.level + (d.classList.contains('on') ? '*' : '')),
-        effortHidden: c.querySelector('.intake-effort').hidden, bugNote: !c.querySelector('.intake-bugnote').hidden,
-        happens: c.querySelector('.intake-happens').textContent, warn: c.querySelector('.intake-warn').textContent,
-        go: c.querySelector('.intake-buttons .primary').disabled }; };
+      window.__card = () => { const c = document.querySelector('.intake-card'); if (!c) return null; return { go: c.querySelector('.intake-buttons .primary').disabled }; };
       window.__reset(); return 1; })()""")
     show = "applyMode('engineering'); renderModeHome(document.querySelector('#page-mode')); 1"
     p.js("setInstalledModes(['engineering', 'design', 'production']); applyMode('engineering'); location.hash = '#mode'; 1")
@@ -1745,38 +1801,26 @@ def check_intake(p):
     res["sent"] = p.js("window.__sent.map(s => s[0] + ':' + (s[1].kind || s[1].text))")
     res["card"] = p.js("""(() => { const c = document.querySelector('.intake-card'); return { title: c.querySelector('.intake-title').value,
         summary: c.querySelector('.intake-summary').value, done: c.querySelector('.intake-done').value.split('\\n'),
-        kind: c.querySelector('input[name=intake-kind]:checked').value, branch: c.querySelector('.intake-branch').value,
-        why: c.querySelector('.intake-why').textContent, ...window.__card() }; })()""")
+        project: (c.querySelector('.intake-where-card code') || {}).textContent || null, branch: c.querySelector('.intake-branch').value,
+        model: !!c.querySelector('select[aria-label="Model"]'), ...window.__card() }; })()""")
+    res["noSlider"] = p.js("!document.querySelector('.intake-slider') && !document.querySelector('.intake-tick') && !document.querySelector('input[name=intake-kind]')")
     res["chat"] = p.js("({ messages: document.querySelectorAll('.intake .chat-msg').length, tab: !!document.querySelector('.wtab[data-chat]') })")
 
-    # the slider: three stops it snaps to
-    res["snap"] = p.js("(() => { const s = document.querySelector('.intake-slider'); s.value = '1.4'; return s.value; })()")
-    p.js("(() => { const s = document.querySelector('.intake-slider'); s.value = '0'; s.dispatchEvent(new Event('input', { bubbles: true })); s.focus(); })(); 1")
-    key(p, "ArrowRight", 39)
-    res["arrow"] = p.js("window.__card()")
-    p.js("document.querySelectorAll('.intake-tick')[2].click(); 1")
-    res["tickHigh"] = p.js("window.__card()")
-    p.js("document.querySelector('input[name=intake-kind][value=bug]').click(); 1")
-    res["bug"] = p.js("window.__card()")
-    p.js("document.querySelector('input[name=intake-kind][value=feature]').click(); document.querySelectorAll('.intake-tick')[0].click(); 1")
-    res["low"] = p.js("window.__card()")
-
-    # Create and start: what the card shows is what is sent, and the session's tab opens
+    # Create and open: what the card shows is what is sent, and the new feature's page opens
     p.js("window.__type(document.querySelector('.intake-title'), 'Retry button'); document.querySelector('.intake-buttons .primary').click(); 1")
     wait(p, "window.__sent.some(s => s[0] === 'start')")
-    res["start"] = p.js("(({ chat, title, summary, acceptance, kind, level, project, branchName, isolate }) => ({ chat, title, summary, acceptance, kind, level, project, branchName, isolate }))(window.__sent.find(s => s[0] === 'start')[1])")
-    wait(p, "location.hash.startsWith('#workflows/')")
+    res["start"] = p.js("(({ chat, title, summary, acceptance, project, branchName, isolate, model, effort }) => ({ chat, title, summary, acceptance, project, branchName, isolate, model, effort }))(window.__sent.find(s => s[0] === 'start')[1])")
+    wait(p, "location.hash.startsWith('#feature/')")
     res["opened"] = p.js("decodeURIComponent(location.hash)")
+    res["noTab"] = p.js("!document.querySelector('.wtab[data-tag]')")
 
-    # a toolbox with no quick route: the card starts at Medium, and Low is held
-    p.js("window.__info.quick = false; window.__reset(); location.hash = '#mode'; 1")
+    # a task that looks like a bug: the card says to start with Debug
+    p.js("window.__task.kind = 'bug'; window.__reset(); location.hash = '#mode'; 1")
     p.js(show)
     wait(p, "!!document.querySelector('#page-mode .intake-text')")
     p.js("window.__type(document.querySelector('.intake-text'), 'again'); document.querySelector('.intake-form').requestSubmit(); 1")
     wait(p, "!!document.querySelector('.intake-card')")
-    res["noQuickStart"] = p.js("window.__card()")
-    p.js("document.querySelectorAll('.intake-tick')[0].click(); 1")
-    res["noQuickLow"] = p.js("window.__card()")
+    res["debugHint"] = p.js("(document.querySelector('.intake-hint') || {}).textContent || null")
 
     p.js("window.api = window.__real.api; window.__reset(); applyMode('engineering'); location.hash = '#home'; 1")
     return res
@@ -1787,6 +1831,7 @@ def check_review(p):
     repo and branch rather than showing the project line, the command has no "[branch]" in it, Start is held
     until there is a repo, and what Start sends carries the repo, branch and base. Nothing is started."""
     res = {}
+    install_section_helpers(p)
     p.js("""window.__real = { api: window.api }; window.__sent = [];
             window.api = async (path, body) => {
               if (path.startsWith('/api/review')) return path.includes('repo=') && path.includes('nowhere')
@@ -1795,10 +1840,9 @@ def check_review(p):
               if (path === '/api/start') { window.__sent.push(body); return { ok: false, said: 'stand-in' }; }
               return window.__real.api(path, body);
             };
-            window.__f = { name: 'Demo', project: 'C:/work/proj', projectFrom: 'chosen' };
-            window.__row = { skill: 'tt-branch-review', phase: 'complete', kind: 'alt', hint: '[branch]', stage: 'Review', prefix: 'Demo', text: 'review the branch:' };
+            window.__f = { name: 'Demo', project: 'C:/work/proj', projectFrom: 'chosen', sections: window.__secs({ build: 'done' }) };
             document.querySelector('.start-panel') && document.querySelector('.start-panel').remove();
-            document.body.append(startPanel(window.__f, window.__row, 0, () => {})); 1""")
+            document.body.append(startPanel(window.__f, 'review', () => {}, { step: 'tatty:review' })); 1""")
     wait(p, "(document.querySelector('#review-branch') || {}).value === 'feature/x'")
     res["panel"] = p.js("""({ text: document.querySelector('.start-panel').innerText.replace(/\\s+/g, ' ').trim(),
                              projectLine: !!document.querySelector('.start-panel .project-line:not(#review-repo)'),
@@ -1827,6 +1871,7 @@ def check_commit(p):
     suggested message, the counts on the buttons, what each button sends, and the wrong-branch hold.
     Nothing is committed."""
     res = {}
+    install_section_helpers(p)
     p.js("""window.__real = { api: window.api, confirm: window.confirm }; window.__sent = []; window.__asked = []; window.__skips = [];
             window.__info = { repo: 'C:/work/repo', branch: 'feature/x', current: 'feature/x', conflicts: [], truncated: false, mentioned: 2,
               message: 'feat: do the thing [ABC-1]\\n\\n- Add the widget',
@@ -1849,7 +1894,7 @@ def check_commit(p):
               return window.__real.api(path, body);
             };
             window.confirm = m => { window.__asked.push(m); return true; };
-            window.__f = { name: 'Demo', phase: 'complete', merge: { branch: 'feature/x' } };
+            window.__f = { name: 'Demo', merge: { branch: 'feature/x' }, sections: window.__secs({ explore: 'done', plan: 'done', breakdown: 'done', build: 'done', review: 'doing' }) };
             document.querySelector('#commit-host') && document.querySelector('#commit-host').remove();
             (() => { const h = document.createElement('div'); h.id = 'commit-host'; document.body.append(h);
               const st = document.createElement('div'); st.className = 'stand primary'; st.textContent = 'Review the branch: it is reviewed, you decide what to change.';
@@ -1859,6 +1904,8 @@ def check_commit(p):
     res["card"] = p.js("""({ text: document.querySelector('#commit-card').innerText.replace(/\\s+/g, ' ').trim(),
                             href: document.querySelector('#commit-open').getAttribute('href'),
                             reviewNote: !!document.querySelector('.review-needs-commit') })""")
+    # with Build not done and Review not doing, the card is not drawn
+    res["cardHidden"] = p.js("(() => { const c = commitCard({ ...window.__f, sections: window.__secs({}) }); window.__secs({ explore: 'done', plan: 'done', breakdown: 'done', build: 'done', review: 'doing' }); return c ? (c.innerText || 'drawn') : 'none'; })()")
     p.js("""(() => { const m = document.createElement('div'); m.id = 'commit-main'; document.body.append(m); commitPage(window.__f, m); })(); 1""")
     wait(p, "!!document.querySelector('#commit-message')")
     res["page"] = p.js("""({ sections: [...document.querySelectorAll('.commit-section h4')].map(h => h.textContent),
@@ -2133,6 +2180,7 @@ def check_mr(p):
     ticking Make this change and its draft, the change bar, the diff tab, the burst when the last comment is resolved,
     and the Motion switch. Nothing is sent anywhere."""
     res = {}
+    install_section_helpers(p)
     p.js("""window.__real = { api: window.api, hash: location.hash, burst: window.TattyWallet && TattyWallet.burst }; window.__sent = []; window.__bursts = [];
             localStorage.removeItem('tt-mr-overview'); localStorage.removeItem('tt-juice');
             const mkNote = (id, author, body) => ({ id, author, body, created: '2026-11-01T10:00:00Z', url: 'https://host.example/mr/7#' + id });
@@ -2177,7 +2225,7 @@ def check_mr(p):
               if (path === '/api/mr/change') { window.__sent.push(['change', body]); return { ok: true, tag: 's-test', name: 'Demo : MR changes', command: '/tatty:mr-change', project: 'C:/work/repo' }; }
               return window.__real.api(path, body);
             };
-            window.__f = { name: 'Demo', phase: 'complete', route: 'full', review: { phase: 'merge' }, decide: { open: 0, kinds: [] }, validate: { open: 0 }, docList: [], notes: [], units: { done: 1, total: 1 }, tasks: { done: 1, total: 1 },
+            window.__f = { name: 'Demo', sections: window.__secs({ build: 'done', review: 'done', merge: 'doing' }), review: { phase: 'merge' }, decide: { open: 0, kinds: [] }, validate: { open: 0 }, docList: [], notes: [], units: { done: 1, total: 1 }, tasks: { done: 1, total: 1 },
               merge: { state: 'opened', branch: 'feature/x', url: 'https://host.example/mr/7', number: 7, host: 'gitlab', mr: { open: 1, total: 2 } } };
             document.querySelector('#mr-host') && document.querySelector('#mr-host').remove();
             const mrh = document.createElement('div'); mrh.id = 'mr-host'; document.body.append(mrh); window.mrPage(window.__f, mrh); 1""")
@@ -2317,7 +2365,7 @@ def check_mr(p):
                                   return { text: a.textContent, pulse: a.classList.contains('gate-pulse'), chips: [...g.querySelectorAll('.mr-gate-chip')].map(c => c.textContent), noRequest: none }; })()""")
     res["nav"] = p.js("""(() => { const n = featureNav(window.__f, null, false, { mr: true }); const a = [...n.querySelectorAll('.fnav-item')].find(x => x.querySelector('span').textContent === 'Merge request');
                           return a ? { on: a.classList.contains('on'), sub: a.querySelector('.dim').textContent, ic: a.dataset.ic, badge: a.dataset.badge, href: a.getAttribute('href') } : null; })()""")
-    res["navHidden"] = p.js("""(() => { const f = { ...window.__f, phase: 'building', merge: { branch: 'feature/x', state: '' } }; const n = featureNav(f, null, false, {}); return [...n.querySelectorAll('.fnav-item')].some(x => x.querySelector('span').textContent === 'Merge request'); })()""")
+    res["navHidden"] = p.js("""(() => { const f = { ...window.__f, sections: window.__secs({ build: 'doing' }), merge: { branch: 'feature/x', state: '' } }; const n = featureNav(f, null, false, {}); return [...n.querySelectorAll('.fnav-item')].some(x => x.querySelector('span').textContent === 'Merge request'); })()""")
     p.js("window.api = window.__real.api; document.querySelector('#mr-host').remove(); localStorage.removeItem('tt-mr-overview'); 1")
     return res
 
@@ -2406,11 +2454,12 @@ def check_pool(p):
 
 
 def check_suggestions(p):
-    """The Review step on the page, drawn with the page's api() stood in for: the tracker's phase chips, the
-    rows that are a link and not a session, and the Review page taking three suggestions one at a time (the
+    """The Review step on the page, drawn with the page's api() stood in for: the Review row's phase chips, the
+    attention strip's link to the suggestions, and the Review page taking three suggestions one at a time (the
     options, 'something else' needing words, what each answer sends, the label on the last one, and the page
     going to the session the last answer starts). Nothing is written."""
     res = {}
+    install_section_helpers(p)
     p.js("""window.__real = { api: window.api }; window.__sent = [];
             window.__sug = { doc: 'Demo - Review Suggestions.md', status: 'Open', phase: 'decide', head: { Branch: 'feature/x', Base: 'main', Reviewed: 'abcdef1234567' },
               counts: { total: 3, decided: 0, applied: 0, skipped: 0, blocked: 0 },
@@ -2432,20 +2481,14 @@ def check_suggestions(p):
               return window.__real.api(path, body);
             };
             1""")
-    # the tracker and the rows
-    res["tracker"] = p.js("""(() => {
-        const t = tracker({ phase: 'complete', route: 'full', docList: [], stages: [], tasks: { done: 1, total: 1 }, merge: { branch: 'feature/x', state: '' }, review: { phase: 'decide', total: 3, decided: 1 } });
-        return { labels: [...t.querySelectorAll('.label')].map(x => x.textContent), chips: [...t.querySelectorAll('.substeps .chip')].map(c => c.textContent + ':' + c.className.replace('chip ', '')),
-                 title: t.querySelectorAll('.substeps .chip')[1].title };
-      })()""")
-    res["opened"] = p.js("""[...tracker({ phase: 'complete', route: 'full', docList: [], stages: [], tasks: { done: 1, total: 1 }, merge: { branch: 'b', state: 'opened', url: 'https://x/mr/1' }, review: { phase: 'merge' } }).querySelectorAll('.substeps .chip')].map(c => c.textContent + ':' + c.className.replace('chip ', ''))""")
-    res["rows"] = p.js("""(() => {
-        const f = { name: 'Demo' };
-        const a = stepActions(f, { phase: 'decide', link: '#feature/Demo/review', skill: '-' }, 0);
-        const b = stepActions(f, { phase: 'commit', link: '#feature/Demo/commit', skill: '-' }, 1);
-        return { decide: a.innerText.trim(), decideHref: a.querySelector('a').getAttribute('href'), commit: b.innerText.trim().replace(/\\s+/g, ' '), commitHref: b.querySelector('a').getAttribute('href') };
-      })()""")
-    res["words"] = p.js("""['review', 'decide', 'apply', 'commit', 'merge'].map(x => phaseWord({ phase: 'complete', merge: {}, review: { phase: x } }))""")
+    # the Review row's chips and the attention strip's links
+    res["reviewChips"] = p.js("""(() => { const f = { name: 'Demo', review: { phase: 'decide', total: 3, decided: 1 }, merge: { branch: 'feature/x', state: '' }, sections: window.__secs({ build: 'done', review: 'doing' }) };
+        const c = reviewChips(f); return { chips: [...c.querySelectorAll('.chip')].map(x => x.textContent + ':' + x.className.replace('chip ', '')), title: (c.querySelectorAll('.chip')[1] || {}).title }; })()""")
+    res["phases"] = p.js("""['review', 'decide', 'apply', 'commit', 'merge'].map(x => [x, [...reviewChips({ name: 'Demo', review: { phase: x, total: 3, decided: 1 }, merge: {}, sections: window.__secs({ build: 'done', review: 'doing' }) }).querySelectorAll('.chip')].map(c => c.className.replace('chip ', ''))])""")
+    res["attention"] = p.js("""(() => { const f = { name: 'Demo', review: { phase: 'decide', total: 3, decided: 1 }, decide: null, validate: null, merge: {}, sessions: [], docList: [], notes: [], profile: null, toolbox: true, unitList: [], events: [], tasks: { done: 1, total: 1 }, units: { done: 1, total: 1 }, stages: [], sections: window.__secs({ build: 'done', review: 'doing' }), suggested: 'review' };
+        const a = attentionStrip(f); const l = a && a.querySelector('a[href*="review"]'); const nav = featureNav({ ...f, review: { ...f.review, doc: 'Demo - Review Suggestions.md' } }, null, false, {});
+        const c = [...nav.querySelectorAll('.fnav-item')].find(x => /Commit/.test(x.textContent));
+        return { line: a ? a.innerText.replace(/\\s+/g, ' ').trim() : null, reviewHref: l ? l.getAttribute('href') : null, commitRail: c ? c.getAttribute('href') : null }; })()""")
     # the page
     p.js("""(() => { const m = document.createElement('div'); m.id = 'rv-main'; document.body.append(m); reviewPage({ name: 'Demo' }, m); })(); 1""")
     wait(p, "!!document.querySelector('#rv-item')")
@@ -2483,6 +2526,7 @@ def check_decide(p):
     sends), the label on the last one, and the page saying the open session was told to carry on. The
     overview's "questions wait" line and the rail item. Nothing is written."""
     res = {}
+    install_section_helpers(p)
     p.js("""window.__real = { api: window.api }; window.__sent = []; window.__drafted = []; window.__serverDraft = {}; localStorage.removeItem('tatty.decide.Demo');
             window.__refuse = { 'Demo - Tech Proposals.md#P2': 'P2 has been applied; it can\\'t be decided again' };
             window.__items = [
@@ -2637,14 +2681,13 @@ def check_decide(p):
                                 window.__liveBtn.remove(); return r; })()""")
     # the overview line and the rail item
     res["overview"] = p.js("""(() => {
-        const f = { name: "Demo", phase: "planning", route: "full", stages: [], merge: {}, review: {}, rows: [], sessions: [], toolbox: true, unitList: [], events: [], docList: [], notes: [], tasks: { done: 0, total: 0 }, units: { done: 0, total: 0 },
-                    decide: { open: 2, apply: 0, kinds: ['challenge'] },
-                    action: { kind: 'decide', label: 'Decisions Needed', count: 2, href: '#feature/Demo/decide' } };
+        const f = { name: "Demo", stages: [], merge: {}, review: {}, sessions: [], toolbox: true, unitList: [], events: [], docList: [], notes: [], tasks: { done: 0, total: 0 }, units: { done: 0, total: 0 },
+                    decide: { open: 2, apply: 0, kinds: ['challenge'] }, sections: window.__secs({}), suggested: '', gate: null, unitGate: null };
         let o; try { o = overview(f); } catch (e) { return 'overview threw: ' + e.stack; }
         const w = o.querySelector('#decide-waiting');
         const nav = featureNav(f, null, false, {});
         const item = [...nav.querySelectorAll('.fnav-item')].find(a => a.textContent.startsWith('Decisions'));
-        return { line: w ? w.closest('.action').innerText.replace(/\\s+/g, ' ').trim() : null, href: w ? w.getAttribute('href') : null,
+        return { line: w ? w.closest('.sec-attn-line').innerText.replace(/\\s+/g, ' ').trim() : null, href: w ? w.getAttribute('href') : null,
                  rail: item ? item.innerText.replace(/\\s+/g, ' ').trim() : null };
       })()""")
     p.js("window.api = window.__real.api; document.querySelector('#dc-main').remove(); location.hash = '#home'; 1")
@@ -2778,6 +2821,7 @@ def check_validate(p):
     result (the rest stay open), the session told, and the one pulsing button / rail item pointing at the page.
     Nothing is written."""
     res = {}
+    install_section_helpers(p)
     p.js("""window.__real = { api: window.api }; window.__sent = []; window.__drafted = []; localStorage.removeItem('tatty.validate.Demo');
             const doc = '.tt/Demo - Questions/validation-WU1.md';
             window.__items = [1, 2, 3].map(n => ({ doc, kind: 'question', id: 'Q' + n, state: 'open', group: 'Demo: WU1 engineer checks', severity: 'WU1 check ' + n, title: 'Check ' + n + ' of R1', scope: 'validate' }));
@@ -2824,7 +2868,7 @@ def check_validate(p):
     # the one button: decisions first, else validation
     res["button"] = p.js("""(() => { const f = { name: 'Demo', decide: null, validate: { open: 3, apply: 0, lists: [] } };
                                     const w = waitingOn(f); const both = waitingItems({ ...f, decide: { open: 2, apply: 0 } }).map(x => x.rail);
-                                    const nav = featureNav({ ...f, docList: [], notes: [], phase: 'build' }, null, false, {}); const it = [...nav.querySelectorAll('.fnav-item')].find(a => /Validation/.test(a.innerText));
+                                    const nav = featureNav({ ...f, docList: [], notes: [], sections: window.__secs({ build: 'doing' }) }, null, false, {}); const it = [...nav.querySelectorAll('.fnav-item')].find(a => /Validation/.test(a.innerText));
                                     return { label: w.label, n: w.n, href: w.href, both, rail: it ? it.innerText.replace(/\\s+/g, ' ') : null, pulses: it ? it.classList.contains('decide-pulse') : null,
                                              sig: decideSig({ decide: { open: 1, apply: 0 }, validate: { open: 3, apply: 2 } }) }; })()""")
     return res
@@ -2837,12 +2881,13 @@ def check_loading(p):
     earlier; a visit to a feature seen before is drawn from what is known; a decision written while the page is open
     is picked up (the rail's Decisions item and the overview's Decisions Needed button). Nothing is written."""
     res = {}
+    install_section_helpers(p)
     p.js("""window.__real = { api: window.api }; window.__gate = {}; window.__calls = []; window.__open = 0; window.__auto = false;
-            window.__feat = (name, open) => ({ name, folder: '/x/' + name, phase: 'planning', route: 'full', stage: '', text: '', next: '', updated: Date.now() / 1000,
-              docs: 0, units: { done: 0, total: 0 }, tasks: { done: 0, total: 0 }, merge: {}, review: {}, stages: [], rows: [], sessions: [], toolbox: true, unitList: [], events: [],
-              docList: [], notes: [], profile: null, project: '', projectFrom: '', liteFirst: false, task: null, ticket: '', ticketOnly: false, live: null,
-              decide: open ? { open, apply: 0, kinds: ['challenge'] } : null,
-              action: open ? { kind: 'decide', label: 'Decisions Needed', count: open, href: '#feature/' + name + '/decide' } : { kind: 'none' } });
+            window.__feat = (name, open) => ({ name, folder: '/x/' + name, updated: Date.now() / 1000,
+              docs: 0, units: { done: 0, total: 0 }, tasks: { done: 0, total: 0 }, merge: {}, review: {}, stages: [], sessions: [], toolbox: true, unitList: [], events: [],
+              docList: [], notes: [], profile: null, project: '', projectFrom: '', task: null, ticket: '', ticketOnly: false, live: null,
+              sections: window.__secs({}), suggested: '', gate: null, unitGate: null, validate: null,
+              decide: open ? { open, apply: 0, kinds: ['challenge'] } : null });
             window.api = (path, body) => {
               window.__calls.push(path);
               if (path.startsWith('/api/feature?')) {
@@ -3032,9 +3077,9 @@ def check_tasks(p):
     res["panel"] = p.js("""({ hash: decodeURIComponent(location.hash), title: document.querySelector('#task-title').value,
                              status: document.querySelector('#task-status').selectedOptions[0].textContent,
                              preview: !document.querySelector('#task-preview').hidden, previewText: document.querySelector('#task-preview').innerText.slice(0, 60),
-                             start: !!document.querySelector('#task-start'), startLite: !!document.querySelector('#task-start-lite'),
+                             start: !!document.querySelector('#task-start'),
                              workdirPicker: !!document.querySelector('#task-workdir'),
-                             startOff: [document.querySelector('#task-start'), document.querySelector('#task-start-lite')].map(b => b && b.disabled),
+                             startOff: [document.querySelector('#task-start')].map(b => b && b.disabled),
                              sections: document.querySelectorAll('.tsection').length })""")
     p.js("document.querySelector('#task-write').click(); document.querySelector('#task-desc').value += ' (typed)'; 1")
     res["write"] = p.js("({ textarea: !document.querySelector('#task-desc').hidden, preview: document.querySelector('#task-preview').hidden })")
@@ -3120,7 +3165,7 @@ def check_diff(p):
         status.write_bytes("\n".join(r.replace("| Implemented |", "| In Progress |") if r.startswith("| T03 ") else r
                                      for r in rows).encode("utf-8"))
         p.js("""window.__t = null; window.__err = '';
-                api('/api/start', { name: 'Demo', row: 'workflow', project: window.__r.root }).then(a =>
+                api('/api/start', { name: 'Demo', section: 'build', project: window.__r.root }).then(a =>
                   api('/api/hello', { session: 'sess-diff', tag: a.tag }).then(() =>
                     api('/api/change', { tag: a.tag, tool: 'Edit', agent: 'a1', file: 'src/greet.sh', type: 'update',
                       hunks: [{ oldStart: 3, oldLines: 1, newStart: 3, newLines: 1, lines: ['-echo hi', '+echo hello'] }] }))
@@ -3620,7 +3665,7 @@ def main(argv):
         wait(p, "document.querySelectorAll('#page-home .hcard, #page-hub .hub-card, #page-hub .hub-new').length > 0")
         leave_hub(p)
         wait(p, "document.querySelectorAll('#page-home .hcard').length > 0")
-        out["home"] = p.js("""({ cards: [...document.querySelectorAll('#page-home .hcard')].map(c => c.querySelector('strong').textContent + ' · ' + c.querySelector('.chip:not(.route)').textContent),
+        out["home"] = p.js("""({ cards: [...document.querySelectorAll('#page-home .hcard')].map(c => c.querySelector('strong').textContent + ' · ' + [...c.querySelectorAll('.sec-dot')].map(d => d.title).join(', ')),
                                setup: false,
                                bars: document.querySelectorAll('#page-home .hcard .bar span').length,
                                barWidth: (document.querySelector('#page-home .hcard .bar span') || {style: {}}).style.width || '' })""")
@@ -3628,14 +3673,13 @@ def main(argv):
         wait(p, "!!document.querySelector('#page-feature #journey')")
         out["feature"] = p.js("""({ tracker: document.querySelector('#journey').dataset.stages.split('|'), mode: document.querySelector('#journey').dataset.mode,
                                   look: document.querySelector('#journey').className,
-                                  substeps: [...document.querySelectorAll('.jy-under .chip')].map(c => c.textContent + ':' + c.className.replace('chip ', '')),
+                                  sections: [...document.querySelectorAll('#sections .sec-row')].map(r => r.id.slice(4) + ':' + r.className.replace('sec-row', '').trim() + ' / ' + (r.querySelector('.sec-state') ? r.querySelector('.sec-state').textContent : '')),
                                   docs: [...document.querySelectorAll('.fnav > .fnav-item')].map(a => a.querySelector('span').textContent),
                                   notes: document.querySelectorAll('.fnav-notes .fnav-item').length,
                                   units: [...document.querySelectorAll('table.units tr')].map(tr => tr.innerText.replace(/\\s+/g, ' ').trim()),
                                   timeline: [...document.querySelectorAll('.timeline li')].map(li => li.innerText.replace(/\\s+/g, ' ').trim()),
-                                  action: [...document.querySelectorAll('#page-feature .action-main')].map(x => x.textContent),
-                                  stand: (document.querySelector('.stand') || {}).innerText || '',
-                                  steps: [...document.querySelectorAll('#page-feature .stand')].map(x => x.innerText.split('\\n')[0]),
+                                  starts: [...document.querySelectorAll('#sections [id^="start-"]')].map(b => b.id + ':' + b.textContent + (b.disabled ? ' (disabled)' : '')),
+                                  attention: (document.querySelector('#attention') || {}).innerText || '',
                                   merge: ((document.querySelector('.merge-card') || {}).innerText || '').replace(/\\s+/g, ' ').trim(),
                                   mergeButtons: [...document.querySelectorAll('.merge-card button')].map(b => b.textContent) })""")
         # open the first document from the left rail

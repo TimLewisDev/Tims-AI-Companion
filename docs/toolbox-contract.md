@@ -5,18 +5,29 @@ a user interface over its workflow, never part of it. The dependency runs one
 way:
 
 - **Tatty reads the toolbox.** It reads the toolbox's documents and records and
-  runs a few of its scripts, read-only. It writes a document only on a
-  person's action: a feature's document when it is saved in Edit mode (see
-  below), a ticket's document into a new feature folder made for it on Start
-  workflow (see "Jira"), a task's document into a new feature folder made for
-  it on Start workflow (see "Tasks"), and a User Stories document, through the toolbox's own
-  `stories.sh`, when a person changes a story on the board (see "User
-  Stories"). It can also ask Claude Code to install one of the toolbox's
-  discipline plugins, on a person's click (see below); that is Claude Code's
-  doing, and changes nothing of the toolbox's.
-- **The toolbox never knows about Tatty.** Nothing in the toolbox calls Tatty,
-  checks for it or waits for it. Every skill works the same with or without
-  Tatty installed.
+  runs a few of its scripts: most read only, and the ones that change a
+  toolbox record (`stages.sh set`, `breaks.sh answer`, `decide.sh set`,
+  `status-set.sh --reopen`, `status-record.sh answer`, `plan-archive.sh`) run
+  only on a person's click, and are the toolbox's own writers. It writes a
+  document only on a person's action: a feature's document when it is saved in
+  Edit mode (see below), a ticket's document into a new feature folder made for
+  it when a Jira ticket's or a task's **Start workflow** creates the feature
+  (see "Jira"), a task's document likewise (see "Tasks"), and a User Stories
+  document, through the toolbox's own `stories.sh`, when a person changes a
+  story on the board (see "User Stories"). That Start makes the feature and
+  opens its page without starting a session. It can also ask Claude Code to
+  install one of the toolbox's discipline plugins, on a person's click (see
+  below); that is Claude Code's doing, and changes nothing of the toolbox's.
+- **The toolbox does not call Tatty.** Nothing in the toolbox calls Tatty, checks
+  for it or waits for it. It does know about one kind of caller: one that starts
+  a skill for a single section of a feature. Such a caller sets `TT_SECTION` (the
+  section's key) and `TT_SECTION_RUN` (an id of its own); the skill reads them
+  through `section.sh`, ends at its own end instead of asking what comes next,
+  and records that it finished in `<feature>/.tt/section-finished.tsv`. The
+  toolbox does not know the caller is Tatty. With neither variable set every
+  skill works the same with or without Tatty installed; for those two variables
+  "every skill works the same with or without Tatty installed" no longer holds,
+  because a skill started that way stops where it would have asked a question.
 
 Everything Tatty relies on is listed here. These are the toolbox's public
 interfaces: its scripts' command lines and its files on disk. A change to one of
@@ -34,6 +45,16 @@ and in `plugins/tatty/.claude-plugin/plugin.json`.
 - Without the toolbox's marketplace, the install is refused.
 - The dependency goes one way only: the toolbox names nothing of Tatty's.
 
+### Minimum versions
+
+Tatty's section actions need `core` 0.12.0 and `engineering` 0.9.0 (`SECTION_MIN`
+in `plugins/tatty/app/server.py`; the page reads the installed version from each
+plugin's `plugin.json`). Below either, sections and their states are still
+worked out from the documents, so existing features show. Starting the Debug
+or Merge section, revising, starting a fresh plan, answering a unit and the
+stop-at-the-end behaviour answer 409 "The installed toolbox is too old for
+this: update its <core|engineering> plugin." and the page disables them.
+
 ## Finding the toolbox
 
 Tatty looks in this order (`toolbox_core()` in `plugins/tatty/app/server.py`):
@@ -46,8 +67,13 @@ Tatty looks in this order (`toolbox_core()` in `plugins/tatty/app/server.py`):
    Each toolbox plugin's SessionStart hook (`hooks/register.sh`) keeps it
    pointing at that plugin's install.
 
-When neither has `tt-common/scripts/workflow-state.sh`, Tatty still runs: its
-pages say "Tatty can't find the TT toolbox", and nothing else breaks.
+`tt-common/scripts/workflow-state.sh` is still the file by which Tatty
+recognises an installed toolbox (`toolbox_core()`). It is no longer how Tatty
+works out where a feature stands: that comes from the feature's documents
+(`plugins/tatty/app/sections.py`).
+
+When neither has it, Tatty still runs: its pages say "Tatty can't find the TT
+toolbox", and nothing else breaks.
 
 ## Which disciplines are installed (Tatty's modes)
 
@@ -87,27 +113,49 @@ All of these are under the core plugin's `skills/` folder.
 
 | Script | For | Used in Tatty |
 |---|---|---|
-| `tt-common/scripts/workflow-state.sh --tsv <folder>` | where each feature in a folder stands, and its next command (columns `prefix kind phase skill verb arg text hint stage`) | Features, a feature's page, the Toolbox page's Status tab, the greeting |
+| `tt-common/scripts/workflow-state.sh --tsv <folder>` | where each feature in a folder stands, and its next command (columns `prefix kind phase skill verb arg text hint stage`) | the Toolbox page's Status tab, and recognising an installed toolbox |
 | `tt-common/scripts/tatty.sh banner` | the greeting's robot and quip | a fresh window's first card |
 | `tt-guide/scripts/guide.sh about [topic]`, `guide.sh start` | the toolbox's own docs | the Toolbox page's Docs tab |
 | `tt-connections/scripts/connections.sh status <folder>` | the project's connections | the Toolbox page's Connections tab |
 | `tt-common/scripts/ids.sh index <feature folder>` | every planning ID the feature's documents define, one row each: `ID file line form gloss` (form `heading`, `item` or `row`), from the document that owns its prefix | ID links and their hover cards (below) |
 
+### Working by section
+
+| Script | For | Used in Tatty |
+|---|---|---|
+| `tt-common/scripts/status-set.sh <task status.md> --reopen <unit> --revision <N>` | sets a Done unit and every task of it that is not Dropped to Todo in one write, and records `build.unit_reopened`; it refuses a unit that is not Done (exit 2, nothing written) | Reopen on the page (`POST /api/section/answer`) |
+| `tt-common/scripts/status-record.sh <status.md> answer --unit <ID> --revision <N> --answer reopened\|accepted [--date <d>]` | adds a row to the Task Status's `# Plan Answers` table; it refuses a Task Status with no such section (exit 2, nothing written) | Accept as it is, and after a reopen (`POST /api/section/answer`) |
+| `tt-common/scripts/plan-read.sh get <document>` and `plan-read.sh set <document> <revision> [--date <YYYY-MM-DD>]` | the revision a breakdown's `plan read:` line or a lite Task Status's `Brief read:` line holds | run by `tt-execute` and `tt-execute-lite`, not by Tatty; Tatty reads the same line by text (`sections.py`) |
+| `tt-common/scripts/continue-preflight.sh <task status.md> <task breakdown.md> [--plan <plan.md>] [--repo <dir>] [--touched <unit>,<unit>]` | with `--touched`, prints `plan-hold: <unit> has no answer for revision <N>` for each listed unit with no `# Plan Answers` row for the plan's revision, and `plan: brief revision A -> B (drift)` for a lite brief | not run by Tatty: it passes `touched <units>` as an argument to `tt-execute` and `tt-execute-lite` |
+| `tt-common/scripts/plan-archive.sh <folder> <prefix> [--dry-run]` | moves a superseded plan set into `<folder>/.tt/<prefix> - Earlier versions/<stamp>/` with a `MANIFEST.tsv` (`<name>` TAB `file\|folder`) and a copy of the old plan-stage lines of the profile (`workflow-stages.tsv`), turns the plan rows that were off back on through `stages.sh set`, records `plan.archived` and prints the folder. The set it moves is the Comprehensive Tech Plan, Tech Proposals, Challenges, Tech Plan, Future Iterations, Task Breakdown, Task Status and Lite Brief documents; the folders in `.tt` named `<prefix> - Plan`, `- Task Breakdown`, `- Questions`, `- Task Status` and `- Review`; and the file `.tt/break`. Exit 1 (refused, or a move failed and was undone) is a 409 | "Start a fresh plan" (`POST /api/section/fresh`); Tatty checks that no session of the owning section runs first, because the script does not |
+| `tt-common/scripts/keep-earlier.sh <folder> <path>...` | copies a file aside, with `cp -p`, to `.tt/<prefix> - Earlier versions/<stamp>/` before a skill writes over it | run by the Explore and Debug skills and by `brief-log.sh`, never by Tatty; listed because those folders are under `.tt`, which Tatty's folder cache covers |
+| `tt-common/scripts/brief-log.sh <folder> <prefix> --from plan\|ticket [--text <file>]` | writes a minimal Focus Log, `.tt/<prefix> - Familiarisation/focus-log.md`, from a signed-off plan or from the feature's ticket (or the intake text, with `--text`); from a ticket the acceptance and the build check are written marked `(proposed)`. `brief-log.sh mini-plan <focus log> <out file>` is `tt-task-breakdown`'s own use | Plan's lite variant, Build with no breakdown and Task Breakdown with no plan, through the toolbox script finder |
+| `tt-common/scripts/section.sh mode`, `stops`, `done <folder> <skill>`, `finished <folder>` | the one question every skill asks (`stops` exits 0 when `TT_SECTION` is set and is not `quick`) and the finished marker | through the environment Tatty sets and the file it reads |
+
 ### Choosing a feature's stages
 
 | Script | For | Used in Tatty |
 |---|---|---|
-| `tt-common/scripts/stages.sh show --tsv <feature folder>` | the stages the feature's workflow includes, one row each: `key label level on locked why` (`level` `top` or `plan`; `locked` 1 when the stage has begun or must stay, with `why`) | a feature's page: the Stages button, the tracker, the Start panel's line |
-| `stages.sh set <feature folder> <stage> on\|off` | a person's tick in the Stages menu | the toolbox keeps the choice in `<feature>/.tt/workflow-stages.tsv` and updates a draft plan's Stages table; exit 1 (refused, its reason on stderr) is a 409 |
+| `tt-common/scripts/stages.sh show --tsv <feature folder>` | the 13 stages the feature's workflow includes, one row each, in order: `explore debug plan requirements scope approach design whole-plan signoff breakdown build review merge`. Columns `key label level on locked why` (`level` `top` or `plan`; `locked` 1 when the stage must stay, with `why`) | the Stages menu and each section row's Needed / Not needed toggle (`web/stages.js`, `web/features.js`) |
+| `stages.sh set <feature folder> <stage> on\|off` | a person's tick in the Stages menu or a section's Needed toggle | the toolbox keeps the choice in `<feature>/.tt/workflow-stages.tsv` and updates a draft plan's Stages table; exit 1 (refused, its reason on stderr) is a 409 |
 
-The toolbox owns the choice and its workflow follows it: Tatty stores nothing of its own. A
-toolbox without `stages.sh` is not an error; the page just offers no Stages button.
+Only Requirements, Technical Design and Sign-off are locked, and only while
+Plan is on. Plan and Breakdown are independent of each other. `debug` and
+`merge` are top-level rows that are not in a draft plan's Stages table. A Review
+or Merge skipped by an older Tatty (a skip record, or a merged-and-skipped
+branch record) is shown as skipped and cannot be turned on again. The profile
+has no `route`.
+
+The toolbox owns the choice and its workflow follows it: Tatty stores nothing of its own.
+`plan-archive.sh` is the one script besides `stages.sh set` that causes a profile change, and it
+does so by calling `stages.sh set`. A toolbox without `stages.sh` is not an error; the page just
+offers no Stages button.
 
 ### Deciding a workflow's questions
 
 | Script | For | Used in Tatty |
 |---|---|---|
-| `tt-common/scripts/decide.sh pending --tsv <feature folder>` | the items the folder's script-owned documents are waiting on, one row each: `doc kind id state group severity title` (`kind` `challenge` from the Challenges doc, `proposal` from the Tech Proposals doc, `question` from a question list in `.tt/<Prefix> - Questions/`; `state` `open`, or `apply` once decided and waiting for the session). Tatty passes `doc` back relative to the feature's folder: a document's name, or the list's `.tt/…` path (nothing else is accepted) | a feature's page: the "questions wait" line, the Decisions rail item and the Decide page |
+| `tt-common/scripts/decide.sh pending --tsv <feature folder>` | the items the folder's script-owned documents are waiting on, one row each: `doc kind id state group severity title` (`kind` `challenge` from the Challenges doc, `proposal` from the Tech Proposals doc, `question` from a question list in `.tt/<Prefix> - Questions/`; `state` `open`, or `apply` once decided and waiting for the session). Tatty passes `doc` back relative to the feature's folder: a document's name, or the list's `.tt/…` path (nothing else is accepted) | the attention strip (the "questions wait" line) and the Decide page |
 | `decide.sh show <doc> <id>` | one item's fields (`<field><TAB><value>`) and its options (`option key title detail recommended needs-note`) | the Decide page, one item at a time |
 | `decide.sh set <doc> <id> <option> [--note <text>]` | a person's choice on the Decide page | the document's own writer records it (`challenges.sh`, `proposals.sh` or `questions.sh`); exit 1 (refused, its reason on stderr) is a 409 |
 
@@ -121,8 +169,8 @@ without `decide.sh` is not an error; the page just offers no Decide page.
 
 | Command | What it gives or does | Tatty's use |
 |---|---|---|
-| `tt-common/scripts/breaks.sh show --tsv <feature folder>` | one line `waiting kind step label skippable why answer`, or nothing when the workflow isn't stopped at a break (`kind` `challenge`, `stage` or `skill`; `skippable` `1` or `0`, with the reason in `why`) | a feature's page: the gate (Continue / Skip / Stop) as its first action |
-| `breaks.sh answer <feature folder> continue\|skip\|stop` | records the answer; a skip is carried out at once by the owning script (`stages.sh skip-challenge`, or `stages.sh set <stage> off`); exit 1 (refused, its reason on stderr) is a 409 | the gate's buttons (`POST /api/gate`) |
+| `tt-common/scripts/breaks.sh show --tsv <feature folder>` | one line `waiting kind step label skippable why answer`, or nothing when the workflow isn't stopped at a break (`kind` `challenge`, `stage` or `skill`; `skippable` `1` or `0`, with the reason in `why`) | the attention strip: Continue / Skip / Stop |
+| `breaks.sh answer <feature folder> continue\|skip\|stop` | records the answer; a skip is carried out at once by the owning script (`stages.sh skip-challenge`, or `stages.sh set <stage> off`). A skip may now skip any stage whose profile row is unlocked; for Merge or Debug it writes only the profile row (`merge<TAB>off`). Exit 1 (refused, its reason on stderr) is a 409 | the gate's buttons (`POST /api/gate`) |
 | `breaks.sh clear <feature folder>` | removes the wait | Tatty, after an answer with no session open to read it |
 
 Sessions Tatty starts also carry `TT_BREAK=elsewhere`, read by the toolbox through `breaks.sh mode`: where a
@@ -130,12 +178,59 @@ skill would stop and ask "continue, or stop here?" (after a planning stage, befo
 before the next skill) it records the wait, says so and ends its turn. The record is the toolbox's,
 `<feature>/.tt/break`, and a `workflow.waiting` row in the ledger tells Tatty to read it again. Tatty puts
 "Continue: I've answered the break in Tatty (<choice>) …" in the running session's inbox, and the session reads
-the answer with `breaks.sh take`; with no session open, Continue and Skip start one on the next step. A
+the answer with `breaks.sh take`; with no session open, Continue starts nothing: `POST /api/gate` answers `{ok, choice, ask: true, sections}` and the page asks which section to start (`choice: "stop"` is unchanged). A
 toolbox without `breaks.sh` is not an error: Tatty then leaves `TT_BREAK` unset and the page shows no gate.
 
 The page can't name any other command. The server runs only these (and the
-design plugin's `stories.sh`, below, `decide.sh` and `breaks.sh` above, and the model scripts in "Models and LLM
+design plugin's `stories.sh`, below, `decide.sh` and `breaks.sh` above, the scripts of "Working by section" above, and the model scripts in "Models and LLM
 connections", below), by argv, with no shell.
+
+## What the toolbox now offers Tatty
+
+Each fact here is the toolbox's; Tatty reads or runs it and never writes it
+itself. Every change to a toolbox record goes through the toolbox's own script.
+
+**Stage profile.** See "Choosing a feature's stages" above.
+
+**Per-unit plan answers.** The Task Status has a `# Plan Answers` section after
+`# Breakdown Changes`, with the header line `| Unit | Revision | Answer | Date |`.
+There is one row per answer and a row is never edited or removed. Answer is
+`reopened` or `accepted`; the latest row for a unit and the plan's current
+revision decide whether a Done unit is answered. A breakdown's header has a
+`plan read:` line, and a lite Task Status has `Brief read: revision <N>, <date>`
+(a status without it means "not checked").
+
+**Earlier versions.** The folder `.tt/<prefix> - Earlier versions/<stamp>/`
+holds a superseded plan set with its `MANIFEST.tsv` and `workflow-stages.tsv`
+(`plan-archive.sh`), and the dated copies `keep-earlier.sh` makes of a file a
+skill is about to write over (the original's path with each `/` written `__`).
+
+**Stopping at a skill's own end.** `TT_SECTION` is one of `explore debug plan
+breakdown build review merge`, or `quick`, which is not a stop. `TT_SECTION_RUN`
+is an opaque id (Tatty sends the session's tag). A skill that stops writes one
+line to `<feature>/.tt/section-finished.tsv`, with four tab-separated columns:
+`<epoch seconds>`, the section, the run id, the skill. `tt-execute` and
+`tt-execute-lite` stop after every work unit, so they write a line per unit.
+
+**Events.** "The ledger as it is written" below says how rows are read. Three rows are
+new: `plan.revised` (qualifier: the new revision), `build.unit_reopened`
+(qualifier `<unit>-r<N>`) and `plan.archived` (qualifier: the archive folder's
+name). Tatty reads none of them: its `MILESTONES` does not name them, so each
+is ignored like any row Tatty does not recognise.
+
+**Documents Tatty reads for a section's state.** The plan's or Lite Brief's
+`Revision:` (first 40 lines) and `## Change Log`; the breakdown's `plan read`
+(first 25 lines) and `## Task Map` (columns found by header text); the Task
+Status's Work Unit Board and `# Plan Answers`; `.tt/` working notes by name
+(`focus-log.md`, `debug-log.md`); and the draft plan's `Status:` line.
+
+**What `/api/feature` carries.** `sections`, a list of `{key, label, state, why,
+missing, supplies, docs, stale, chain, next, suggested, canStart, running,
+skipped, quickOk}` (a plan item also carries `stages` on a feature's own page),
+and a top-level `suggested`, which is the key of the suggested section (a
+string) or `null`, while each section item carries its own boolean `suggested`.
+The earlier top-level fields `phase`, `route`, `stage`, `text`, `next`, `rows`, `action`
+and `liteFirst`, and the profile's `route`, are gone; `toolbox` stays.
 
 ## Files Tatty reads
 
@@ -329,91 +424,88 @@ what the run cost.
 
 (Besides the User Stories runs above.)
 
-**Start session** opens a new Claude session that runs one of the feature's
-next commands. That is the command `workflow-state.sh` names, which names the
-document it works from, so it needs no folder argument; for a new feature,
-**Start Workflow** and **Start Workflow Lite** (below). Those are the toolbox's own
-skills, run as a person would run them. Tatty's launcher (`launch()` in `server.py`) only opens the terminal: it
+**Start session** opens a new Claude session that runs the first skill of the
+chain of one section of the feature (or the `step` named), through
+`POST /api/start {name, section, step?, ...}`. No command is read from
+`workflow-state.sh`. Those are the toolbox's own skills, run as a person would
+run them. Tatty's launcher (`launch()` in `server.py`) only opens the terminal: it
 names the session, sets `TATTY_SESSION`, and starts `claude` in the project. A
 Start may also choose the model and effort the session runs on, which the
 launcher forces with `claude --model <m> --effort <e>` before `-n`: a running
 session can't be switched, so only a launch can set them. With no choice made,
 the toolbox's `session` setting (below) applies, and when that is left to the
-session no flag is added. The same two fields are accepted by Start workflow on
-a Jira ticket and on a task (full and lite). The choice is kept per feature
-(`session-models.json`) so the feature's chats answer on the same model.
+session no flag is added. The choice is kept per feature (`session-models.json`)
+so the feature's chats answer on the same model. The choices made on a Jira or task
+card or in the intake box (project, work folder, branch settings, model) are kept for the
+feature's first Start and applied there.
 
-A feature page offers one thing first (see `primary_action` in `server.py`), and
-Tatty does not run `/tt-workflow` or `/tt-workflow-lite` or their scripts for a
-feature that has begun: the state comes from `workflow-state.sh --tsv`, and
-**Continue** runs the command it names, on the full pipeline and the lite route
-alike. A feature with nothing written offers **Start Workflow** and **Start
-Workflow Lite**, and the person says what it is:
+- **The chain.** Each section runs a list of skills, in order. The default chain
+  of each section is in `SECTION_CHAINS` in `sections.py`: Explore
+  `tt-familiarise`, `tt-familiarisation-doc`; Debug `tt-debug`, `tt-debug-doc`; Plan
+  `tt-adversarial-plan`; Task Breakdown `tt-task-breakdown`; Build `tt-execute`;
+  Review `tatty:review`, `tatty:apply-review`; Merge `tatty:merge`. Two variants have
+  their own chains: Plan's lite variant (`tt-lite-brief`) and Build with no breakdown
+  (`tt-lite-brief`, `tt-execute-lite`). A user's table is kept in settings
+  (`sectionSkills`), and a project's override is saved through
+  `POST /api/section-skills {project, section, skills|null}` in that project's
+  `project-settings.json` (`null` goes back to the default). A project's table wins over
+  the user's, which wins over the default. A skill that is not installed is dropped
+  from the list with a note. The older merge-skill setting (`mergeSkill`) is not a
+  chain: its name is passed to the Merge session as a `Request skill:` line.
+- **The environment** every session carries: `TATTY_SESSION`, `TT_DECIDE=elsewhere`,
+  `TT_BREAK=elsewhere` (when the toolbox has `breaks.sh`), and, for a section,
+  `TT_SECTION` and `TT_SECTION_RUN` (the session's tag).
+- **One live session per section.** A second Start of a section that has one is a
+  409 `{error, session}`. Starting another section meanwhile is allowed, and the
+  answer carries a warning when their documents overlap (Plan and Build share the plan).
+- **Revise, fresh and answer** go through `POST /api/section/revise` (Plan's review,
+  `tt-tech-plan-review`, or `tt-lite-brief revise` for a lite brief),
+  `POST /api/section/fresh` (`plan-archive.sh`, then the Plan section's chain) and
+  `POST /api/section/answer` (`status-set.sh --reopen`, or `status-record.sh answer`).
+  Each is refused with a 409 while the owning section runs, once the merge state is
+  `merged`, and below the minimum versions.
+- **The quick shortcut** is `{"section": "quick"}`, with `TT_SECTION=quick`; it starts the
+  toolbox's `tt-workflow-quick` on the folder and is accepted only when the feature
+  has no plan, breakdown, Familiarisation document or Debug Log.
+- **Review and Merge** run `/tatty:review`, `/tatty:apply-review` and `/tatty:merge`.
+- **The unit gate.** Continue on a finished work unit starts a Build section session for
+  the next unit.
 
-- **Start Workflow** starts the state script's first step (`/tt-adversarial-plan
-  <idea, spec or ticket>`) with the placeholder filled the way `tt-workflow` hands a
-  new folder to planning: `<idea>. Folder: <folder>. Prefix: <name>`.
-- **Start Workflow Lite** also asks bug or feature, and starts what
-  `tt-workflow-lite` starts for a new task: for a feature `/tt-familiarise lite <idea>.
-  Mode: lite. Folder: <folder>. Prefix: <name>.`, for a bug `/tt-debug <idea>.
-  Folder: <folder>. Prefix: <name>.` These two lines copy `tt-workflow-lite`'s
-  step 2, so a change to them there is a change here (the tests pin the text).
-
-Neither links the folder (`links.tsv`, `lite-links.tsv`) as the toolbox's workflow
-skills do; Tatty keeps the project it was told in its own `projects.tsv`, which
-wins over a link. Before a Start Tatty runs `tt-event.sh reconcile <folder>` with
-the feature's project as the working directory (`tt-workflow` ran it on every read
-of the state; the ledger names the project as the git root it runs in, so the
+Tatty keeps the project it was told in its own `projects.tsv`, which wins over a link;
+it does not link the folder (`links.tsv`, `lite-links.tsv`) as the toolbox's workflow
+skills do. Before a Start Tatty runs `tt-event.sh reconcile <folder>` with the
+feature's project as the working directory (`tt-workflow` ran it on every read of
+the state; the ledger names the project as the git root it runs in, so the
 directory matters), except for a review, which only reads.
 
 ### Starting a task by typing (the Engineering home's box)
 
-The box on the Engineering mode home (`#mode`) starts a task from a few words,
-and is Tatty's own: it adds nothing to the toolbox but a route the toolbox
-already has.
+The box on the Engineering mode home (`#mode`) makes a feature from a few words,
+and is Tatty's own: it adds nothing to the toolbox.
 
 - **The conversation** is a chat of kind `intake` (see "Chats"): read-only, no
   feature yet, working in the open project's repo. Its first message goes after
   `/tatty:intake` (Tatty's skill) and a `<facts>` block (the repository, the
   next feature ID). When the skill understands, its reply ends with one fenced
-  `tatty-task` JSON block (`title`, `summary`, `acceptance[]`, `kind`, `level`,
-  `why`, `unknowns[]`); the server checks and clamps it, keeps it as the chat's
+  `tatty-task` JSON block (`title`, `summary`, `acceptance[]`, `kind`,
+  `unknowns[]`); the server checks and clamps it, keeps it as the chat's
   `task` and takes it out of the text, and the page shows it as a card.
 - **The card** is the person's to change; nothing is made until **Create and
-  start** (`POST /api/intake/start`). That does what **Start workflow** on a task
-  does, without a board: makes the next-ID feature with the title, writes its
-  Ticket document (`# <ID>: <title>`, the summary, the acceptance criteria and
-  the person's own messages), makes the branch (the name on the card; an own
-  worktree if ticked) and opens the session. A Start that fails after the feature
-  was made takes it back, so the card can try again.
-- **The level** picks the route, on a snapping Low / Medium / High slider:
-  Low is the **quick route**, `/tt-workflow-quick "<folder>" the task <ID> in
-  "<ticket document>". Folder: <folder>. Prefix: <ID>`; Medium is
-  `/tt-workflow-lite "<folder>"` with the same words after it; High is the
-  full pipeline's first step with its placeholder filled (as a task's **Start
-  workflow**). A bug starts `/tt-debug` as **Start Workflow Lite** does, whatever
-  the level. Low needs the toolbox's `skills/tt-workflow-quick`: Tatty checks the
-  file is there and refuses the stop when it is not.
-- **Labelling.** A quick task's documents are the lite route's (a Focus Log
-  marked `**Pace:** quick`, a Lite Brief, a Task Status), so the state script says
-  `lite-*`; Tatty records which features it started quick in `routes.json` and
-  shows them as **Quick**. Continue needs nothing from Tatty: `workflow-state.sh`
-  names `/tt-workflow-quick "<folder>"` as the next step of a quick Focus Log.
+  open** (`POST /api/intake/start`). That makes the next-ID feature with the title,
+  writes its Ticket document (`# <ID>: <title>`, the summary, the acceptance criteria and
+  the person's own messages), keeps the choices of project, work folder, branch and
+  model in the feature record, and answers `{ok, feature, link, ticket}`. The page goes
+  to `#feature/<name>`, and the person starts the first section from there, where the
+  saved choices are applied. No session is started.
+- **Bug or feature.** There is no choice between them. A bug is a feature whose first
+  section is Debug, which the summary may suggest (`kind` `bug` shows a hint on the card).
 
-**Start workflow** on a Jira ticket (below) starts the toolbox's own first step
-for a new folder, the command `workflow-state.sh` names for it
-(`/tt-adversarial-plan <idea, spec or ticket>`), with its placeholder filled the
-way `tt-workflow` hands a new folder to planning: `the Jira ticket <KEY> in
-"<ticket document>". Folder: <folder>. Prefix: <name>`.
-
-**Start workflow** on a task (see "Tasks") does the same, with the task as the
-ticket: `the task <ID> in "<ticket document>". Folder: <folder>. Prefix:
-<name>`. **Start lite** on a task starts `/tt-workflow-lite "<folder>"` with the
-same words after it, instead; the lite route keeps its own link
-(`lite-links.tsv`), so the full pipeline's link for that project is left alone.
-When the task is given a work folder apart from the project, Tatty adds a
-"Working folder" section to the ticket and the same text to the command, saying
-where code, git and `verify-refs.sh --repo` belong; the toolbox itself is
+**Start workflow** on a Jira ticket (below) and on a task (see "Tasks") now makes the
+feature the same way: it creates the feature folder with the ticket (or the task) as its
+Ticket document, keeps the card's choices for the first Start, and opens the feature's
+page. It starts no session, and there is no "Start lite". When the task is given a work
+folder apart from the project, Tatty adds a "Working folder" section to the ticket,
+saying where code, git and `verify-refs.sh --repo` belong; the toolbox itself is
 unchanged.
 
 ## Jira
@@ -447,14 +539,14 @@ toolbox has no part in it. What it does, and the limits it keeps:
 - **Changes in Jira.** Transitions, never other fields, each by the
   transition whose target (or name) is the status, found in the ticket's
   transitions (looked up again in Jira if the kept list lacks it), never a fixed
-  id: **In Progress** on **Start workflow**, only after the session has opened
-  (a ticket already under way is left alone; if no terminal could be opened the
-  page offers **Move to In Progress** by hand); **In Review** once the feature's
+  id: **In Progress** on **Start workflow**, as soon as its feature is made (no
+  session is started; a ticket already under way is left alone, and the person can
+  move it by hand with the ticket panel's **Move to** row); **In Review** once the feature's
   pull / merge request is seen open (see "Branches and merging" in the design
   notes); and any status the person picks in the ticket panel's **Move to** row
   or drops the ticket's card on. A ticket already in the status is left alone.
   (The QA mode adds one more write: creating an issue from a saved bug. See "QA".)
-- **One document written.** Start workflow, or Start lite, makes
+- **One document written.** Start workflow makes the feature
   `<root>/features/<KEY>` (refused if it exists and isn't empty)
   and writes `<name> - Ticket.md` in it: the ticket's fields, its description,
   sub-tasks and links, and, when the work is done in another folder than the
@@ -513,7 +605,7 @@ has no part in it:
     setting (default `claude:haiku`; the old `TATTY_TASKS_MODEL` is imported once, see
     design.md). Env: `TATTY_TASKS_BUDGET` (default 1),
   `TATTY_TASKS_BUDGET_PROJECT` (default 2) and `TATTY_TASKS_TIMEOUT`.
-- **One document written for the toolbox.** **Start workflow** makes
+- **One document written for the toolbox.** **Start workflow** makes the feature
   `<root>/features/<ID>` (refused if it exists and isn't empty) and
   writes `<name> - Ticket.md` in it: the task's fields, its description and its
   other sections. The workflow plans from it; Tatty never touches it again,
@@ -686,7 +778,7 @@ are therefore Tatty's own, outside the workflow's records:
   - `branches.json`: per feature, the git branch Tatty made for its workflow
     (repository, branch, the branch it was made from) and the state of its
     pull / merge request (see below);
-  - `settings.json`: what the Settings page sets;
+  - `settings.json`: what the Settings page sets (including `sectionSkills`, the user's table of skills for each section);
   - `diagrams/` (in the project's home): the generated diagrams (`project.json`,
     `review-<hash>.json`, `plan-<hash>.json`), each repository's parsed C# files
     by git blob (`index-<hash>.json`), the hover summaries (`summaries.json`),
@@ -699,8 +791,9 @@ are therefore Tatty's own, outside the workflow's records:
     server, which deletes it (and ignores one older than ten minutes);
   - `jira/`: the Jira board as last fetched (`board.json`), the tickets loaded
     (`issues/<KEY>.json`), which feature was started from which ticket
-    (`started.tsv`) and by which route (`begun.json`), and the person's column
-    order, hidden columns and card places (`layout.json`);
+    (`started.tsv`) and the status each ticket was in when its feature was made
+    (`begun.json`), and the person's column order, hidden columns and card places
+    (`layout.json`);
   - `boards/<key>.json`: a User Stories board's or a feature's whiteboard:
     where each card sits, the view, the text fields, comments and lines on it,
     each group's colour, and which task each exported story became (never in
@@ -712,8 +805,13 @@ are therefore Tatty's own, outside the workflow's records:
   - `chats/<id>.json`: each chat: its kind, folder, feature, the Claude
     conversation's id, what a side chat is about, the messages and the cost
     (an intake chat also its understood `task`, and `started`: the feature it became);
-  - `routes.json` (in the project's own folder): the features Tatty started on the
-    quick route, by name;
+  - `routes.json` (in the project's own folder): an old file is left in place and ignored;
+  - in the project's own folder: `project-settings.json` (the project's section-skills
+    override, `sectionSkills`, and the merge request skill, `mergeSkill`),
+    `start-choices.json` (the choices made where a feature was created, kept for its
+    first Start and cleared by it), `section-runs.json` (the sessions that make up
+    each section's current run) and `unit-gates.json` (the work unit a person has
+    moved on from);
   - `server.json` and `server.log`.
 - `%LOCALAPPDATA%\Tatty\`, on Windows:
   - the launcher's build, and `boot.json`: which Tatty the launcher runs (the one
@@ -733,10 +831,13 @@ are therefore Tatty's own, outside the workflow's records:
   link stays a link). Tatty lists them and Restore moves one back; it doesn't
   read their documents.
 
-None of these are the toolbox's. The toolbox's settings and records (the event
-ledger, the workflow links) are never written, except that Settings changes the
-model choices and LLM connections through the toolbox's own scripts (above), and
-its documents only on a person's Save in Edit mode, the ticket's on Start workflow (from a Jira ticket
-or a task), or a User Stories
-document through `stories.sh` on a person's click, or a Design Review document and the design document it adds to
-through `design-review.sh` on a person's click.
+None of these are the toolbox's. The toolbox's records (the event ledger, the
+workflow links, a feature's stage profile, its Task Status and its plan archive)
+are changed only through the toolbox's own scripts, and only on a person's click;
+Tatty never edits one itself. Settings changes the model choices and LLM
+connections through the toolbox's own scripts (above). Tatty writes a document
+only on a person's action: a feature's document on a Save in Edit mode, the
+ticket's when Start workflow makes a feature (from a Jira ticket or a task), a
+User Stories document through `stories.sh`, or a Design Review document and the
+design document it adds to through `design-review.sh`. The Review Suggestions
+document, skips and the merge block are Tatty's own.

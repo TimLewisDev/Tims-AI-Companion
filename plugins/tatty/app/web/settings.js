@@ -125,6 +125,7 @@ function drawSettings() {
     chatSettings(s),
     branchSettings(s),
     unitySettings(s),
+    sectionSkillSettings(),
     mergeSkillSettings(),
     mrSettings(s),
     mrsSettings(s),
@@ -326,6 +327,128 @@ function unitySettings(s) {
     el("p", { class: "dim small" }, "The Worktrees page's Open in Unity starts the Editor version a project was saved with. Tatty looks in the Unity Hub's usual folders; if your Editors are somewhere else, say where."),
     el("label", { class: "field-row" }, el("strong", {}, "Editors folder"), input,
       el("span", { class: "dim small" }, "The folder that holds a folder per version, such as D:\\Unity\\Editor (which has 2022.3.10f1 inside). Blank: the usual places.")));
+}
+
+// Skills for each section: the skills a section's Start runs, in order. Your default (kept in the settings)
+// sits beside this project's own chain (kept by /api/section-skills); a project without one uses your default.
+// The Merge row also reads the older Merge request skill setting below as this project's override.
+const SECTION_SKILL_ROWS = [["explore"], ["debug"], ["plan"], ["plan:lite", "Small change"], ["breakdown"], ["build"],
+  ["build:nobreakdown", "No breakdown"], ["review"], ["merge"]];
+const LEGACY_MERGE_TAG = "from your earlier Merge skill setting; changing it here replaces that setting";
+
+// An ordered chain of chips, each with up, down and remove, and an Add skill menu. Any change calls onChange(list).
+function chainEditor(chain, onChange, skills) {
+  const list = [...chain];
+  const label = id => (skills.find(x => x.id === id) || {}).label || id;
+  const change = next => onChange([...next]);
+  const swap = (i, j) => { const next = [...list]; [next[i], next[j]] = [next[j], next[i]]; change(next); };
+  const chips = list.map((id, i) => {
+    const gone = skills.length > 0 && !skills.some(x => x.id === id);
+    const btn = (text, title, disabled, fn) => {
+      const b = el("button", { type: "button", class: "small", title, "aria-label": title + " " + label(id), onclick: fn }, text);
+      b.disabled = disabled;
+      return b;
+    };
+    return el("span", { class: "chip" + (gone ? " skip" : ""), title: id },
+      label(id), " ",
+      btn("up", "Move earlier", i === 0, () => swap(i, i - 1)),
+      btn("down", "Move later", i === list.length - 1, () => swap(i, i + 1)),
+      btn("×", "Remove", list.length <= 1, () => change(list.filter((_, k) => k !== i))));
+  });
+  const free = skills.filter(x => !list.includes(x.id));
+  const add = el("select", { class: "small", "aria-label": "Add skill" }, el("option", { value: "" }, "Add skill"),
+    free.map(x => el("option", { value: x.id }, x.label || x.id)));
+  add.disabled = !free.length;
+  add.addEventListener("change", () => { if (add.value) change([...list, add.value]); });
+  const dropped = skills.length ? list.filter(id => !skills.some(x => x.id === id)) : [];
+  return el("div", {},
+    el("div", { class: "actions" }, chips, add),
+    dropped.map(id => el("div", { class: "dim small" }, `Dropped ${id}: that skill isn't installed`)));
+}
+
+function sectionSkillSettings() {
+  const body = el("div", {});
+  const box = el("section", { id: "section-skills-settings" },
+    el("h3", {}, "Skills for each section"),
+    el("p", { class: "dim small" }, "Each section runs its skills in order. Your default applies to every project; a project can replace it for itself. A row saves when it changes."),
+    body);
+  let data = null, project = "", legacy = "";
+  const sameChain = (a, b) => a.length === b.length && a.every((x, i) => x === b[i]);
+  const rows = new Map();
+  const drawRow = key => {
+    const tr = rows.get(key);
+    if (!tr) return;
+    const skills = data.skills || [];
+    const [, variant] = SECTION_SKILL_ROWS.find(r => r[0] === key);
+    const base = data.defaults[key] || [];
+    const mine = data.user[key] || base;
+    const proj = data.project[key];
+    const legacyHere = key === "merge" && !proj && !!legacy;
+    const fail = e => { alert(e.message || e); drawRow(key); };
+    const done = () => {
+      drawRow(key);
+      const mark = tr.querySelector(".ss-saved");
+      mark.textContent = "Saved";
+      setTimeout(() => { mark.textContent = ""; }, 3000);
+    };
+    const saveUser = async chain => {
+      const table = { ...data.user, [key]: chain };
+      if (sameChain(chain, base)) delete table[key];
+      try {
+        settingsNow = await api("/api/settings", { sectionSkills: table });
+        data.user = settingsNow.sectionSkills || table;
+        done();
+      } catch (e) { fail(e); }
+    };
+    const clearOld = async () => {
+      if (key === "merge" && legacy) { await api("/api/merge/skill", { skill: "" }); legacy = ""; }
+    };
+    const saveProject = async chain => {
+      try {
+        const r = await api("/api/section-skills", { section: key, skills: chain });
+        data.project = r.table || data.project;
+        await clearOld();
+        done();
+      } catch (e) { fail(e); }
+    };
+    const useDefault = async () => {
+      try {
+        if (proj) data.project = (await api("/api/section-skills", { section: key, skills: null })).table || data.project;
+        await clearOld();
+        done();
+      } catch (e) { fail(e); }
+    };
+    const useBtn = el("button", { type: "button", class: "small", id: "use-default-" + key, onclick: useDefault }, "Use the default");
+    let projectCell;
+    if (proj || legacyHere) {
+      projectCell = el("td", {}, chainEditor(proj || mine, saveProject, skills),
+        legacyHere ? el("div", { class: "dim small" }, `${LEGACY_MERGE_TAG}: ${legacy}`) : null,
+        el("div", {}, useBtn));
+    } else {
+      const onlyHere = el("button", { type: "button", class: "small", id: "override-" + key, onclick: () => saveProject(mine) },
+        "Use for this project only");
+      projectCell = el("td", {}, el("div", { class: "actions" }, mine.map(id => el("span", { class: "chip todo" }, (skills.find(x => x.id === id) || {}).label || id))),
+        el("div", { class: "dim small" }, "Uses your default"), el("div", {}, onlyHere));
+    }
+    tr.replaceChildren(
+      el("td", {}, el("strong", {}, SECTION_LABELS[key.split(":")[0]] || key), variant ? el("div", { class: "dim small" }, variant) : null,
+        el("span", { class: "dim small ss-saved" })),
+      el("td", {}, chainEditor(mine, saveUser, skills)),
+      projectCell);
+  };
+  Promise.all([api("/api/section-skills"), api("/api/hub").catch(() => null), api("/api/merge/skill").catch(() => null)]).then(([d, hub, merge]) => {
+    data = { skills: d.skills || [], defaults: d.defaults || {}, user: d.user || {}, project: d.project || {} };
+    legacy = (merge && merge.skill) || "";
+    const open = hub && (hub.projects || []).find(p => p.open);
+    project = open ? open.name : "";
+    rows.clear();
+    for (const [key] of SECTION_SKILL_ROWS) rows.set(key, el("tr", { id: "section-skills-" + key.replace(":", "-") }));
+    body.replaceChildren(el("table", { class: "plugins", id: "section-skills-table" },
+      el("tr", {}, el("th", {}, "Section"), el("th", {}, "Your default"), el("th", {}, project ? `This project (${project})` : "This project")),
+      [...rows.values()]));
+    for (const key of rows.keys()) drawRow(key);
+  }).catch(() => body.replaceChildren(el("p", { class: "dim small" }, "Couldn't read the skills table.")));
+  return box;
 }
 
 // Merge request (see "the skill that opens a feature's merge request" in the server): which of your skills

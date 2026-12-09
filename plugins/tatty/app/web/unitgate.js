@@ -1,5 +1,5 @@
 // The break after a validated work unit (the server's "the break after a validated work unit").
-// When the workflow has marked a unit Done and another unit follows, a card in "Where it stands" says so
+// When the workflow has marked a unit Done and another unit follows, a card in the attention strip says so
 // and offers two buttons: Commit work (one click: the files the workflow's task results name, nothing
 // else, never a push) and Continue to the next unit (always a new session). The Continue button closes
 // the card; Commit does not, so the unit can be committed before moving on or not at all.
@@ -53,20 +53,14 @@ function unitGateCard(f) {
 
 // ---- the break the workflow waits at (the server's "breaks the workflow waits at")
 // Where a toolbox skill would stop and ask "continue, or stop here?" it records the wait and ends its turn;
-// the Overview's gate shows Continue / Skip / Stop and this sends the answer. The running session is told to
-// read it; with none open, Continue and Skip start one on the next step.
+// the card in the attention strip shows Continue / Skip / Stop and this sends the answer. The running session is
+// told to read it; with none open, Continue and Skip ask which section to start next.
 async function gateAnswer(f, choice, buttons) {
   for (const b of buttons) b.disabled = true;
-  tell("allow-foreground");
   try {
     const r = await api("/api/gate", { name: f.name, choice });
     featureCache.delete(f.name);
-    const s = r.started;
-    if (s && s.ok) {
-      sessionInfo.set(s.tag, { tag: s.tag, feature: f.name, name: s.name, command: s.command, project: s.project, started: Date.now() / 1000, status: "starting" });
-      location.hash = "#workflows/" + encodeURIComponent(s.tag);
-      return;
-    }
+    if (r.ask) sectionAsk = { name: f.name, sections: r.sections || [] };
     route();
   } catch (e) {
     alert(e.message || e);

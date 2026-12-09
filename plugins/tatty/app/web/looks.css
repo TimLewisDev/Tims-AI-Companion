@@ -398,6 +398,9 @@
 .jy.t-min .halo { fill: var(--accent); opacity: .2; }
 .jy.t-min .nring { fill: none; stroke: var(--accent); stroke-width: 1.5; }
 .jy.t-min .ripple { fill: none; stroke: var(--accent); stroke-width: 1.5; transform-box: fill-box; transform-origin: center; }
+.jy.t-min .hl-go { cursor: pointer; }
+.jy.t-min .hl-go:hover .dotf { stroke: var(--accent); }
+.jy.t-min .hl-go:hover .lbl { text-decoration: underline; }
 
 /* ------------------------------------------------------------------ A and B: the additions */
 .jy.t-star .nb-a { stop-color: #8a6bff; } .jy.t-star .nb-b { stop-color: #ff5fb4; } .jy.t-star .nb-c { stop-color: #4fc3ff; }

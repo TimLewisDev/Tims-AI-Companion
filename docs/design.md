@@ -13,7 +13,7 @@ from the toolbox, and [history.md](history.md) for how it was worked out.
                                           │
                                           ├── reads: feature folders, the toolbox's ledger and links
                                           ├── follows: the ledger as it is written → milestone events
-                                          ├── runs (read-only): the toolbox's workflow-state.sh, …
+                                          ├── runs: the toolbox's scripts (stages.sh, breaks.sh, the status scripts, …)
                                           └── opens: new Claude sessions (Start), with TATTY_SESSION
 ```
 
@@ -422,34 +422,59 @@ through a feature, so most of it is in how it looks and sounds.
     (`.tatty`, as the tray app draws him) keep the mode's own colour. Tokens that name the
     accent are resolved where they are used, never in the token blocks (a custom property
     resolves where it is declared, and the mixed accent lives on `body`).
-  - **The Overview is a stage** (`overview`, features.js; proposed on
-    `docs/overview/stage-view.html`): one scene in the theme worn, filling the page's main
-    area, so the workflow is the only thing on it. From the top: the feature's line (id,
-    title, chips, Cancel workflow, Stages, Refresh, Archive: the old head, so its buttons
-    keep their ids), the hero (where the feature is, what is next), the journey across the
-    full width in the free height, then over its ground the **gate**, the one place to act
-    (what "Where it stands" held: the unit gate and commit cards, the action bar, warnings,
-    the Review step's chips, a line per live session with Open session, More options, the
-    project line), and the **dock**, whose pills open the other cards in a drawer over the
-    stage (Documents with the folder, Branch & merge, Last session, Build, Timeline, Usage;
-    each is built with the page and hidden, so the page's selectors still find them, and the
-    one open stays open across redraws; Esc closes it). Inside a stage the neutrals follow
-    the scene (glass in its colours; Minimal keeps the page's own) and the big button takes
-    the theme's colour. The stage scrolls only when the gate grows (a Start panel open). On
-    the Overview the rail is collapsed by default to a strip of the pages' icons, with what
-    waits as a badge (`tt-rail-overview`, apart from the other pages' `tt-rail`). A server
-    without looks.js gets the old cards (`overviewCards`). The journey: `journeyModel(f)` turns the feature into stages and states for any
-    route (a full route's Plan opened up into the plan's own stages; done, now, next at a
-    gate, todo, skipped, left out) and a mode (running while a session is live, decide when
-    something waits on you, gate until you continue, complete once merged). The Review
-    step's chips stay under it, and Continue takes the theme's words ("Gild through to
-    Approach"; Minimal's is plain Continue). `web/looks.js` holds the registry, the drawing
-    kit and Minimal (Hairline) built in; each other theme is a module, `look-<id>.js`,
-    loaded only when it is worn or shown in the shop. When the same feature's journey is
-    drawn again changed (a stage closed, the route moved on, a skip, a decision, the merge)
-    the change is played. Everything goes through the DOM, the CSSOM and the Web Animations
-    API (the CSP refuses style attributes), gated on the shop's Motion switch; a journey
-    ticks only while it is on screen and the window is visible.
+  - **The Overview is the section page** (`overview`, features.js; drawn on
+    `docs/overview/section-page.html`): one full-window stage in the theme worn, so the
+    workflow is the only thing on it. From the top: the feature's line (id, title, chips,
+    Cancel workflow, Stages, Refresh, Archive), the hero (where the feature is, what is
+    next), the scene across the full width, the **attention strip** above the list, the
+    **section list** (the place the gate card had), and the **dock**, whose pills open the
+    other cards in a drawer over the stage (Documents with the folder, Branch & merge, Last
+    session, Build, Timeline, Usage; each is built with the page and hidden, so the page's
+    selectors still find them, and the one open stays open across redraws; Esc closes it).
+    There is no gate card with a single action any more. Inside a stage the neutrals follow
+    the scene (glass in its colours) and the big button takes the theme's colour. The stage
+    scrolls only when the list grows (a Start panel open). On the Overview the rail is
+    collapsed by default to a strip of the pages' icons, with what waits as a badge
+    (`tt-rail-overview`, apart from the other pages' `tt-rail`). A server without looks.js
+    gets the same page without the scene.
+    - **The section list** has one row per section: Explore, Debug (a row only when it has
+      begun or the feature has a Debug Log), Plan, Task Breakdown, Build, Review, Merge. A
+      row shows its state word (the words table at the top of features.js is the one place
+      the words live); its documents, each with how long ago it changed and, for a plan, a
+      lite brief and a breakdown, the revision; each stale reason with the units "possibly
+      affected"; for a blocked section the reason and a button that starts the section
+      that would supply the input; a Start button per skill in the section's chain (the
+      first not yet finished is primary) and "Next: <skill>" once a skill has finished; the
+      suggested section's mark; a Needed toggle (`POST /api/stages`), disabled with the
+      server's reason for Requirements, Technical Design and Sign-off inside a plan and for
+      a legacy skip; and a running chip with Open session. A **Quick start** button at the
+      top appears only when the server allows the shortcut.
+    - **Going back.** On the Plan row "Revise or start fresh" opens a dialog (revise the
+      plan, or start a fresh plan with the old plan set kept in earlier versions). Review
+      and Merge offer "Go back to Planning" the same way. Build lists the Done units a plan
+      revision may affect, each with Reopen and Accept as it is; answering moves nothing
+      until the next `tt-execute` run. None of this is offered once the merge request is
+      merged.
+    - **The scene.** `sectionModel(f)` builds the journey model from `f.sections` (Plan
+      opened up into the plan's own stages; Debug only once begun): `done`, `doing`, `todo`,
+      `skipped` and `blocked` draw as the scene's done, now, todo and skip states, with a
+      blocked section drawn as todo; `data-stages` and `data-mode` are set from it. Its
+      mode is running while a session is working, decide when something waits on the
+      person, gate at a break, waiting while a session is open but idle, complete once
+      merged. **Minimal only for now:** the scene is always drawn with Minimal, a node
+      click scrolls to its row, and every other worn look draws the page with Minimal. The
+      shop's previews still draw `TattyLooks.sample` with the old model. `web/looks.js`
+      holds the registry, the drawing kit and Minimal (Hairline) built in; each other
+      theme is a module, `look-<id>.js`, loaded only when it is worn or shown in the shop.
+      Everything goes through the DOM, the CSSOM and the Web Animations API (the CSP
+      refuses style attributes), gated on the shop's Motion switch; a scene ticks only
+      while it is on screen and the window is visible.
+    - **The ids** the browser walks rely on: `#journey` (with `data-stages` and
+      `data-mode`), `#attention`, `#sec-<key>` on each section row, `#start-<key>` on its
+      primary Start button, `#needed-<key>` on its toggle, `#plan-revise` and `#plan-fresh`
+      in the dialog, `#unit-reopen-<id>` and `#unit-accept-<id>` in the unit panel,
+      `#gate-continue`, `#gate-skip`, `#gate-stop` (the break), `#decide-waiting` and
+      `#feature-stages`.
   The shop's **Themes** tab has a big preview of the journey above the shelf; a hand over
   a card puts that theme on the whole app to try, and the shelf's thumbnails stand still
   (only the preview moves), to keep the paint cost down over Remote Desktop.
@@ -680,24 +705,17 @@ folders and Claude Code's own install records; see
   branch's name. Features named before this keep their long names. Each Tasks
   board numbers its tasks with a prefix of its own (`board_prefixes`; set on the
   new-board form, changed with the board bar's prefix button for new tasks only).
-- **New feature…** makes the folder. A feature page then offers one thing
-  first, chosen by `primary_action` in `server.py` from where the feature stands,
-  as large buttons: **Start Workflow** and **Start Workflow Lite** while nothing
-  is written (only Lite when the chosen stages leave out Plan); **Decisions
-  Needed** while questions wait on the Decide page or the review's suggestions
-  are to be decided; **Commit** once the review's changes are made; **Open
-  session** while a session for it is going; otherwise **Continue**, which runs
-  the command `workflow-state.sh` names. Everything else (the toolbox's "or …"
-  steps, Continue while a session is going) is folded under **More options**;
-  warnings stay in sight. Tatty does not run `/tt-workflow` or
-  `/tt-workflow-lite`: it reads the state with the same script and is itself the
-  loop that asks again after each step. Start Workflow asks what the feature is
-  and starts the state script's first step with the folder and prefix handed over
-  as `tt-workflow` hands them (`begin_row`); Start Workflow Lite also asks bug or
-  feature and starts `/tt-debug` or `/tt-familiarise lite` the way
-  `tt-workflow-lite` does. Before a Start it runs the toolbox's
-  `tt-event.sh reconcile` in the feature's project, which `tt-workflow` did on
-  every read of the state. Tatty never changes the workflow's records.
+- **New feature…** makes the folder. A feature page then shows the section list with
+  the suggested section first. What wants the person sits in the **attention strip**
+  above it: open decisions and validation checks (**Decisions Needed**, the Decide
+  page), the break (Continue, Skip and Stop; Continue with no session open shows the
+  choice of section and starts nothing), the unit gate on Build, the Commit sub-step of
+  Review, and Open session for a live session. Tatty does not run `/tt-workflow` or
+  `/tt-workflow-lite`: a Start opens the section's skill in a new session. Before a
+  Start it runs the toolbox's `tt-event.sh reconcile` in the feature's project, which
+  `tt-workflow` did on every read of the state. The toolbox's records are changed only
+  through its own scripts; the Review Suggestions document, skips and the merge block
+  are Tatty's own.
 - **Start session:**
   - It opens a terminal with `claude [--model <m>] [--effort <e>] -n
     "<Feature> : <Stage>" "<command>"` in the feature's project. The project
@@ -719,7 +737,7 @@ folders and Claude Code's own install records; see
   - Before it opens, the work is put on a branch of its own (`ensure_branch`,
     "Branches and merging", below).
   - The page then opens that session's tab (see Workflow tabs, below). The
-    feature page keeps "Where it stands" and adds a line pointing to the tab.
+    section list shows the section as running, with Open session pointing to the tab.
 - **Updates and restarts:** an installed update isn't live until Tatty restarts,
   so after Check or Update now Settings says what needs it (`restart_needs`):
   this server, when Tatty itself was updated, and the sessions going, with the
@@ -831,14 +849,13 @@ folders and Claude Code's own install records; see
     would do, and warns about other workflows only for features that still share
     a checkout.
   - **The Review step.** The toolbox's last phase is `complete` (built and
-    validated). Tatty adds one more step after it, Review, on all three routes
-    (the journey reads Explore, the plan's stages, Breakdown, Build, Review, Done), and the
-    feature is Done only when its request is merged. The step has phases, shown
+    validated). Tatty adds Review and Merge as sections after it, and the
+    feature is Done only when its request is merged. Their state comes from
+    `review_view` and `merge_view`. The Review step has phases, shown
     as chips under it: **Review, Decide, Apply, Commit, Merge**. They are read from
-    the Review Suggestions document (below); `review_rows` (called by
-    `workflow_rows`) turns the phase into the Tatty row, until the request is merged,
-    and replaces the toolbox's own "review the branch" row. A request that is open
-    already skips the review.
+    the Review Suggestions document (below); `review_rows` and `merge_row` build the
+    rows the Review and Merge sections start (`/tatty:review`, `/tatty:apply-review`,
+    `/tatty:merge`). A request that is open already skips the review.
     - **Review** (`/tatty:review`, plugin skill `review`): the Start panel (review.js)
       chooses the repo, branch and base; the session runs the toolbox's
       `tt-branch-review`, reads its `Review.md` and writes the Review Suggestions
@@ -1113,32 +1130,23 @@ feature. The contract's "Starting a task by typing" has the rules; how it is bui
   the first message goes after it and a `<facts>` block (`intake_facts`). It asks
   at most three short questions in one message, or plays the task back and ends
   with the `tatty-task` block. `parse_intake_task` checks the last block (title cut
-  at 80, summary at 1500, at most 8 acceptance lines, `kind` feature|bug, `level`
-  low|medium|high, unknown values falling back) and keeps it as the chat's `task`;
+  at 80, summary at 1500, at most 8 acceptance lines, `kind` feature|bug, unknown values
+  falling back) and keeps it as the chat's `task`;
   a reply from the person clears it. A block that does not parse is left in the
   text, so a failure shows. With a reply and no task, "Skip the questions:
   summarise what you have" sends a canned message.
 - **The card** (`taskCard`) shows the task for correction: title, summary, done
-  when, feature or bug, and the **effort slider** (a native range input of three
-  stops, `step=1`, so it snaps; Low / Medium / High under it as buttons, and what
-  each level does below, the chosen one marked). Low is the quick route, Medium a
-  small change, High the full workflow; the level Tatty suggested is shown with
-  its reason. A bug hides the slider (it starts `tt-debug`). Under it: the ID,
-  the branch name Tatty proposes (`GET /api/intake/branch`, the ID and the title's
-  first words; editable), **Own worktree**, the project and the model picker, and
-  what **Create and start** will make. Low is refused when
-  `quick_available()` (the toolbox has `skills/tt-workflow-quick`) says no.
-- **Create and start** (`intake_start`, one at a time per chat): checks, makes the
-  feature (`new_numbered_feature`), writes the Ticket (`intake_ticket_md`), and
-  starts the session through `card_start_session` with the route (`quick_row`
-  beside `lite_row`), the branch name passed on as `branchName` to `ensure_branch`
-  (`branch_pick`: a name git allows and that does not exist). When Start refuses
-  after the feature was made, the feature (the Ticket and its folder) is removed, so
-  the card can try again; the ID is not reused. On success the chat is closed and
-  the page opens the session's tab, as a feature's Start does.
-- **Quick is labelled by Tatty.** `routes.json` (`set_feature_route`) records the
-  features started quick, and `feature_summary` turns the lite route into `quick`
-  for them (`ROUTES`, `pipeline`: Understand, Brief, Build, Review, Done).
+  when, and the project, the branch name Tatty proposes (`GET /api/intake/branch`,
+  the ID and the title's first words; editable), **Own worktree** and the model
+  picker, with a line saying what **Create and open** will make (the next ID, the
+  Ticket and the branch). A bug is not a separate choice: the summary may say that
+  Debug is the section to start with.
+- **Create and open** (`intake_start`, one at a time per chat): checks, makes the
+  feature (`new_numbered_feature`), writes the Ticket (`intake_ticket_md`) and keeps
+  the project, work folder, branch name and model choices for the feature's first Start
+  (`card_start_session`, `create_feature_choices`; the branch is made then). When the feature can't be made the card can try again; the
+  ID is not reused. On success the chat is closed and the page opens `#feature/<name>`.
+  It starts no session and has no route: the person starts a section from the list.
 
 ## The compact bubble's chat and questions
 
@@ -1211,10 +1219,11 @@ on). It owns:
   draws at a time and Esc takes away;
 - **the Start section**: the feature's name, the project the session runs in,
   **Works in** (the folder the work is done in, when that is another),
-  the model, **Start workflow** and **Start lite**, and, once a workflow is
-  going, its route, stage and session with **Cancel workflow**. Both pages'
+  the model and one **Start workflow** button, and, once a workflow is
+  made, its sections done, the section to start next and its session with
+  **Cancel workflow**. Both pages'
   cards show the same workflow line. The ids are `#<item>-feature`,
-  `-start`, `-start-lite`, `-workdir` (`item` is `task` or `jira`), and the
+  `-start`, `-workdir` (`item` is `task` or `jira`), and the
   board's are `#<id>-board`, `-filter`, `-strip`, `-live` (`id` is `tasks` or
   `jira`).
 
@@ -1263,23 +1272,27 @@ rules it keeps are in the toolbox contract's "Jira" section; how it is built:
   and kept. The panel's **Move to** row offers each status those transitions
   go to (`POST /api/jira/move` with `to`); a status Jira doesn't offer is never
   asked for.
-- **Start workflow** and **Start lite** (`POST /api/jira/start`, `jira_start`,
+- **Start workflow** (`POST /api/jira/start`, `jira_start`,
   with the same `card_start_target` and `card_start_session` as a task's Start):
   1. makes `<KEY>` with `new_feature`, the summary as its title (a second Start is a 409
      naming the feature);
   2. writes the ticket into it as `<name> - Ticket.md`, with a `## Working
-     folder` section when `workdir` is another folder than `project` (the
-     session runs in `project` with `--add-dir`, and is told to read, change,
+     folder` section when `workdir` is another folder than `project` (a session
+     started there runs in `project` with `--add-dir`, and is told to read, change,
      run git and verify only in the work folder);
-  3. starts the folder's first step with `start_session`, its placeholder
-     naming the ticket document, or for `mode: "lite"` `/tt-workflow-lite`;
-  4. once the session is open, moves the ticket by the transition to In
-     Progress named in its detail.
+  3. keeps the project, work folder, branch name and model choices for the
+     feature's first Start (`card_start_session`).
 
-  The page then goes to the feature's page, which shows the session live.
-  `started.tsv` remembers the feature and `begun.json` the route, so the card
+  It starts no session. Right after the feature is made, `jira_start` moves the
+  ticket by the transition to In Progress named in its detail (a background job,
+  `move:<KEY>`; a ticket already under way is left alone).
+  The page then goes to the feature's page, where the sections are started.
+  `started.tsv` remembers the feature and `begun.json` where the ticket came from
+  (an older route value is left alone and ignored), so the card
   says so, shows the workflow line (`workflows` in `GET /api/jira`, from
-  `feature_workflow`) and the panel links to it; the last project and work
+  `feature_workflow`: `{feature, sections, suggested, ticketOnly, session}`, shown as
+  "n of m sections done", the section to start next and the session) and the panel
+  links to it; the last project and work
   folder (`jiraProject`, `jiraWorkdir`) start the next form. **Cancel workflow**
   ends the sessions and unlinks the ticket (it stays where it is in Jira: moving
   it back would cost a run), and so does deleting the feature.
@@ -1396,31 +1409,29 @@ doesn't use Jira, Trello or the like. The toolbox has no part in it.
   every load.
 - **Start workflow** (`/api/tasks/start`), as from a Jira ticket: the feature
   `<ID>` (its title the task's), the task written into it as `<name> - Ticket.md`, the
-  workflow's own first step started on it, and the task moved on to the
+  card's choices kept for the feature's first Start, and the task moved on to the
   board's start column (the option, else the first column that sounds under
-  way). The task's file and board.json name the feature before the session
-  starts, so a second Start is refused rather than making a second feature.
-  Two buttons: **Start workflow** (the full route, as above) and **Start lite**
-  (`mode: "lite"`: `/tt-workflow-lite "<feature folder>"` followed by the task
-  said as for the full route, named `<feature> : Lite`). The session runs in the
+  way) once the feature is made. No session is started. The task's file and
+  board.json name the feature as soon as it is made, so a second Start is refused
+  rather than making a second feature. The feature's sessions run in the
   **linked project**; an optional **work folder** (`workdir`, remembered in
-  board.json `options.workdir` next to `options.project`) is added to the
+  board.json `options.workdir` next to `options.project`) is added to a
   session with `--add-dir`. The toolbox keys its link and ledger on the git
   root of the session's folder, so the linked project is what the session is
   filed under, but it also runs git and `verify-refs.sh` from there. The
   toolbox can't change for this, so Tatty says where the work is done in words:
-  a "Working folder" section written into the Ticket (the one document both
-  routes read) and the same text after the task in the command. It names the
+  a "Working folder" section written into the Ticket (the one document the
+  sections read). It names the
   folder as the only repo to read, build and verify against, and as the
   `**Repo:**` of every document. This depends on the model following it; it is
   not enforced.
 - **A started task shows its workflow.** board.json keeps `begun` beside
-  `started`: `{ID: {from, to, mode}}` (the list the task came from, the one
-  Start moved it to, `full` or `lite`). The board view sends `workflows`, one
-  per started task that isn't done or completed (`task_workflows`): the route
-  (the toolbox's, or `mode` while the folder holds only the ticket), the
-  stage (`feature_summary`) and the newest session Start opened for it. The
-  card says `route · stage · session`; the panel's workflow block says it too,
+  `started`: `{ID: {from, to}}` (the list the task came from, the one
+  Start moved it to; an older `mode` is left alone and ignored). The board view
+  sends `workflows`, one per started task that isn't done or completed
+  (`task_workflows`, each from `feature_workflow`: `{feature, sections, suggested,
+  ticketOnly, session}`) and the newest session a section's Start opened for it. The
+  card says `n of m sections done · Next: <section> · session`; the panel's workflow block says it too,
   links the feature and the session's tab, and is filled again whenever the
   board is read, which a session, milestone, ask or answer event causes.
 - **Cancel workflow** (`POST /api/workflow/cancel {name}`, `workflow_cancel`),
@@ -1441,19 +1452,21 @@ doesn't use Jira, Trello or the like. The toolbox has no part in it.
 - **Break after a validated work unit** (unitgate.js; server.py "the break after a
   validated work unit"). The toolbox's tt-execute marks a unit `Done` once its checks
   pass and stops; it never offers to commit. When the Task Status's last `Done` unit
-  is followed only by units not yet begun (`UNIT_NOT_BEGUN`), `unit_gate` puts
-  `unitGate` {unit, next, outcome} on the feature, `primary_action` answers
-  `unitgate`, and "Where it stands" shows two buttons. **Commit work**
+  is followed only by units not yet begun (`UNIT_NOT_BEGUN`) and the Build section's
+  finished marker is recorded (`build_finished`), `unit_gate` puts
+  `unitGate` {unit, next, outcome, committed} on the feature, and the attention strip
+  shows two buttons. **Commit work**
   (`POST /api/unit-commit`) commits in one click only the files the task results
   name (`workflow_results_of`), with the suggested message plus `(WUn)`, through
   `feature_commit`; other changes are left and counted; it never pushes. **Continue**
-  (`POST /api/unit-continue`) starts a new session on the state's next step and only
+  (`POST /api/unit-continue`) starts the next unit as a Build section session,
+  `{"section": "build"}`, and only
   then records `handled` in `<project home>/unit-gates.json`, ending the break. The
   break survives a reload, restart or a Commit. No toolbox change.
-- **Commit** (commit.js; server.py "committing what the workflow left"). Once a
-  build is complete, a review only sees commits, so the step before it is to commit
-  what the workflow changed, as a page and not a manual step. A card at the top of
-  "Where it stands" says when the feature's branch has uncommitted files (a quiet
+- **Commit** (commit.js; server.py "committing what the workflow left"). A
+  review only sees commits, so the step before it is to commit
+  what the workflow changed, as a page and not a manual step. Once Build is done, or Review is under way, a card in the
+  attention strip says when the feature's branch has uncommitted files (a quiet
   background look: `git status` can be slow in a big repo) and links to
   `#feature/<name>/commit`, which also puts a note under the review row. The page
   (`GET /api/commit?name=`) lists the repo's changed files, one per file
@@ -1518,19 +1531,19 @@ doesn't use Jira, Trello or the like. The toolbox has no part in it.
     The toolbox's links and ledger are not touched.
 - **Stages** (stages.js; server.py `stages_view`/`stages_set`, "choosing a feature's stages"
   in the contract). The feature page's header has a **Stages ▾** button: a menu (split.js's
-  `showMenu`) with a tick per stage the workflow includes, the planning stages indented under
-  Plan. The choice is the toolbox's, kept in the feature's folder by `stages.sh` and followed by
+  `showMenu`) listing every row (thirteen), with a tick per stage the workflow includes, the
+  planning stages indented under Plan. The choice is the toolbox's, kept in the feature's folder by `stages.sh` and followed by
   its workflow; Tatty keeps nothing. `GET /api/feature` carries it as `profile`
-  (`{route, stages: [{key, label, level, on, locked, why}]}`, null for a toolbox without
+  (`{stages: [{key, label, level, on, locked, why}]}`, null for a toolbox without
   `stages.sh`, and then there is no button). `POST /api/stages {name, stage, on}` runs
-  `stages.sh set`; a stage that has begun or must stay (Requirements, Technical Design,
-  Sign-off, Build) comes back 409 with the toolbox's reason, and shows in the menu as a
-  disabled row whose tooltip says it. After a change the page redraws and the menu opens again.
-  The journey shows a stage left out as left out (Explore, Review, or a plan stage); the draft plan's rows show a
-  left-out stage as skipped (and, once signed off, `stages_of` takes it from the profile
-  instead of calling every stage closed). Plan out means a small change: a new feature then
-  offers the lite route first (`liteFirst`). The Start panel says how many stages it will work
-  through.
+  `stages.sh set`. Only Requirements, Technical Design and Sign-off are locked, and only
+  while Plan is on, so only those three come back 409 with the toolbox's reason and show in
+  the menu as a disabled row whose tooltip says it; any other stage can be turned off or on
+  at any time. The section list's Needed toggles use the same call. After a change the page redraws and the menu opens again.
+  A stage left out shows as left out in the section list and the scene; the draft plan's rows
+  show a left-out stage as skipped (and, once signed off, `stages_of` takes it from the profile
+  instead of calling every stage closed). The Start panel says how many stages are included and
+  which are left out (`stagesLine`).
 
 ## User Stories (the design mode)
 
@@ -1848,7 +1861,7 @@ unchanged greyed.
   `document_to_feature`) makes a feature the way the intake box does (`new_numbered_feature`: the next ID of the
   project, the document's name or the typed title as its subheading) and writes a copy of the document into its folder
   as `<ID> - Ticket.md` (under a `# <ID>: <title>` heading and a line saying where it came from): the form a task or a
-  Jira ticket takes, so the feature page offers Start Workflow (it is `ticketOnly`) and nothing is started. **Break into
+  Jira ticket takes, so the feature page shows the section list with a ticket and nothing else (it is `ticketOnly`) and nothing is started. **Break into
   user stories** (`/api/documents/to-stories`, `document_to_stories`) is the User Stories page's New from a design
   document: `new_design` copies the document into `<root>/design/<board>/` and `stories.sh init`s it, then
   `start_stories_run` starts the draft run (the board is made even when the run can't start: one is going, or there is no
@@ -2052,7 +2065,7 @@ every picker read the same provider and model state from it.
   the browser executable.
   `features-check.py` ends with the Jira board, drawn from a sample board in
   the page with `api()` stood in for (`--jira`: columns, a ticket's panel and
-  Start lite, Esc, the column menu, a card dragged to another status and within
+  Start workflow, Esc, the column menu, a card dragged to another status and within
   one, the nav item per mode), and the task boards. `features-check.py ... --tasks` walks only those, on the
   fixture's `Sample` board, with real mouse input: a card dragged to another
   column and back, a reorder and back, one dragged in from the backlog rail and

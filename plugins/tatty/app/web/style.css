@@ -344,6 +344,14 @@ body.companion.expanded #feed > .card:not(.ask, .notice), body.companion.expande
 .hcard-next { min-width: 0; max-width: 100%; overflow-wrap: anywhere; }
 .hcard-next .copyable { flex-wrap: wrap; }
 .hcard-next .copyable code { white-space: normal; overflow-wrap: anywhere; }
+.sec-dots { display: flex; flex-wrap: wrap; gap: 4px; }
+.sec-dot { width: 10px; height: 10px; border-radius: 50%; border: 1px solid var(--line); background: transparent; box-sizing: border-box; }
+.sec-dot.doing { background: var(--accent); border-color: var(--accent); }
+.sec-dot.done { background: var(--ok); border-color: var(--ok); }
+.sec-dot.skipped { border-style: dashed; border-color: var(--dim); }
+.sec-dot.blocked { opacity: .4; }
+.sec-dot.suggested { box-shadow: 0 0 0 2px var(--accent-soft); border: 2px solid var(--accent); }
+.hcard-sug { margin: 0; font-size: 12px; color: var(--dim); }
 .hcard-live { border-color: var(--ok); box-shadow: 0 0 0 1px var(--ok); }
 .hcard-live:hover, .hcard-live:focus-visible { border-color: var(--ok); box-shadow: 0 0 0 1px var(--ok), 0 3px 12px rgba(0,0,0,.14); }
 .hcard-livemark { display: flex; align-items: center; gap: 6px; }
@@ -397,6 +405,46 @@ body.companion.expanded #feed > .card:not(.ask, .notice), body.companion.expande
 .stand p { margin: 0 0 4px; }
 .stand.warn p { color: var(--warn); }
 .stand.alt p { color: var(--dim); }
+/* the section list, the attention strip and the going-back dialog */
+.sec-list { display: flex; flex-direction: column; gap: 8px; }
+.sec-top { display: flex; align-items: center; flex-wrap: wrap; gap: 8px; }
+.sec-row { display: flex; flex-direction: column; gap: 6px; padding: 10px 12px; border: 1px solid var(--line); border-left: 4px solid var(--line);
+  border-radius: 8px; background: var(--panel); }
+.sec-row.doing { border-left-color: var(--accent); }
+.sec-row.done { border-left-color: var(--ok); }
+.sec-row.blocked, .sec-row.skipped { border-left-color: var(--dim); }
+.sec-row.todo { border-left-color: var(--line); }
+.sec-row:focus { outline: 2px solid var(--accent); outline-offset: 1px; }
+.sec-head { display: flex; align-items: baseline; flex-wrap: wrap; gap: 8px; }
+.sec-name { font-weight: 700; font-size: 14px; }
+.sec-state { font-size: 12px; font-weight: 600; color: var(--dim); }
+.sec-row.doing .sec-state { color: var(--accent); }
+.sec-row.done .sec-state { color: var(--ok); }
+.sec-mark { display: inline-block; font-size: 10.5px; letter-spacing: .06em; text-transform: uppercase; color: var(--on-accent); background: var(--accent);
+  border-radius: 9px; padding: 0 7px; }
+.sec-body { display: flex; flex-direction: column; gap: 4px; font-size: 13px; min-width: 0; overflow-wrap: anywhere; }
+.sec-doc small { color: var(--dim); }
+.sec-none { color: var(--dim); }
+.sec-flag { color: var(--warn); font-size: 12px; }
+.sec-why { color: var(--dim); font-size: 12px; }
+.sec-warn { color: var(--warn); }
+.sec-acts { display: flex; align-items: center; flex-wrap: wrap; gap: 8px; }
+.sec-btns { display: flex; align-items: center; flex-wrap: wrap; gap: 6px; }
+.sec-run { font-size: 11px; letter-spacing: .06em; text-transform: uppercase; color: var(--on-accent); background: var(--accent); border-radius: 9px; padding: 0 8px; }
+.sec-next, .sec-needed { font-size: 12px; color: var(--dim); }
+.sec-variant { font: inherit; font-size: 12px; }
+.sec-row button:disabled, .sec-slot button:disabled, .sec-btns .go-btn.disabled, .sec-attn button:disabled { opacity: .55; cursor: not-allowed; }
+.sec-slot { display: flex; flex-direction: column; gap: 8px; }
+.sec-slot:empty { display: none; }
+.sec-panel { min-width: 0; }
+.sec-dialog { display: flex; flex-direction: column; gap: 8px; padding: 10px 12px; border: 1px solid var(--line); border-radius: 8px; background: var(--panel); }
+.sec-dialog > div, .sec-dialog .row { display: flex; gap: 8px; flex-wrap: wrap; }
+.sec-units { display: flex; flex-direction: column; gap: 4px; padding: 8px 10px; border: 1px solid var(--line); border-radius: 8px; background: var(--bg); }
+.sec-unit { display: flex; align-items: center; flex-wrap: wrap; gap: 8px; }
+.sec-attn { display: flex; flex-direction: column; gap: 4px; }
+.sec-attn-line { display: flex; align-items: center; justify-content: space-between; flex-wrap: wrap; gap: 8px; padding: 7px 12px; font-size: 13px;
+  background: var(--accent-soft); border-left: 4px solid var(--accent); border-radius: 6px; }
+.sec-attn-line button, .sec-attn-line a { margin-left: auto; }
 table.units td { padding: 3px 8px; }
 .timeline { list-style: none; padding: 0; margin: 0; }
 .timeline li { display: flex; gap: 12px; padding: 3px 0; border-bottom: 1px dashed var(--line); }

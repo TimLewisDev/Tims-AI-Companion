@@ -8,7 +8,7 @@ It imports plugins/tatty/app/server.py and runs it against a scratch copy of too
 git repository, both in a temp folder; no server is started and no window is shown. Every process the server starts
 (subprocess.run goes through subprocess.Popen) is counted.
 
-Without --changes: for each cached read (workflow_rows, stages_view, decide_item, read_stories, branch_info,
+Without --changes: for each cached read (the section inputs (section_texts and the feature summary's sections), stages_view, decide_item, read_stories, branch_info,
 review_info), the first call (a miss) must start at least one process, and the second must start none and give
 the same answer. A Features poll (features_list) and a task-board refresh (task_workflows) must start none the
 second time. Any other process a call starts is printed, with its command. folder_stamp (what a hit costs) is timed
@@ -134,8 +134,7 @@ def setup():
     bash = shutil.which("bash")
     if not bash:
         stop("no bash on the PATH: the toolbox's scripts are bash scripts")
-    missing = [rel for rel in ("tt-common/scripts/workflow-state.sh", "tt-common/scripts/stages.sh",
-                               "tt-common/scripts/decide.sh") if not server.toolbox_script(rel)]
+    missing = [rel for rel in ("tt-common/scripts/stages.sh", "tt-common/scripts/decide.sh") if not server.toolbox_script(rel)]
     if not server.stories_script():
         missing.append("the design plugin's stories.sh")
     if missing:
@@ -156,13 +155,15 @@ def setup():
 
 # ---------------------------------------------------------------- the checks
 
-def twice(server, name, call):
-    """call() twice: the first (a miss) starts a process, the second starts none and answers the same."""
+def twice(server, name, call, need_process=True):
+    """call() twice: the first (a miss) starts a process, the second starts none and answers the same.
+    With need_process false the first call may start nothing (a read that is only text work)."""
     forget_caches(server)
     reset()
     first = call()
     one = started()
-    check(f"{name}: the first call starts a process", bool(one), "nothing was started: the check proves nothing")
+    if need_process:
+        check(f"{name}: the first call starts a process", bool(one), "nothing was started: the check proves nothing")
     reset()
     second = call()
     two = started()
@@ -172,8 +173,10 @@ def twice(server, name, call):
 
 def launch_counts(server, state, tmp, repo, stories):
     draft = server.feature_dir("Draft")
-    twice(server, "workflow_rows", lambda: server.workflow_rows(state, draft))
     twice(server, "stages_view", lambda: server.stages_view(state, draft))
+    docs = server.docs_of(draft)
+    twice(server, "section_texts", lambda: server.section_texts(draft, docs), need_process=False)
+    twice(server, "feature_summary sections", lambda: server.feature_summary(state, draft)["sections"])
     twice(server, "decide_item", lambda: server.decide_item(state, draft, "Draft - Challenges.md", "CH3"))
     twice(server, "read_stories", lambda: server.read_stories(state, stories))
     twice(server, "branch_info", lambda: server.branch_info(state, draft, repo))
@@ -213,25 +216,30 @@ def stamp_time(server, tmp):
     check(f"folder_stamp over 500 files is under {STAMP_LIMIT_MS} ms", ms <= STAMP_LIMIT_MS, f"{ms:.1f} ms")
 
 
+def plan_state(summary):
+    """The state of the Plan section in a feature summary."""
+    return next((i.get("state") for i in summary["sections"] if i.get("key") == "plan"), None)
+
+
 def changes(server, state, tmp, repo):
     # a document that is added or edited is seen by the next call
     draft = server.feature_dir("Draft")
     forget_caches(server)
-    before = server.workflow_rows(state, draft)
+    before = server.feature_summary(state, draft)
     reset()
-    server.workflow_rows(state, draft)
+    server.feature_summary(state, draft)
     check("changes: before the change the answer is kept", not started())
     shutil.copy(server.feature_dir("Lite") / "Lite - Lite Brief.md", draft / "Draft - Lite Brief.md")
     reset()
-    after = server.workflow_rows(state, draft)
+    after = server.feature_summary(state, draft)
     check("changes: a new document runs the script again", bool(started()))
     check("changes: a new document gives the new state",
-          after != before and any(r.get("phase") == "lite-brief" for r in after),
-          f"{[r.get('phase') for r in before]} -> {[r.get('phase') for r in after]}")
+          after != before and plan_state(before) != "done" and plan_state(after) == "done",
+          f"{plan_state(before)} -> {plan_state(after)}")
     doc = draft / "Draft - Lite Brief.md"
     doc.write_text(doc.read_text(encoding="utf-8") + "\nA line added by hand.\n", encoding="utf-8")
     reset()
-    server.workflow_rows(state, draft)
+    server.feature_summary(state, draft)
     check("changes: an edited document runs the script again", bool(started()))
 
     # a branch made in the repository is seen by the next call
