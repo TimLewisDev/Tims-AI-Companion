@@ -1966,8 +1966,22 @@ function mergeCard(f) {
   else if (m.state !== "merged" && buildDone(f)) {
     const create = el("button", { type: "button", class: "primary", id: "merge-create" }, "Create merge request");
     const ms = sectionByKey(f, "merge");
-    if (!ms || !ms.canStart) { create.disabled = true; create.title = (ms && ms.missing) || "Finish the review (or skip it) first: the request is made in the Merge section."; }
+    const run = ms && ms.running;
+    if (run) { // a merge session is working on it now: say so where the person looks, with the way to it
+      create.disabled = true; create.title = "A merge session is already running.";
+      mrSlot.replaceChildren(el("div", { class: "small start-status", id: "merge-running", role: "status" }, spinnerMark("sp-mark"), " ",
+        `Creating the merge request in ${run.name || "a Claude session"}: it is working on it now. `,
+        el("a", { href: "#workflows/" + encodeURIComponent(run.tag) }, "Open the session"), "."));
+    } else if (!ms || !ms.canStart) { // not yet: say why where it can be read (a greyed button's tooltip is easy to miss), and where to go
+      const why = (ms && ms.missing) || "Finish the review (or skip it) first: the request is made in the Merge section.";
+      create.disabled = true; create.title = why;
+      mrSlot.replaceChildren(el("div", { class: "small st missing", id: "merge-blocked", role: "status" }, why,
+        ms && ms.supplies && SECTION_LABELS[ms.supplies] ? ` Do ${SECTION_LABELS[ms.supplies]} first (or skip it) in the section list on the Overview.` : ""));
+    }
     else create.addEventListener("click", () => {
+      try { openMergeStart(); } catch (e) { create.disabled = false; mrSlot.replaceChildren(el("p", { class: "st missing" }, "Couldn't open the merge request panel: " + String((e && e.message) || e))); }
+    });
+    function openMergeStart() {
       create.disabled = true;
       const label = create.textContent;
       create.replaceChildren(spinnerMark("sp-mark"), " Opening…");
@@ -1979,7 +1993,7 @@ function mergeCard(f) {
       };
       mrSlot.replaceChildren(status, startPanel(f, "merge", () => { mrSlot.replaceChildren(); create.disabled = false; create.textContent = label; }, { onReady: ready }));
       mrSlot.scrollIntoView({ block: "nearest" });
-    });
+    }
     mrButton = el("div", { class: "start-actions" }, create);
     mrSkill = el("div", { class: "small dim", id: "merge-skill-note" },
       m.skill ? ["Opened with your skill ", el("code", {}, m.skill), ". "] : "Opened with whichever merge request skill Claude finds, else glab or gh. ",
