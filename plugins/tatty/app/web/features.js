@@ -1337,7 +1337,8 @@ function startPanel(f, key, close, opts = {}) {
       picker.node,
       el("div", { class: "start-actions" }, go, el("button", { type: "button", onclick: close }, "Cancel")),
       result);
-    if (!review) showBranch();
+    if (!review) showBranch().finally(() => opts.onReady && opts.onReady());
+    else if (opts.onReady) opts.onReady();
   };
   go.addEventListener("click", async () => {
     go.disabled = true;
@@ -1968,9 +1969,15 @@ function mergeCard(f) {
     if (!ms || !ms.canStart) { create.disabled = true; create.title = (ms && ms.missing) || "Finish the review (or skip it) first: the request is made in the Merge section."; }
     else create.addEventListener("click", () => {
       create.disabled = true;
-      mrSlot.replaceChildren(
-        el("div", { class: "small dim start-status", role: "status" }, "Choose the project and branch below, then press Start session."),
-        startPanel(f, "merge", () => { mrSlot.replaceChildren(); create.disabled = false; }));
+      const label = create.textContent;
+      create.replaceChildren(spinnerMark("sp-mark"), " Opening…");
+      const status = el("div", { class: "small start-status", role: "status" }, spinnerMark("sp-mark"), " Getting the merge request ready: reading the project and its branches…");
+      const ready = () => {
+        create.textContent = label;
+        status.replaceChildren("Choose the project and branch below, then press Start session.");
+        status.classList.add("dim");
+      };
+      mrSlot.replaceChildren(status, startPanel(f, "merge", () => { mrSlot.replaceChildren(); create.disabled = false; create.textContent = label; }, { onReady: ready }));
       mrSlot.scrollIntoView({ block: "nearest" });
     });
     mrButton = el("div", { class: "start-actions" }, create);
