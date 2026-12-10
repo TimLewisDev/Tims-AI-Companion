@@ -1977,6 +1977,16 @@ function mergeCard(f) {
       create.disabled = true; create.title = why;
       mrSlot.replaceChildren(el("div", { class: "small st missing", id: "merge-blocked", role: "status" }, why,
         ms && ms.supplies && SECTION_LABELS[ms.supplies] ? ` Do ${SECTION_LABELS[ms.supplies]} first (or skip it) in the section list on the Overview.` : ""));
+      if (ms && ms.supplies === "review") { // the review was done outside Tatty's record: let the person say so
+        const mark = el("button", { type: "button", id: "merge-review-done" }, "Mark the review as done");
+        mark.addEventListener("click", async () => {
+          if (!confirm("Mark the review as done? Tatty records it as left out, and the merge step can start.")) return;
+          mark.disabled = true;
+          try { await api("/api/skip", { name: f.name, step: "review" }); featureCache.delete(f.name); route(); }
+          catch (e) { mark.disabled = false; alert(e.message || e); }
+        });
+        mrSlot.append(el("div", { class: "start-actions" }, mark));
+      }
     }
     else create.addEventListener("click", () => {
       try { openMergeStart(); } catch (e) { create.disabled = false; mrSlot.replaceChildren(el("p", { class: "st missing" }, "Couldn't open the merge request panel: " + String((e && e.message) || e))); }
