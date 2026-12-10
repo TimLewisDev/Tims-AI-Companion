@@ -615,6 +615,9 @@ function makeTaskBoard(o) {
         if (r.ok) {
           c.close(true);
           location.hash = typeof r.link === "string" && r.link.startsWith("#") ? r.link : featureHref(r.feature);
+        } else {
+          result.replaceChildren(el("p", { class: "st missing" }, r.error || "That didn't start."));
+          drawWhere();
         }
       } catch (e) {
         result.replaceChildren(el("p", { class: "st missing" }, String(e.message || e)));

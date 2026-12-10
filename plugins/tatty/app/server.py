@@ -40,6 +40,7 @@ import collections
 import contextlib
 import copy
 import datetime
+import functools
 import hashlib
 import json
 import os
@@ -312,6 +313,7 @@ class State:
         self.mod_seen = 0.0
         self.mod_session = ""
         self.sessions = {}  # tag -> a session Start opened (see start_session)
+        self.starting = set()  # (feature, section) of a Start in progress (see start_session)
         self.update = {"status": "idle", "running": plugin_version(), "installed": "", "available": "",
                        "checked": 0.0, "message": "", "plugins": []}  # see "updates" below
         self.baseline = {}  # plugin name -> the version it was at when this server first looked
@@ -3285,8 +3287,9 @@ def feature_is_new(docs, notes):
     return not any(n["file"].endswith(("/focus-log.md", "/debug-log.md")) for n in notes)
 
 
-def feature_summary(state, folder, detail=False):
-    """What the home page shows for a feature; with detail, everything the feature page needs."""
+def feature_summary(state, folder, detail=False, chains=None):
+    """What the home page shows for a feature; with detail, everything the feature page needs.
+    `chains` is section_chains(state) when a caller reads many features and has it already."""
     docs = docs_of(folder)
     notes = notes_of(folder)
     status = first_doc(docs, "Task Status")
@@ -3315,7 +3318,7 @@ def feature_summary(state, folder, detail=False):
         out["task"] = {"board": found[0].name, "id": found[1]} if found else None
         out["ticket"] = next(iter(jira_for_feature(folder.name)), "")  # the Jira ticket it was started from
         out["ticketOnly"] = [p.name for p in folder.iterdir()] == [f"{folder.name} - Ticket.md"]
-    out["sections"] = section_items(state, folder, docs, notes, out["review"], merge, detail, out.get("stages"))
+    out["sections"] = section_items(state, folder, docs, notes, out["review"], merge, detail, out.get("stages"), chains)
     out["suggested"] = next((s["key"] for s in out["sections"] if s.get("suggested")), None)
     return out
 
@@ -3328,8 +3331,9 @@ def features_list(state):
         return {"root": info, "features": [], "toolbox": toolbox, "archived": []}
     folders = [d for d in base.iterdir() if d.is_dir() and not d.name.startswith(".")]
     from concurrent.futures import ThreadPoolExecutor
+    chains = section_chains(state)
     with ThreadPoolExecutor(max_workers=6) as pool:
-        found = list(pool.map(lambda d: feature_summary(state, d), folders))
+        found = list(pool.map(lambda d: feature_summary(state, d, chains=chains), folders))
     return {"root": info, "features": sorted(found, key=lambda f: -f["updated"]), "toolbox": toolbox,
             "archived": archived_list(), "nextId": next_feature_id(peek=True)}
 
@@ -3864,7 +3868,9 @@ def known_repos(folder, *first):
 def branch_info(state, folder, project, workdir="", pick=""):
     """What a Start would do about the branch, for the Start panel; changes nothing.
     pick: a repo the person is looking at instead of the feature's own."""
-    repo = repo_of(pick) if pick else branch_repo(folder.name, project, workdir)
+    saved = read_json(start_choices_file(), {}).get(folder.name)  # what was chosen where the feature was made: its first Start applies it
+    saved = saved if isinstance(saved, dict) else {}
+    repo = repo_of(pick) if pick else branch_repo(folder.name, project, workdir or str(saved.get("workdir") or ""))
     rec = branch_record(folder.name)
     if pick and not repo:
         return {"repo": "", "note": f"{pick} isn't in a git repository."}
@@ -3873,7 +3879,7 @@ def branch_info(state, folder, project, workdir="", pick=""):
     here = current_branch(repo)
     fresh = feature_is_new(docs_of(folder), notes_of(folder))
     out = {"repo": repo, "current": here, "branch": "", "base": "", "create": "", "others": [], "branches": local_branches(repo),
-           "repos": known_repos(folder, repo, project)}
+           "repos": known_repos(folder, repo, project), "saved": saved}
     if rec.get("branch") and same_folder(rec.get("repo", ""), repo):
         out.update(branch=rec["branch"], base=rec.get("base", ""))
     elif fresh:
@@ -4185,8 +4191,10 @@ def feature_commit(state, folder, body):
             os.unlink(tmp)
         except OSError:
             pass
-    mr_after_commit(state, folder, sha.strip())  # the comments this commit answers get "Fixed in <sha>" in their reply drafts
-    review, _ = review_load(folder)
+    own = not info["picked"] or same_folder(info["repo"], info["ownRepo"])  # (a commit to a repo or branch picked elsewhere answers nothing of the feature's)
+    if own:
+        mr_after_commit(state, folder, sha.strip())  # the comments this commit answers get "Fixed in <sha>" in their reply drafts
+    review, _ = review_load(folder) if own else (None, None)
     reviewed = bool(review and review.status == "Applied")
     if reviewed:  # the changes the review led to are committed: the review is done
         review_done(folder)
@@ -4965,7 +4973,7 @@ def merge_row(folder):
 # The skill that opens a feature's merge request is the person's choice per project (Settings > Merge request),
 # or none: then the /tatty:merge session looks through the skills it can see for one. Tatty names no skill: the
 # pick list is what the repo, the user and the installed plugins have (the same SKILL.md files Claude lists).
-SKILL_NAME = re.compile(r"^[A-Za-z0-9._:-]{1,100}$")
+SKILL_NAME = sections.SKILL_NAME
 
 
 def merge_skill_get():
@@ -5136,9 +5144,10 @@ def section_git_facts(folder, merge, review_doc):
     return commits, reviewed, head
 
 
-def section_items(state, folder, docs, notes, review, merge, detail, stages):
-    """The sections of a feature (sections.sections_of); the git-based parts only with detail."""
-    chains, variants, chain_notes = section_chains(state)
+def section_items(state, folder, docs, notes, review, merge, detail, stages, chains=None):
+    """The sections of a feature (sections.sections_of); the git-based parts only with detail.
+    `chains` is section_chains(state), when the caller has it already."""
+    chains, variants, chain_notes = chains or section_chains(state)
     texts = section_texts(folder, docs)
     inp = {"docs": docs, "notes": notes, "texts": texts, "profile": stages_view(state, folder), "review": review,
            "merge": merge, "skips": skips_of(folder), "sessions": sessions_of(state, folder),
@@ -5162,7 +5171,7 @@ def section_skills_view(pid=""):
         else:
             d = next((toolbox_plugin(n) / "skills" / i for n in ("core", "engineering")
                       if toolbox_plugin(n) is not None and os.path.isfile(lp(toolbox_plugin(n) / "skills" / i / "SKILL.md"))), None)
-        labels[i] = (skill_front(d / "SKILL.md")[0] if d else "") or i
+        labels[i] = (skill_front(d / "SKILL.md")[1] if d else "") or i
     return {"skills": [{"id": i, "label": labels[i]} for i in ids],
             "defaults": {ck: sections.default_chain(ck) for ck in sections.CHAIN_KEYS},
             "user": sections.clean_table(load_settings().get("sectionSkills")),
@@ -7086,7 +7095,25 @@ def launch(state, project, name, prompt, tag, workdir="", flags=(), section="", 
 
 def start_session(state, folder, body):
     """Open a new Claude session in the feature's project, started with one of
-    its next commands (Tatty's own launcher). Returns (http code, answer)."""
+    its next commands (Tatty's own launcher). Returns (http code, answer).
+    A section is reserved from here until its session is registered (or the start fails), so two
+    starts of one section at once cannot both pass the "already running" check."""
+    key = str(body.get("section") or "")
+    if key not in sections.SECTION_KEYS:
+        return _start_session(state, folder, body)
+    mine = (folder.name, key)
+    with state.cond:
+        if mine in state.starting:
+            return 409, {"error": f"{sections.SECTION_LABELS[key]} is already being started. Wait a moment, then look again."}
+        state.starting.add(mine)
+    try:
+        return _start_session(state, folder, body)
+    finally:
+        with state.cond:
+            state.starting.discard(mine)
+
+
+def _start_session(state, folder, body):
     body = with_start_choices(folder, body)
     flags, why = session_model_choice(state, body)
     if flags is None:
@@ -7326,6 +7353,7 @@ def next_feature_id(peek=False):
     return f"{key}-{n:04d}"
 
 
+@functools.lru_cache(maxsize=None)
 def _skill_sections():
     """Skill id to the section that runs it (the first in section order when two chains share one)."""
     table = {"tt-tech-plan-review": "plan"}
@@ -7355,9 +7383,11 @@ def session_section(s):
     return ""
 
 
-def section_refusal(state, folder, key):
-    """None, or the 409 answer for starting a section that already has a live session on the feature."""
-    item = next((i for i in feature_summary(state, folder)["sections"] if i.get("key") == key), None)
+def section_refusal(state, folder, key, items=None):
+    """None, or the 409 answer for starting a section that already has a live session on the feature.
+    `items` are the feature's sections when the caller has just built them."""
+    item = next((i for i in (items if items is not None else feature_summary(state, folder)["sections"])
+                 if i.get("key") == key), None)
     running = item and item.get("running")
     if not running:
         return None
@@ -7366,10 +7396,11 @@ def section_refusal(state, folder, key):
             "session": {"tag": running.get("tag"), "name": running.get("name")}}
 
 
-def section_warn(state, folder, key):
+def section_warn(state, folder, key, items=None):
     """"" or a sentence naming another running section that works on the same documents as `key`
     (documents in common, or the plan and build pair, which share the plan)."""
-    items = feature_summary(state, folder)["sections"]
+    if items is None:
+        items = feature_summary(state, folder)["sections"]
     mine = next((i for i in items if i.get("key") == key), None)
     if not mine:
         return ""
@@ -7391,11 +7422,16 @@ def section_start(state, folder, body):
     key = str(body.get("section") or "")
     if key not in sections.SECTION_KEYS and key != "quick":
         return None, (400, {"error": "No such section."})
-    if key in ("debug", "merge"):  # the older toolbox's skills don't stop at their own end
+    if key in ("build", "debug", "merge"):  # the older toolbox's skills don't stop at their own end
         old = toolbox_too_old()
         if old:
             return None, (409, {"error": old})
-    items = {i["key"]: i for i in feature_summary(state, folder)["sections"]}
+    built = feature_summary(state, folder)["sections"]
+    if key in sections.SECTION_KEYS:  # a second session of a running section is refused before anything is written
+        refusal = section_refusal(state, folder, key, built)
+        if refusal is not None:
+            return None, (409, refusal)
+    items = {i["key"]: i for i in built}
     if key == "quick":
         if not any(i.get("quickOk") for i in items.values()):
             return None, (409, {"error": "Quick start is only for a feature with no plan, breakdown, "
@@ -7504,7 +7540,7 @@ def section_answer(state, folder, body):
     answer row) or accepted (the answer row only). Nothing is started. (http code, answer)."""
     unit, answer = str(body.get("unit") or ""), str(body.get("answer") or "")
     revision = body.get("revision")
-    if not re.fullmatch(r"[A-Za-z0-9._-]{1,20}", unit):
+    if not re.fullmatch(r"[A-Za-z0-9][A-Za-z0-9._-]{0,19}", unit):
         return 400, {"error": "unit must be a work unit name."}
     if answer not in ("reopened", "accepted"):
         return 400, {"error": "answer must be reopened or accepted."}
@@ -7519,7 +7555,12 @@ def section_answer(state, folder, body):
     if setter is None or recorder is None:
         return 409, {"error": older}
     path = (folder / status).as_posix()
-    if answer == "reopened":
+    try:
+        board = sections.unit_board((folder / status).read_text(encoding="utf-8", errors="replace"))
+    except OSError:
+        board = []
+    reopened = any(r["id"] == unit and r["status"] != "Done" for r in board)  # (a retry after the answer failed to record)
+    if answer == "reopened" and not reopened:
         try:
             p = quiet_run(state, [state.bash, setter.as_posix(), path, "--reopen", unit, "--revision", str(revision)],
                           cwd=str(folder))
@@ -7546,6 +7587,22 @@ def section_fresh(state, folder, body):
     script = toolbox_script("tt-common/scripts/plan-archive.sh")
     if script is None:
         return 409, {"error": toolbox_too_old() or "The installed toolbox is too old for this: update its core plugin."}
+    # Only the fields a start reads (never "revise"), and what would refuse it is checked before anything is put away.
+    start = {"section": "plan"}
+    start.update({k: body[k] for k in ("model", "effort", "project", "workdir", "isolate", "base", "branchName",
+                                       "slot", "values", "step", "variant") if k in body})
+    chosen = with_start_choices(folder, start)
+    flags, why = session_model_choice(state, chosen)
+    if flags is None:
+        return 400, {"error": why}
+    project = str(chosen.get("project") or "").strip()
+    if project and not os.path.isdir(project):
+        return 400, {"error": f"no such folder: {project}"}
+    if not project and not feature_project(folder, docs_of(folder))[0]:
+        return 400, {"error": "choose the project this should run in"}
+    refusal = section_refusal(state, folder, "plan")
+    if refusal is not None:
+        return 409, refusal
     docs = docs_of(folder)
     doc = next((d for d in docs if d["prefix"] and d["doc"] in ("Comprehensive Tech Plan", "Lite Brief")), None)
     prefix = doc["prefix"] if doc else folder.name
@@ -7559,7 +7616,7 @@ def section_fresh(state, folder, body):
         return 400, {"error": script_failure(p, "The plan could not be put away.")}
     out = (p.stdout or "").strip().splitlines()
     archived = out[0].strip() if out else ""
-    code, answer = start_session(state, folder, {**body, "section": "plan"})
+    code, answer = start_session(state, folder, start)
     return code, {**answer, "archived": archived}
 
 
@@ -12559,6 +12616,7 @@ def feature_archive(state, name):
     base.mkdir(exist_ok=True)
     os.replace(folder, dest)
     rekey_feature(folder, dest, old_board)
+    clear_start_choices(folder)
     archived_set(dest.name, time.time())
     return 200, {"ok": True, "feature": folder.name, "archived": dest.name, "stopped": stopped, "said": said, "worktree": wt_note}
 
@@ -12640,6 +12698,7 @@ def feature_delete(state, name, archived, confirm, client=""):
     if not other:
         answer["worktree"] = remove_feature_worktree(folder.name)
         forget_feature_records(folder.name)
+        clear_start_choices(folder)
         jira_unstart(folder.name)
     archived_set(folder.name, None)
     return 200, answer

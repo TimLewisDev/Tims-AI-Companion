@@ -372,7 +372,7 @@ function sectionSkillSettings() {
     el("h3", {}, "Skills for each section"),
     el("p", { class: "dim small" }, "Each section runs its skills in order. Your default applies to every project; a project can replace it for itself. A row saves when it changes."),
     body);
-  let data = null, project = "", legacy = "";
+  let data = null, project = "", projectId = "", legacy = "";
   const sameChain = (a, b) => a.length === b.length && a.every((x, i) => x === b[i]);
   const rows = new Map();
   const drawRow = key => {
@@ -405,7 +405,7 @@ function sectionSkillSettings() {
     };
     const saveProject = async chain => {
       try {
-        const r = await api("/api/section-skills", { section: key, skills: chain });
+        const r = await api("/api/section-skills", { section: key, skills: chain, project: projectId });
         data.project = r.table || data.project;
         await clearOld();
         done();
@@ -413,7 +413,7 @@ function sectionSkillSettings() {
     };
     const useDefault = async () => {
       try {
-        if (proj) data.project = (await api("/api/section-skills", { section: key, skills: null })).table || data.project;
+        if (proj) data.project = (await api("/api/section-skills", { section: key, skills: null, project: projectId })).table || data.project;
         await clearOld();
         done();
       } catch (e) { fail(e); }
@@ -436,11 +436,13 @@ function sectionSkillSettings() {
       el("td", {}, chainEditor(mine, saveUser, skills)),
       projectCell);
   };
-  Promise.all([api("/api/section-skills"), api("/api/hub").catch(() => null), api("/api/merge/skill").catch(() => null)]).then(([d, hub, merge]) => {
-    data = { skills: d.skills || [], defaults: d.defaults || {}, user: d.user || {}, project: d.project || {} };
-    legacy = (merge && merge.skill) || "";
+  Promise.all([api("/api/hub").catch(() => null), api("/api/merge/skill").catch(() => null)]).then(async ([hub, merge]) => {
     const open = hub && (hub.projects || []).find(p => p.open);
     project = open ? open.name : "";
+    projectId = open ? open.id : "";
+    const d = await api("/api/section-skills" + (projectId ? "?project=" + encodeURIComponent(projectId) : ""));
+    data = { skills: d.skills || [], defaults: d.defaults || {}, user: d.user || {}, project: d.project || {} };
+    legacy = (merge && merge.skill) || "";
     rows.clear();
     for (const [key] of SECTION_SKILL_ROWS) rows.set(key, el("tr", { id: "section-skills-" + key.replace(":", "-") }));
     body.replaceChildren(el("table", { class: "plugins", id: "section-skills-table" },

@@ -171,12 +171,34 @@ def twice(server, name, call, need_process=True):
     check(f"{name}: the second call answers the same", first == second, f"first {str(first)[:200]} / second {str(second)[:200]}")
 
 
+def reads_once(server, draft, docs):
+    """section_texts is only text work: it starts no process, so what it keeps is seen in the documents it reads."""
+    forget_caches(server)
+    real = server.read_doc
+    reads = []
+
+    def counting(folder, name):
+        reads.append(name)
+        return real(folder, name)
+
+    server.read_doc = counting
+    try:
+        first = server.section_texts(draft, docs)
+        one = len(reads)
+        second = server.section_texts(draft, docs)
+        two = len(reads) - one
+    finally:
+        server.read_doc = real
+    check("section_texts: the first call reads the documents", one > 0, "it read none: the check proves nothing")
+    check("section_texts: the second call reads none", two == 0, f"it read {two}")
+    check("section_texts: the second call answers the same", first == second)
+
+
 def launch_counts(server, state, tmp, repo, stories):
     draft = server.feature_dir("Draft")
     twice(server, "stages_view", lambda: server.stages_view(state, draft))
     docs = server.docs_of(draft)
-    twice(server, "section_texts", lambda: server.section_texts(draft, docs), need_process=False)
-    twice(server, "feature_summary sections", lambda: server.feature_summary(state, draft)["sections"])
+    reads_once(server, draft, docs)
     twice(server, "decide_item", lambda: server.decide_item(state, draft, "Draft - Challenges.md", "CH3"))
     twice(server, "read_stories", lambda: server.read_stories(state, stories))
     twice(server, "branch_info", lambda: server.branch_info(state, draft, repo))
@@ -241,6 +263,8 @@ def changes(server, state, tmp, repo):
     reset()
     server.feature_summary(state, draft)
     check("changes: an edited document runs the script again", bool(started()))
+    check("changes: an edited document is read again",
+          server.section_texts(draft, server.docs_of(draft))["brief"].endswith("A line added by hand.\n"))
 
     # a branch made in the repository is seen by the next call
     forget_caches(server)

@@ -60,7 +60,7 @@ async function gateAnswer(f, choice, buttons) {
   try {
     const r = await api("/api/gate", { name: f.name, choice });
     featureCache.delete(f.name);
-    if (r.ask) sectionAsk = { name: f.name, sections: r.sections || [] };
+    if (r.ask) sectionAsk = { name: f.name };
     route();
   } catch (e) {
     alert(e.message || e);

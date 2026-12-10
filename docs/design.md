@@ -664,8 +664,8 @@ folders and Claude Code's own install records; see
 - **The root folder:** Tatty's root (default `~/Tatty`, chosen in Windows' own
   folder dialog) holds `features/<feature>/`. A feature folder may be a junction
   to a folder elsewhere, a vault say.
-- **The Features page** lists the features, using the toolbox's
-  `workflow-state.sh` for where each stands. It has two sections: Live Features
+- **The Features page** lists the features, from each feature's
+  section state (`feature_summary` / `sections_of`). It has two sections: Live Features
   (features with a running session, the same test as the card's Live chip) above
   the other features.
 - **A feature's page** reads its documents, the toolbox ledger's events for it,
@@ -959,8 +959,9 @@ folders and Claude Code's own install records; see
   - **One thing the tabs don't separate:** tt-workflow's link between a project
     and a feature folder is kept per git repository, so two workflows started in
     the same repository share it. Start always names the folder, which is safe for
-    the first command, but a later no-argument `/tt-workflow` in either session
-    follows whichever was linked last. Separate worktrees avoid that.
+    the first command, but a later no-argument `/tt-workflow`, if the person
+    types it by hand in either session, follows whichever was linked last.
+    Separate worktrees avoid that.
 - **Documents split:** a document link clicked while a workflow tab is on
   screen opens beside the workflow instead of taking you to the feature's page
   (`split.js`, `split.css`). It covers planning-ID links (`openItem` in `ids.js`

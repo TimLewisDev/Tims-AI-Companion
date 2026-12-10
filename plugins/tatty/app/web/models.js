@@ -115,6 +115,7 @@ function effortOptions(list, first = OWN) {
 // both, even when blank (blank = Claude Code's own); nothing until the models are
 // known, so the server falls back to the same setting.
 function modelPicker(id) {
+  const chosen = {}; // a model and effort saved earlier for what this starts (choose), shown instead of the session default
   const model = el("select", { id: id + "-model", "aria-label": "Model" }, el("option", { value: "" }, OWN));
   const effort = el("select", { id: id + "-effort", "aria-label": "Effort" }, effortOptions(EFFORT_LEVELS));
   let models = null;
@@ -131,8 +132,8 @@ function modelPicker(id) {
     el("span", { class: "dim small" }, "effort"), effort);
   const apply = (d, initial = false) => {
     if (!d || !d.models) return;
-    const selectedModel = initial ? (d.session && d.session.model || "") : model.value;
-    const selectedEffort = initial ? (d.session && d.session.effort || "") : effort.value;
+    const selectedModel = initial ? (chosen.model !== undefined ? chosen.model : d.session && d.session.model || "") : model.value;
+    const selectedEffort = initial ? (chosen.effort !== undefined ? chosen.effort : d.session && d.session.effort || "") : effort.value;
     models = d.models;
     model.replaceChildren(...modelSelectOptions(models, selectedModel));
     model.value = selectedModel;
@@ -148,5 +149,12 @@ function modelPicker(id) {
   return {
     node,
     fields: () => (models ? { model: model.value, effort: effort.value } : {}),
+    choose: (m, e) => {
+      if (m !== undefined) chosen.model = m;
+      if (e !== undefined) chosen.effort = e;
+      if (!models) return;
+      if (m !== undefined) { model.value = m; fillEfforts(""); }
+      if (e !== undefined) fillEfforts(e);
+    },
   };
 }

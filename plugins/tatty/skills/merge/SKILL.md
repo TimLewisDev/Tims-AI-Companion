@@ -94,5 +94,10 @@ Tatty, then work from the current directory and ask what branch they mean.
    find it. Tatty then moves the ticket or task to In Review. Moving it on to QA
    or Done once it is reviewed is theirs to do.
 
+**Started for one section.** When your work is finished, run
+`S=~/.claude/tt-plugins/core/skills/tt-common/scripts/section.sh; [ -f "$S" ] && bash "$S" stops && bash "$S" done "<Folder>" "tatty:merge"`.
+It records that you finished only when `TT_SECTION` is set (Tatty set it for this section); otherwise,
+or when the toolbox is too old to have `section.sh`, it does nothing and you carry on as usual.
+
 If the person stops at any step, say where things stand (what is committed,
 pushed, opened) so the next session can pick it up from there.

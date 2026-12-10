@@ -323,6 +323,10 @@
         if (card && card.onNode && n.k) {
           outer.classList.add("hl-go");
           outer.addEventListener("click", () => card.onNode(n.k));
+          outer.setAttribute("tabindex", "0");
+          outer.setAttribute("role", "button");
+          outer.setAttribute("aria-label", n.l);
+          outer.addEventListener("keydown", e => { if (e.key === "Enter" || e.key === " ") { e.preventDefault(); card.onNode(n.k); } });
         }
         const lb = T(n.l, { y: 30, class: "lbl" }, outer);
         if (s === "todo") lb.classList.add("todo"); if (s === "skip") lb.classList.add("struck");

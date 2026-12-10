@@ -27,7 +27,7 @@ def table(text, marker):
         cells = [c.strip() for c in s.strip("|").split("|")]
         if head is None:
             head = cells
-        elif not all(set(c) <= set("-: ") for c in cells):
+        elif not all(re.fullmatch(r":?-{3,}:?", c) for c in cells):
             rows.append(dict(zip(head, cells)))
     return rows
 
@@ -65,7 +65,7 @@ def plan_signed_off(text):
     """True when the first `Status:` line in the header exists and is not a draft."""
     for line in head_lines(text, 40):
         if "Status:" in line:
-            return "Draft" not in line
+            return not re.search(r"Status:\W*Draft\b", line)
     return False
 
 
@@ -332,7 +332,7 @@ def finished_skills(inp, key, chain):
            if r.get("section") == key and r.get("run") in runs]
     alt = ((inp.get("variants") or {}).get("build") or {}).get("nobreakdown")
     if key == "build" and chain and chain == alt and doc_row(inp, "Lite Brief"):
-        out.append("tt-lite-brief")
+        out.insert(0, "tt-lite-brief")
     return out
 
 
@@ -361,7 +361,7 @@ def _stale(inp, key):
         plan, bd, st = texts.get("plan") or "", texts.get("breakdown") or "", texts.get("status") or ""
         n, m = plan_revision(plan), read_revision(bd)
         if n is not None and m is not None and n > m:
-            out.append({"pair": 1,
+            out.append({"pair": 1, "revision": n,
                         "reason": "The plan is now on revision %d; this breakdown read revision %d." % (n, m),
                         "units": touched_units(change_log(plan), task_map(bd), done_units(st),
                                                plan_answers(st), m, n)})
@@ -369,7 +369,7 @@ def _stale(inp, key):
             n, m = plan_revision(texts.get("brief") or ""), brief_read_revision(st)
             if n is not None and m is not None and n > m:
                 answered = {a["unit"] for a in plan_answers(st) if a["revision"] == n}
-                out.append({"pair": 1,
+                out.append({"pair": 1, "revision": n,
                             "reason": "The brief is now on revision %d; the build read revision %d." % (n, m),
                             "units": [u for u in done_units(st) if u not in answered]})
     elif key == "review":
@@ -433,7 +433,8 @@ def sections_of(inp):
                 "skipped": skips[key], "stale": [], "chain": [], "next": None,
                 "suggested": False, "canStart": False, "running": None, "quickOk": False}
         chain = list((inp.get("chains") or {}).get(key, []))
-        if key == "build" and not doc_row(inp, "Task Status") and not doc_row(inp, "Task Breakdown"):
+        if (key == "build" and not doc_row(inp, "Task Breakdown")
+                and (not doc_row(inp, "Task Status") or doc_row(inp, "Lite Brief"))):
             alt = ((inp.get("variants") or {}).get("build") or {}).get("nobreakdown")
             if alt:
                 chain = list(alt)
@@ -476,7 +477,7 @@ SECTION_VARIANTS = {
 # What a table may hold: a section key, or a section key and variant joined by a colon.
 CHAIN_KEYS = tuple(SECTION_KEYS) + tuple(SECTION_VARIANTS)
 MAX_CHAIN = 8
-SKILL_NAME = re.compile(r"^[A-Za-z0-9._:-]{1,100}$")  # the same pattern as the server's merge-skill name
+SKILL_NAME = re.compile(r"^[A-Za-z][A-Za-z0-9._:-]{0,99}$")  # also the server's merge-skill name
 
 
 def chain_key(key, variant=""):

@@ -27,6 +27,8 @@ file	tools/test-compact-chat.py	compactchat
 file	tools/test-tatty-cache.py	cache
 file	tools/test-tatty-diagram.py	diagrams
 file	plugins/tatty/app/diagram.py	diagrams
+file	tools/test-tatty-sections.py	sections
+file	plugins/tatty/app/sections.py	sections,features,startstep
 file	plugins/tatty/app/web/diagram*	diagrams
 file	tools/build-installer.ps1	prebuilt,desktop
 file	plugins/tatty/scripts/tatty.sh	*

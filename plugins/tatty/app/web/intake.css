@@ -30,12 +30,9 @@
 .intake-field { display: grid; gap: 2px; }
 .intake-field input, .intake-field textarea { width: 100%; }
 .intake-field textarea { resize: vertical; }
-.intake-kind { display: flex; gap: 16px; flex-wrap: wrap; }
-.intake-radio { display: inline-flex; align-items: center; gap: 4px; cursor: pointer; }
 .intake-unknowns { padding: 4px 8px; border-left: 3px solid var(--warn); }
 
-.intake-bugnote { padding: 6px 10px; border-left: 3px solid var(--warn); }
-.intake-warn:empty, .intake-why:empty { display: none; }
+.intake-hint { padding: 6px 10px; border-left: 3px solid var(--warn); }
 
 .intake-where-card { display: grid; gap: 4px; }
 .intake-branchline { display: grid; gap: 2px; }

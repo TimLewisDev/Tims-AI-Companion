@@ -9,8 +9,8 @@ and scratch features made here, in a temp folder; no server is started and no wi
 stand-in `claude` first on the PATH). Groups; no argument runs them all:
 
   states    each section's state, what it lacks and what would supply it, its warnings, its suggestion, its skills
-  running   a section with a live session: refused a second one, and going back is refused while it runs
   refusals  going back after a merge, and the quick start on a feature that has gone past a first look
+  running   a section with a live session: refused a second one, and going back is refused while it runs
   start     what starting a section runs: skill, TT_SECTION and the run, the settings table, the lite variant
   minimum   an installed toolbox older than the minimum is refused, the page's data still comes
 
@@ -310,12 +310,14 @@ def group_states():
         elif name == "a part-built":
             check("a part-built feature suggests where it is", marked == ["build"], marked)
         else:
-            check("a section with a live session is not the one suggested", "build" not in marked, marked)
+            check("a section with a live session is not the one suggested: the next one to start is", marked == ["explore"], marked)
     clear_sessions()
 
     s = summary(features / "Demo")
-    check("each section's chain is its default", {k: v["chain"] for k, v in s.items()} == sections.SECTION_CHAINS,
-          {k: v["chain"] for k, v in s.items()})
+    want = sections.chains_for(server.section_table_get(), sections.clean_table(server.load_settings().get("sectionSkills")),
+                               server.installed_skills())[0]
+    check("each section's chain is its default, less the skills this machine hasn't installed",
+          {k: v["chain"] for k, v in s.items()} == want, {k: v["chain"] for k, v in s.items()})
     check("quick start is only for a feature with nothing yet",
           [summary(features / n)["plan"]["quickOk"] for n in ("Empty", "Demo", "Bugfix", "OnlyFam", "Draft")]
           == [True, False, False, False, False])
@@ -329,6 +331,93 @@ def group_states():
         check("a summary without detail starts no git process", not git_started(), git_started())
     finally:
         subprocess.Popen = real_popen
+    model_cases()
+
+
+def model_cases():
+    """sections_of and touched_units on plain dicts (no folders, no server): the branches the features above don't reach."""
+    def one(inp, key):
+        return next(i for i in sections.sections_of(inp) if i["key"] == key)
+
+    def dr(kind, updated=0):
+        return {"doc": kind, "prefix": "X", "file": f"X - {kind}.md", "updated": updated}
+
+    def off(*keys):
+        return {"stages": [{"key": k, "on": False} for k in keys]}
+
+    # the lite route's Build: no breakdown, so the variant chain; a Task Status of its own switches it back
+    chains = {"build": ["tt-execute"]}
+    variants = {"build": {"nobreakdown": ["tt-lite-brief", "tt-execute-lite"]}}
+    lite = {"docs": [dr("Lite Brief")], "chains": chains, "variants": variants}
+    b = one(lite, "build")
+    check("a lite brief with no Task Status: the build is to do and can start", (b["state"], b["canStart"]) == ("todo", True), b)
+    check("and runs the lite chain", b["chain"] == ["tt-lite-brief", "tt-execute-lite"], b["chain"])
+    check("with the brief already written, the next skill is the build's own",
+          one({**lite, "runs": {"build": ["r1"]}, "finished": [{"section": "build", "run": "r1", "skill": "tt-lite-brief"}]}, "build")["next"]
+          == "tt-execute-lite")
+    status = {"texts": {"status": status_text([("WU1", "In Progress")])}}
+    check("a Task Status with no brief goes back to the build's own chain",
+          one({"docs": [dr("Task Status")], "chains": chains, "variants": variants, **status}, "build")["chain"] == ["tt-execute"])
+    check("a Task Status beside a lite brief still runs the lite chain",
+          one({**lite, "docs": lite["docs"] + [dr("Task Status")], **status}, "build")["chain"] == ["tt-lite-brief", "tt-execute-lite"])
+    check("a Task Breakdown keeps the build's own chain", one({**lite, "docs": lite["docs"] + [dr("Task Breakdown")]}, "build")["chain"] == ["tt-execute"])
+
+    # what a section waits for, and the ticket when Planning is not needed
+    signed = {"texts": {"plan": plan_text(1)}}
+    check("a breakdown with no signed plan waits for the plan", (one({}, "breakdown")["state"], one({}, "breakdown")["supplies"]) == ("blocked", "plan"))
+    check("a breakdown with Planning left out and no ticket needs a ticket, and nothing supplies it",
+          (one({"profile": off("plan")}, "breakdown")["state"], one({"profile": off("plan")}, "breakdown")["supplies"]) == ("blocked", ""))
+    check("a ticket lets it start", one({"profile": off("plan"), "docs": [dr("Ticket")]}, "breakdown")["state"] == "todo")
+    check("a signed plan lets the breakdown start", one(signed, "breakdown")["state"] == "todo")
+    check("a build with nothing written waits for the plan, and for the breakdown once the plan is signed",
+          (one({}, "build")["supplies"], one(signed, "build")["supplies"]) == ("plan", "breakdown"))
+    both = {"profile": off("plan", "breakdown")}
+    check("a build with Planning and the breakdown left out needs a ticket or a signed plan",
+          (one(both, "build")["state"], one(both, "build")["supplies"]) == ("blocked", ""))
+    check("a ticket lets it start", one({**both, "docs": [dr("Ticket")]}, "build")["state"] == "todo")
+    check("so does a signed plan", one({**both, **signed}, "build")["state"] == "todo")
+
+    # review and merge
+    check("a review with no commits waits for the build", (one({"commits": 0}, "review")["state"], one({"commits": 0}, "review")["supplies"]) == ("blocked", "build"))
+    check("commits not asked for do not block it", one({}, "review")["state"] == "todo")
+    check("a review document under way is doing", one({"review": {"doc": "X - Review Suggestions.md", "phase": "decide"}}, "review")["state"] == "doing")
+    check("a review that has gone on to the merge is done", one({"review": {"phase": "merge"}}, "review")["state"] == "done")
+    check("a merge waits for the review", (one({}, "merge")["state"], one({}, "merge")["supplies"]) == ("blocked", "review"))
+    check("a merge can start once the review is done", (one({"review": {"phase": "merge"}}, "merge")["state"], one({"review": {"phase": "merge"}}, "merge")["canStart"]) == ("todo", True))
+    check("a merge can start with the review left out", one({"profile": off("review")}, "merge")["state"] == "todo")
+    check("an opened request is doing and a merged one is done",
+          (one({"merge": {"state": "opened"}}, "merge")["state"], one({"merge": {"state": "merged"}}, "merge")["state"]) == ("doing", "done"))
+    check("a merge marked skipped shows as skipped and cannot start",
+          (one({"merge": {"skipped": True}}, "merge")["skipped"], one({"merge": {"skipped": True}}, "merge")["canStart"]) == ("legacy", False))
+
+    # can start, running and the skill that comes next
+    live = {"sessions": [{"section": "plan", "status": "running", "tag": "s-1", "name": "X : Plan"}]}
+    p = one(live, "plan")
+    check("a section with a live session is running and cannot start", (p["running"], p["canStart"]) == ({"tag": "s-1", "name": "X : Plan"}, False), p)
+    check("a session that has ended is not running", one({"sessions": [{**live["sessions"][0], "status": "ended"}]}, "plan")["running"] is None)
+    check("a session with a finished line is not running",
+          one({**live, "finished": [{"section": "plan", "run": "s-1", "skill": "tt-adversarial-plan"}]}, "plan")["running"] is None)
+    check("a blocked or skipped section cannot start", (one({}, "build")["canStart"], one({"profile": off("explore")}, "explore")["canStart"]) == (False, False))
+    check("a section to do can start", one({}, "plan")["canStart"] is True)
+    chain = {"explore": ["tt-familiarise", "tt-familiarisation-doc"]}
+    fin = {"chains": chain, "runs": {"explore": ["r1"]}, "finished": [{"section": "explore", "run": "r1", "skill": "tt-familiarise"}]}
+    check("the next skill follows the last one finished", one(fin, "explore")["next"] == "tt-familiarisation-doc")
+    check("and there is none after the last", one({**fin, "finished": [{**fin["finished"][0], "skill": "tt-familiarisation-doc"}]}, "explore")["next"] is None)
+
+    # the units a plan revision may touch
+    log = [{"rev": 2, "ids": ["R1"], "change": "c"}, {"rev": 3, "ids": ["R2"], "change": "c"}]
+    tmap = [{"id": "T1", "unit": "WU1", "traces": ["R1"]}, {"id": "T2", "unit": "WU2", "traces": ["R2"]}, {"id": "T3", "unit": "WU3", "traces": ["R9"]}]
+    done = ["WU1", "WU2", "WU3"]
+    check("a plan revision touches the units that trace to what it changed", sections.touched_units(log, tmap, done, [], 1, 3) == ["WU1", "WU2"])
+    check("only the changes after the revision read count", sections.touched_units(log, tmap, done, [], 2, 3) == ["WU2"])
+    check("a unit already answered for this revision is left out",
+          sections.touched_units(log, tmap, done, [{"unit": "WU1", "revision": 3, "answer": "accepted"}], 1, 3) == ["WU2"])
+    check("an answer for an older revision does not count",
+          sections.touched_units(log, tmap, done, [{"unit": "WU1", "revision": 2, "answer": "accepted"}], 1, 3) == ["WU1", "WU2"])
+    check("a unit not yet done is left out", sections.touched_units(log, tmap, ["WU2"], [], 1, 3) == ["WU2"])
+    check("no log, no revision read or no plan revision touches nothing",
+          [sections.touched_units(*a) for a in (([], tmap, done, [], 1, 3), (log, tmap, done, [], None, 3), (log, tmap, done, [], 1, None))] == [[], [], []])
+    check("a revision no change names touches nothing", sections.touched_units(log, tmap, done, [], 3, 3) == [])
 
 
 # ---------------------------------------------------------------- running
@@ -356,6 +445,39 @@ def group_running():
     add_session(folder, "s-build", "build")
     code, answer = server.section_action(state, folder, "answer", {"unit": "WU1", "answer": "accepted", "revision": 2})
     check("answering is refused while the build runs", code == 409 and "already running" in answer.get("error", ""), (code, answer))
+
+    # two starts of one section at once: one opens a session, the other is refused
+    clear_sessions()
+    both = make_feature("RunTwice")
+    real_launch = server.launch
+    gate = threading.Barrier(2)
+    answers = []
+
+    def slow_launch(*a, **k):
+        time.sleep(0.5)  # holds the first start inside its launch while the second one begins
+        return real_launch(*a, **k)
+
+    def fire():
+        gate.wait()
+        answers.append(server.start_session(state, both, {"section": "explore", "project": str(proj)}))
+
+    server.launch = slow_launch
+    try:
+        threads = [threading.Thread(target=fire) for _ in range(2)]
+        for t in threads:
+            t.start()
+        for t in threads:
+            t.join(60)
+    finally:
+        server.launch = real_launch
+    codes = sorted(c for c, _ in answers)
+    check("two starts of one section at once: one is made and one is refused", codes == [200, 409], answers)
+    with state.cond:
+        opened = [s for s in state.sessions.values() if s.get("feature") == "RunTwice" and s.get("section") == "explore"]
+        pending = set(state.starting)
+    check("and only one session is open", len(opened) == 1, opened)
+    check("and nothing is left reserved", not pending, pending)
+    clear_sessions()
 
     clear_sessions()
     add_session(folder, "s-plan2", "plan")
@@ -394,6 +516,54 @@ def group_refusals():
     check("a quick start is made on a feature with none of them", code == 200 and answer.get("command", "").startswith("/tt-workflow-quick"), (code, answer))
     clear_sessions()
 
+    # a start that names no section, a variant, a skill or a feature state it can use
+    base = {"project": str(proj)}
+    for what, folder, body in (
+            ("a section that does not exist", features / "Empty", {"section": "nonesuch"}),
+            ("a variant that does not exist", features / "Empty", {"section": "plan", "variant": "tiny"}),
+            ("a variant of a section that has none", features / "Empty", {"section": "explore", "variant": "lite"}),
+            ("a skill that is not in the section's list", features / "Empty", {"section": "explore", "step": "tt-nonesuch"})):
+        clear_sessions()
+        forget()
+        code, answer = server.start_session(state, folder, {**base, **body})
+        check(f"a start of {what} is refused with 400", code == 400 and answer.get("error"), (code, answer))
+    for what, folder, section in (("a blocked section", features / "Empty", "breakdown"),
+                                  ("a section marked not needed", make_feature("StartSkipped"), "review")):
+        if section == "review":
+            server.feature_skip(state, folder, "review")
+        clear_sessions()
+        forget()
+        code, answer = server.start_session(state, folder, {**base, "section": section})
+        check(f"a start of {what} is refused with 409", code == 409 and answer.get("error"), (code, answer))
+    clear_sessions()
+    forget()
+    code, answer = server.start_session(state, make_feature("NoPlanToRevise"), {**base, "section": "plan", "revise": True})
+    check("revising a plan that does not exist is refused", code == 409 and "no plan" in answer.get("error", "").lower(), (code, answer))
+    clear_sessions()
+
+    # the answer to a plan revision: what it names is checked before the toolbox or the Task Status is looked at
+    for what, body in (("a unit that is not a work unit's name", {"unit": "not a unit", "answer": "accepted", "revision": 2}),
+                       ("an answer that is neither reopened nor accepted", {"unit": "WU1", "answer": "maybe", "revision": 2}),
+                       ("a revision of zero", {"unit": "WU1", "answer": "accepted", "revision": 0}),
+                       ("a revision that is not a number", {"unit": "WU1", "answer": "accepted", "revision": "2"}),
+                       ("a revision that is true", {"unit": "WU1", "answer": "accepted", "revision": True})):
+        code, answer = server.section_answer(state, features / "Merged", body)
+        check(f"an answer with {what} is refused with 400", code == 400 and answer.get("error"), (code, answer))
+    code, answer = server.section_answer(state, make_feature("AnswerNoStatus"), {"unit": "WU1", "answer": "accepted", "revision": 1})
+    check("an answer on a feature with no Task Status is refused with 409", code == 409, (code, answer))
+
+    # a unit that cannot be reopened: the refusal says so and no answer is recorded
+    if not (server.toolbox_script("tt-common/scripts/status-set.sh") and server.toolbox_script("tt-common/scripts/status-record.sh")):
+        skip("reopening a unit: the toolbox checkout has no status-set.sh or status-record.sh")
+    else:
+        part = make_feature("ReopenNone", {"Comprehensive Tech Plan": plan_text(2), "Task Breakdown": breakdown_text(2),
+                                           "Task Status": status_text([("WU1", "Done"), ("WU2", "In Progress")], answers=[])})
+        before = (part / "ReopenNone - Task Status.md").read_text(encoding="utf-8")
+        code, answer = server.section_answer(state, part, {"unit": "WU9", "answer": "reopened", "revision": 2})
+        after = (part / "ReopenNone - Task Status.md").read_text(encoding="utf-8")
+        check("reopening a unit the board does not have is refused with 409", code == 409 and answer.get("error"), (code, answer))
+        check("and nothing is written to the Task Status", before == after)
+
 
 # ---------------------------------------------------------------- start
 
@@ -403,57 +573,82 @@ def start(folder, body):
     return server.start_session(state, folder, {"project": str(proj), **body})
 
 
+def installed_all(*ids):
+    """True when each skill is installed (or no toolbox is found, so nothing can be told)."""
+    have = server.installed_skills()
+    return have is None or all(i in have for i in ids)
+
+
 def group_start():
     print("# start")
     folder = make_feature("Starts")
-    code, answer = start(folder, {"section": "explore"})
-    check("the first section starts", code == 200, (code, answer))
-    check("it runs the first skill of its list", answer.get("command", "").startswith("/tt-familiarise "), answer.get("command"))
-    check("it says its section", "TT_SECTION=explore" in answer.get("said", ""), answer.get("said"))
-    check("and its run", f"TT_SECTION_RUN={answer.get('tag')}" in answer.get("said", ""), answer.get("said"))
-    first = answer["tag"]
-    check("the session record keeps the section", state.sessions[first]["section"] == "explore")
+    if not installed_all("tt-familiarise", "tt-familiarisation-doc"):
+        skip("the explore start: tt-familiarise or tt-familiarisation-doc is not installed here")
+    else:
+        code, answer = start(folder, {"section": "explore"})
+        check("the first section starts", code == 200, (code, answer))
+        check("it runs the first skill of its list", answer.get("command", "").startswith("/tt-familiarise "), answer.get("command"))
+        check("it says its section", "TT_SECTION=explore" in answer.get("said", ""), answer.get("said"))
+        check("and its run", f"TT_SECTION_RUN={answer.get('tag')}" in answer.get("said", ""), answer.get("said"))
+        first = answer["tag"]
+        check("the session record keeps the section", state.sessions[first]["section"] == "explore")
 
-    (folder / ".tt" / "Starts - Familiarisation").mkdir(parents=True)
-    (folder / ".tt" / "Starts - Familiarisation" / "focus-log.md").write_text("# Focus Log\n", encoding="utf-8")
-    finish(folder, "explore", first, "tt-familiarise")
-    code, answer = start(folder, {"section": "explore"})
-    check("a second skill is picked once the first has finished", code == 200 and answer["command"].startswith("/tt-familiarisation-doc"), (code, answer))
-    second = answer["tag"]
-    check("and joins the run", server.section_runs_get(folder).get("explore") == [first, second], server.section_runs_get(folder))
-    finish(folder, "explore", second, "tt-familiarisation-doc")
-    code, answer = start(folder, {"section": "explore"})
-    check("with every skill finished the first starts again", code == 200 and answer["command"].startswith("/tt-familiarise "), (code, answer))
-    check("and the run holds one session", server.section_runs_get(folder).get("explore") == [answer["tag"]], server.section_runs_get(folder))
+        (folder / ".tt" / "Starts - Familiarisation").mkdir(parents=True)
+        (folder / ".tt" / "Starts - Familiarisation" / "focus-log.md").write_text("# Focus Log\n", encoding="utf-8")
+        finish(folder, "explore", first, "tt-familiarise")
+        code, answer = start(folder, {"section": "explore"})
+        check("a second skill is picked once the first has finished", code == 200 and answer["command"].startswith("/tt-familiarisation-doc"), (code, answer))
+        second = answer["tag"]
+        check("and joins the run", server.section_runs_get(folder).get("explore") == [first, second], server.section_runs_get(folder))
+        finish(folder, "explore", second, "tt-familiarisation-doc")
+        code, answer = start(folder, {"section": "explore"})
+        check("with every skill finished the first starts again", code == 200 and answer["command"].startswith("/tt-familiarise "), (code, answer))
+        check("and the run holds one session", server.section_runs_get(folder).get("explore") == [answer["tag"]], server.section_runs_get(folder))
 
     # the table of skills (the Lite feature has no breakdown, so its build runs the variant chain of that name)
     lite = features / "Lite"
-    try:
-        server.save_settings({"sectionSkills": {"build:nobreakdown": ["tt-execute-lite"]}})
-        code, answer = start(lite, {"section": "build"})
-        check("the user's table decides what the build runs", code == 200 and answer["command"].split()[0] == "/tt-execute-lite", (code, answer))
-        code, _ = server.section_skills_set({"section": "build:nobreakdown", "skills": ["tt-execute"]})
-        code2, answer = start(lite, {"section": "build"})
-        check("a project's entry wins over it", code == 200 and code2 == 200 and answer["command"].split()[0] == "/tt-execute", (code, code2, answer))
-        server.section_skills_set({"section": "build:nobreakdown", "skills": ["tt-execute", "tt-nonesuch"]})
-        notes = summary(lite)["build"]["notes"]
-        check("a skill that is not installed is dropped with a note", any("tt-nonesuch" in n for n in notes), notes)
-        server.section_skills_set({"section": "build:nobreakdown", "skills": None})
-        code, answer = start(lite, {"section": "build"})
-        check("taking the project's entry away falls back to the user's", code == 200 and answer["command"].split()[0] == "/tt-execute-lite", (code, answer))
-        code, _ = server.section_skills_set({"section": "build", "skills": ["two words"]})
-        check("a skill name with a space is refused", code == 400)
-        code, _ = server.section_skills_set({"section": "build", "skills": []})
-        check("an empty list is refused", code == 400)
-    finally:
-        server.save_settings({"sectionSkills": {}})
-        server.section_skills_set({"section": "build:nobreakdown", "skills": None})
+    if not installed_all("tt-execute", "tt-execute-lite"):
+        skip("the table of skills: tt-execute or tt-execute-lite is not installed here")
+    else:
+        try:
+            server.save_settings({"sectionSkills": {"build:nobreakdown": ["tt-execute-lite"]}})
+            code, answer = start(lite, {"section": "build"})
+            check("the user's table decides what the build runs", code == 200 and answer["command"].split()[0] == "/tt-execute-lite", (code, answer))
+            code, _ = server.section_skills_set({"section": "build:nobreakdown", "skills": ["tt-execute"]})
+            code2, answer = start(lite, {"section": "build"})
+            check("a project's entry wins over it", code == 200 and code2 == 200 and answer["command"].split()[0] == "/tt-execute", (code, code2, answer))
+            server.section_skills_set({"section": "build:nobreakdown", "skills": ["tt-execute", "tt-nonesuch"]})
+            notes = summary(lite)["build"]["notes"]
+            check("a skill that is not installed is dropped with a note", any("tt-nonesuch" in n for n in notes), notes)
+            server.section_skills_set({"section": "build:nobreakdown", "skills": None})
+            code, answer = start(lite, {"section": "build"})
+            check("taking the project's entry away falls back to the user's", code == 200 and answer["command"].split()[0] == "/tt-execute-lite", (code, answer))
+            code, _ = server.section_skills_set({"section": "build", "skills": ["two words"]})
+            check("a skill name with a space is refused", code == 400)
+            code, _ = server.section_skills_set({"section": "build", "skills": []})
+            check("an empty list is refused", code == 400)
+            code, _ = server.section_skills_set({"section": "nonesuch", "skills": ["tt-execute"]})
+            check("a section that does not exist is refused", code == 400)
+            code, _ = server.section_skills_set({"section": "build", "skills": "tt-execute"})
+            check("skills that are not a list are refused", code == 400)
+            code, _ = server.section_skills_set({"section": "build", "skills": [f"tt-s{i}" for i in range(sections.MAX_CHAIN + 1)]})
+            check("a list longer than the most allowed is refused", code == 400)
+            code, _ = server.section_skills_set({"section": "build", "skills": [7]})
+            check("a skill that is not text is refused", code == 400)
+            code, answer = server.section_skills_set({"section": "build", "skills": ["tt-execute"], "project": "no-such-project"})
+            check("a project that does not exist is refused with 404", code == 404, (code, answer))
+        finally:
+            server.save_settings({"sectionSkills": {}})
+            server.section_skills_set({"section": "build:nobreakdown", "skills": None})
+
     installed = server.installed_skills() or set()
     check("the installed skills include the toolbox's and Tatty's own", {"tt-execute", "tatty:review"} <= installed, sorted(installed)[:10])
 
     # the lite variant of Plan
     if not server.toolbox_script("tt-common/scripts/brief-log.sh"):
         skip("the lite variant: the toolbox checkout has no brief-log.sh")
+    elif not installed_all("tt-lite-brief"):
+        skip("the lite variant: tt-lite-brief is not installed here")
     else:
         none = make_feature("LiteNoTicket")
         code, answer = start(none, {"section": "plan", "variant": "lite"})
@@ -502,17 +697,21 @@ def group_minimum():
     if not server.plugin_version_of("core") or not server.plugin_version_of("engineering"):
         skip("the minimum lifted: the toolbox checkout has no plugin.json version to compare")
         return
-    server.SECTION_MIN = {"core": "0.0.0", "engineering": "0.0.0"}
-    check("with the minimum back, the toolbox is not too old", server.toolbox_too_old() == "")
-    clear_sessions()
-    for what, (code, answer) in {
-        "revise": server.section_action(state, name, "revise", body),
-        "answer": server.section_action(state, name, "answer", answer_body),
-        "a debug start": server.start_session(state, name, {**body, "section": "debug"}),
-        "a merge start": server.start_session(state, name, {**body, "section": "merge"}),
-    }.items():
-        check(f"{what} is no longer refused for the version", "too old" not in answer.get("error", ""), (code, answer))
-    clear_sessions()
+    try:
+        server.SECTION_MIN = {"core": "0.0.0", "engineering": "0.0.0"}
+        check("with the minimum back, the toolbox is not too old", server.toolbox_too_old() == "")
+        clear_sessions()
+        # what each answers once the version is no object: the plan has no Task Status to record an answer in
+        for what, (code, answer), want, said in (
+                ("revise", server.section_action(state, name, "revise", body), 200, ""),
+                ("answer", server.section_action(state, name, "answer", answer_body), 409, "no Task Status"),
+                ("a debug start", server.start_session(state, name, {**body, "section": "debug"}), 200, ""),
+                ("a merge start", server.start_session(state, name, {**body, "section": "merge"}), 200, "")):
+            check(f"{what} is no longer refused for the version", code == want and said in answer.get("error", "")
+                  and "too old" not in answer.get("error", ""), (code, answer))
+        clear_sessions()
+    finally:
+        server.SECTION_MIN = old
 
 
 GROUPS = {"states": group_states, "refusals": group_refusals, "running": group_running,
@@ -529,6 +728,8 @@ def main(argv):
             GROUPS[name]()
     finally:
         subprocess.Popen = real_popen
+        if tmp is not None:
+            shutil.rmtree(tmp, ignore_errors=True)
     print(f"\n{passed} passed, {failed} failed")
     sys.exit(1 if failed else 0)
 

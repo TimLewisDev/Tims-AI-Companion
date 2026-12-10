@@ -853,7 +853,7 @@ function waitingItems(f) {
 
 // The rail's pages have an icon each, which is all a collapsed rail shows (with what waits as a badge).
 // The Merge request rail item shows once the feature has a branch and its review has started (or a request exists).
-const mrNavShown = f => !!(f.merge && f.merge.branch && (sectionState(f, "review") !== "todo" || f.merge.url)) && typeof featureMrHref === "function";
+const mrNavShown = f => !!(f.merge && f.merge.branch && (["doing", "done", "skipped"].includes(sectionState(f, "review")) || f.merge.url)) && typeof featureMrHref === "function";
 const mrNavSub = m => m.mr ? `${m.mr.open} open${m.number ? " · " + (m.host === "github" ? "#" : "!") + m.number : ""}` : m.state || "";
 const NAV_ICONS = { Overview: "◎", Whiteboard: "▦", Notepad: "▤", Diagram: "◇", "Code Diff": "±", Commit: "✓", "Merge request": "⇄", "Review suggestions": "✎", Decisions: "?", Validation: "☑" };
 function featureNav(f, current, board, opts = {}) {
@@ -1063,7 +1063,7 @@ function sectionModel(f) {
   if (cur < 0) cur = st.length - 1;
   // a session that is open but idle (or asking) is waiting for the person, not working
   const working = sections.filter(s => s.running);
-  const going = working.map(s => sessionInfo.get(s.running.tag) || { tag: s.running.tag, status: "live" }).filter(s => LIVE.has(s.status));
+  const going = working.map(s => sessionInfo.get(s.running.tag) || { tag: s.running.tag, status: "running" }).filter(s => LIVE.has(s.status));
   const busy = going.some(s => MOVING.has(sessionStatus(s, sessionEvents.get(s.tag) || [])[2]));
   const decide = ((f.decide || {}).open || 0) + ((f.validate || {}).open || 0) > 0 || !!f.unitGate;
   const mode = featureMerged(f) ? "complete" : decide ? "decide" : f.gate ? "gate" : busy ? "running" : "waiting";
@@ -1239,12 +1239,22 @@ function startPanel(f, key, close, opts = {}) {
   // opts out, and a feature under way can take one too. Without a worktree the repo is switched to the branch.
   const branchLine = el("div", { class: "small branch-line" });
   const wt = { on: null, base: "", slot: "" }; // what the person chose on this panel; null = the server's suggestion
+  let saw = false; // the choices saved with the feature have been put in the panel
   const showBranch = async () => {
     branchLine.replaceChildren();
     if (!f.project) return;
     try {
       const b = await api("/api/branch?name=" + encodeURIComponent(f.name) + "&project=" + encodeURIComponent(f.project));
       const code = t => el("code", {}, t);
+      if (!saw && b.saved) { // what was chosen where the feature was made, once, so the panel and its Start agree
+        saw = true;
+        const s = b.saved;
+        if (typeof s.isolate === "boolean") wt.on = s.isolate;
+        if (s.base) wt.base = s.base;
+        if (s.slot) wt.slot = s.slot;
+        if (s.branchName) wt.name = s.branchName;
+        picker.choose(typeof s.model === "string" ? s.model : undefined, typeof s.effort === "string" ? s.effort : undefined);
+      }
       if (!b.repo) { branchLine.replaceChildren(el("span", { class: "dim" }, b.note || "")); return; }
       if (b.isolated) {
         branchLine.replaceChildren(el("span", {}, "On branch ", code(b.branch), b.worktree ? [" in its own worktree ", code(b.worktree)] : " in its own worktree (the folder is made again at Start)"));
@@ -1331,7 +1341,10 @@ function startPanel(f, key, close, opts = {}) {
   };
   go.addEventListener("click", async () => {
     go.disabled = true;
-    result.replaceChildren(el("span", { class: "dim small" }, "Opening a new session…"));
+    go.replaceChildren(spinnerMark("sp-mark"), " Starting…");
+    result.replaceChildren(el("div", { class: "small start-status", role: "status" }, spinnerMark("sp-mark"), " ",
+      key === "merge" ? "Opening a Claude session to create the merge request. This can take a minute: it looks at the branch, then commits, pushes and opens the request."
+        : "Opening a new Claude session…"));
     tell("allow-foreground");
     try {
       const body = { name: f.name, section: key, ...(opts.step ? { step: opts.step } : {}), ...(opts.variant ? { variant: opts.variant } : {}),
@@ -1345,12 +1358,13 @@ function startPanel(f, key, close, opts = {}) {
         const open = () => { location.hash = "#workflows/" + encodeURIComponent(r.tag); };
         if (r.warn) { result.replaceChildren(el("p", { class: "st missing" }, r.warn)); setTimeout(open, 2500); } else open();
       }
-      else result.replaceChildren(el("p", { class: "st missing" }, "Couldn't open a terminal here. Run this yourself:"), el("pre", {}, r.said));
+      else { result.replaceChildren(el("p", { class: "st missing" }, "Couldn't open a terminal here. Run this yourself:"), el("pre", {}, r.said)); go.textContent = "Start session"; }
     } catch (e) {
       const supplies = e.data && e.data.supplies;
       result.replaceChildren(el("p", { class: "st missing" }, String(e.message || e)),
         supplies && SECTION_LABELS[supplies] ? el("button", { type: "button", onclick: () => panel.replaceWith(startPanel(f, supplies, close)) }, "Start " + SECTION_LABELS[supplies]) : "");
       go.disabled = false;
+      go.textContent = "Start session";
     }
   });
   draw(); refresh();
@@ -1359,7 +1373,6 @@ function startPanel(f, key, close, opts = {}) {
 
 const planDocs = f => (sectionByKey(f, "plan") || {}).docs || [];
 const hasPlanDoc = f => planDocs(f).some(d => d.doc === "Comprehensive Tech Plan" || d.doc === "Lite Brief");
-const mergedState = f => (f.merge || {}).state === "merged";
 
 // Going back to Planning: revise the plan that is there, or start a fresh one (the old plan set is kept).
 function backDialog(f, close) {
@@ -1389,15 +1402,14 @@ function backDialog(f, close) {
 
 // Done units a plan change may have touched, answered one by one.
 function unitPanel(f) {
-  if (mergedState(f)) return "";
-  const units = ((sectionByKey(f, "breakdown") || {}).stale || []).flatMap(e => e.units || []);
+  if (featureMerged(f)) return "";
+  const units = ((sectionByKey(f, "breakdown") || {}).stale || []).flatMap(e => (e.units || []).map(unit => ({ unit, rev: e.revision })));
   if (!units.length) return "";
-  const rev = (planDocs(f).find(d => d.doc === "Lite Brief" || d.doc === "Comprehensive Tech Plan") || {}).revision;
   const run = (sectionByKey(f, "build") || {}).running;
   const why = run ? `The ${run.name || "build"} session is open: stop it first` : "";
   const msg = el("div", { class: "st missing" });
   const box = el("div", { class: "sec-units", id: "unit-answers" }, el("b", {}, "Done units the new revision may affect"));
-  for (const unit of [...new Set(units)]) {
+  for (const { unit, rev } of units.filter((u, i) => units.findIndex(x => x.unit === u.unit) === i)) {
     const ask = answer => async () => {
       try { await api("/api/section/answer", { name: f.name, unit, answer, revision: rev }); featureCache.delete(f.name); route(); }
       catch (e) { msg.textContent = String(e.message || e); }
@@ -1411,17 +1423,9 @@ function unitPanel(f) {
   return box;
 }
 
-function sectionRow(f, s) {
-  const slot = el("div", { class: "sec-slot" });
-  const clear = () => slot.replaceChildren();
-  const open = (key, o) => slot.replaceChildren(startPanel(f, key, clear, o));
-  const merged = mergedState(f);
-  const chain = s.chain || [];
-  const primary = s.next || chain[0];
+// The documents, flags, reasons and unit answers of one section's row.
+function sectionBody(f, s, open) {
   const run = s.running;
-  const row = el("section", { class: "sec-row " + s.state, id: "sec-" + s.key, tabindex: "-1" });
-  const head = el("div", { class: "sec-head" }, el("span", { class: "sec-name" }, s.label || SECTION_LABELS[s.key]),
-    el("span", { class: "sec-state" }, sectionWord(s)), s.suggested ? el("span", { class: "sec-mark" }, "Suggested next") : "");
   const body = el("div", { class: "sec-body" });
   for (const d of s.docs || []) {
     const rev = d.revision == null ? "" : d.doc === "Task Breakdown" ? ` · plan read: revision ${d.revision}` : ` · revision ${d.revision}`;
@@ -1442,7 +1446,15 @@ function sectionRow(f, s) {
   }
   if (run) body.append(el("div", { class: "sec-why" }, `${run.name || "A session"} is already running: open it or stop it.`));
   if (s.key === "build") body.append(unitPanel(f));
+  return body;
+}
 
+// The running marker and the Start / Revise / Back buttons of one section's row.
+function sectionButtons(f, s, slot, clear, open) {
+  const merged = featureMerged(f);
+  const chain = s.chain || [];
+  const primary = s.next || chain[0];
+  const run = s.running;
   const acts = el("div", { class: "sec-acts" });
   if (run) acts.append(el("span", { class: "sec-run" }, "running"), el("a", { href: "#workflows/" + encodeURIComponent(run.tag) }, "Open session"));
   const btns = el("div", { class: "sec-btns" });
@@ -1488,7 +1500,11 @@ function sectionRow(f, s) {
     if ((s.key === "review" || s.key === "merge") && hasPlanDoc(f)) btns.append(backBtn());
   }
   acts.append(btns);
-  // Needed / Not needed: whether the section is part of this feature's route (stages.sh, through /api/stages).
+  return acts;
+}
+
+// Needed / Not needed: whether the section is part of this feature's route (stages.sh, through /api/stages).
+function neededBox(f, s) {
   const prow = ((f.profile && f.profile.stages) || []).find(r => r.key === s.key);
   const locked = !prow || prow.locked || s.skipped === "legacy";
   const needed = el("input", { type: "checkbox", id: "needed-" + s.key, "aria-label": "Needed" });
@@ -1500,12 +1516,23 @@ function sectionRow(f, s) {
     try { await api("/api/stages", { name: f.name, stage: s.key, on: needed.checked }); featureCache.delete(f.name); route(); }
     catch (e) { alert(e.message || e); needed.checked = !needed.checked; needed.disabled = false; }
   });
-  acts.append(el("label", { class: "sec-needed" }, needed, " Needed"));
-  row.append(head, body, acts, slot);
+  return el("label", { class: "sec-needed" }, needed, " Needed");
+}
+
+function sectionRow(f, s) {
+  const slot = el("div", { class: "sec-slot" });
+  const clear = () => slot.replaceChildren();
+  const open = (key, o) => slot.replaceChildren(startPanel(f, key, clear, o));
+  const row = el("section", { class: "sec-row " + s.state, id: "sec-" + s.key, tabindex: "-1" });
+  const head = el("div", { class: "sec-head" }, el("span", { class: "sec-name" }, s.label || SECTION_LABELS[s.key]),
+    el("span", { class: "sec-state" }, sectionWord(s)), s.suggested ? el("span", { class: "sec-mark" }, "Suggested next") : "");
+  const acts = sectionButtons(f, s, slot, clear, open);
+  acts.append(neededBox(f, s));
+  row.append(head, sectionBody(f, s, open), acts, slot);
   return row;
 }
 
-function sectionList(f, redraw) {
+function sectionList(f) {
   const list = el("section", { class: "sec-list", id: "sections" });
   if ((f.sections || []).some(s => s.quickOk)) {
     const slot = el("div", { class: "sec-slot" });
@@ -1939,7 +1966,13 @@ function mergeCard(f) {
     const create = el("button", { type: "button", class: "primary", id: "merge-create" }, "Create merge request");
     const ms = sectionByKey(f, "merge");
     if (!ms || !ms.canStart) { create.disabled = true; create.title = (ms && ms.missing) || "Finish the review (or skip it) first: the request is made in the Merge section."; }
-    else create.addEventListener("click", () => { create.disabled = true; mrSlot.replaceChildren(startPanel(f, "merge", () => { mrSlot.replaceChildren(); create.disabled = false; })); });
+    else create.addEventListener("click", () => {
+      create.disabled = true;
+      mrSlot.replaceChildren(
+        el("div", { class: "small dim start-status", role: "status" }, "Choose the project and branch below, then press Start session."),
+        startPanel(f, "merge", () => { mrSlot.replaceChildren(); create.disabled = false; }));
+      mrSlot.scrollIntoView({ block: "nearest" });
+    });
     mrButton = el("div", { class: "start-actions" }, create);
     mrSkill = el("div", { class: "small dim", id: "merge-skill-note" },
       m.skill ? ["Opened with your skill ", el("code", {}, m.skill), ". "] : "Opened with whichever merge request skill Claude finds, else glab or gh. ",
@@ -1971,7 +2004,7 @@ function mergeCard(f) {
 // act: what "Where it stands" held, the live sessions in a line each), and a dock whose pills open
 // the other cards in a drawer over the stage. Every drawer's card is built with the page (hidden
 // until asked for), so nothing is lost and the page's selectors still find them.
-let sectionAsk = null; // set by the break's answer: { name, sections }, so the strip asks which section starts next
+let sectionAsk = null; // set by the break's answer: { name }, so the strip asks which section starts next
 
 // What wants the person now, above the section list: open decisions or checks, the review's suggestions, the
 // break, a validated unit, files to commit, and the choice of section after a break. "" when there is nothing.
@@ -2005,7 +2038,7 @@ function attentionStrip(f) {
   if (commit) lines.push(commit);
   if (sectionAsk && sectionAsk.name === f.name) {
     const row = el("div", { class: "sec-attn-line", id: "section-ask" }, el("span", {}, "Which section should start next?"));
-    for (const s of sectionAsk.sections || []) {
+    for (const s of f.sections || []) {
       if (!s.canStart) continue;
       row.append(" ", el("button", { type: "button", class: s.suggested ? "primary" : "", onclick: () => {
         sectionAsk = null;
@@ -2020,14 +2053,13 @@ function attentionStrip(f) {
 let stageDrawer = null; // the drawer open, kept across the redraws a feature's changes cause
 
 function overview(f) {
-  const redraw = () => { const main = $(".fmain"); if (main) main.replaceChildren(overview(f)); };
   const sessions = (f.sessions || []).map(s => sessionInfo.get(s.tag) || s);
   const going = sessions.filter(s => LIVE.has(s.status));
   statusViews.clear();
   const gate = el("section", { class: "card sv-gate" },
     f.toolbox ? "" : el("p", { class: "st missing" }, "Tatty can't find the TT toolbox, so it can't say where this feature stands."),
     attentionStrip(f),
-    sectionList(f, redraw),
+    sectionList(f),
     typeof mrGateButton === "function" ? mrGateButton(f) : ""); // mr.js: the way to the Merge request page
   // the drawers: today's cards, one click away
   const last = !going.length && sessions[0];

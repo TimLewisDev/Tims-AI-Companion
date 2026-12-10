@@ -119,5 +119,10 @@ Tatty and stop.
    then the changes they choose are made, and they commit them. Nothing in the
    repository has been changed. Stop there.
 
+**Started for one section.** When your work is finished, run
+`S=~/.claude/tt-plugins/core/skills/tt-common/scripts/section.sh; [ -f "$S" ] && bash "$S" stops && bash "$S" done "<Folder>" "tatty:review"`.
+It records that you finished only when `TT_SECTION` is set (Tatty set it for this section); otherwise,
+or when the toolbox is too old to have `section.sh`, it does nothing and you carry on as usual.
+
 If the person stops partway, say how many suggestions were written so far. Start
 again from Tatty's Review step to continue: it writes the rest.

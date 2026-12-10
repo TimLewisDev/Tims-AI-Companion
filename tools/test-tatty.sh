@@ -1015,7 +1015,7 @@ has "a small change's build can start, and continues with its own next skill, no
 has "and the state script's own sentence says where it stands" "$T/j" "lite brief written"
 get "/api/feature?name=Bugfix" >"$T/j"
 [ "$(pick "$T/j" "[x['state'] for x in d['sections'] if x['key'] == 'debug'][0]")" = "done" ] && ok "a bug fix has its debug section done" || bad "a bug fix has its debug section done"
-[ "$(pick "$T/j" "'rows' in d")" = "False" ] && ok "the other route is not offered as a row" || bad "the other route is not offered as a row"
+[ "$(pick "$T/j" "any(x['next'] == 'tt-lite-brief' for x in d['sections'])")" = "False" ] && ok "the other route is not offered as a row" || bad "the other route is not offered as a row"
 get "/api/feature?name=Empty" >"$T/j"
 [ "$(pick "$T/j" "d['suggested']")" = "explore" ] && ok "a new feature suggests Explore" || bad "a new feature suggests Explore" "$(pick "$T/j" "d['suggested']")"
 get "/api/feature?name=Draft" >"$T/j"
@@ -1180,6 +1180,10 @@ pick "$T/j" "d['command']" >"$T/f"
 has "with the title, folder and prefix handed to the first skill" "$T/f" "/tt-familiarise Empty. Folder: "
 has "and the prefix" "$T/f" ". Prefix: Empty."
 hasnt "with no placeholder left" "$T/f" "<"
+endsession "$T/j"
+post /api/start "{\"name\":\"Empty\",\"section\":\"quick\",\"hint\":\"fix <x>   thing\",\"project\":\"$HERE\"}" >"$T/j"
+pick "$T/j" "d['command']" >"$T/f"
+has "a quick start's description follows the folder, <> and all, with its spaces tidied" "$T/f" "fix <x> thing"
 endsession "$T/j"
 # Explore and Debug, on a feature with nothing written yet: the folder and the prefix are handed over as the
 # toolbox's own workflow hands them to its first skill
@@ -1468,7 +1472,7 @@ git -C "$GR" switch -q main
 post /api/project "{\"name\":\"Shipped\",\"path\":\"$GRW\"}" >/dev/null
 get "/api/feature?name=Shipped" >"$T/j"
 [ "$(sect "$T/j" build state)" = done ] && ok "the build is done" || bad "the build is done" "$(sect "$T/j" build state)"
-[ "$(sect "$T/j" review state)" != blocked ] && ok "the review is there to start after it" || bad "the review is there to start after it" "$(sect "$T/j" review state)"
+[ "$(sect "$T/j" review canStart)" = True ] && ok "the review is there to start after it" || bad "the review is there to start after it" "$(sect "$T/j" review canStart)"
 [ "$(pick "$T/j" "(lambda m: (m['state'], m['supplies']))([i for i in d['sections'] if i['key'] == 'merge'][0])")" = "('blocked', 'review')" ] && ok "the merge waits for the review" || bad "the merge waits for the review" "$(sect "$T/j" merge state)"
 bash "$root/plugins/tatty/scripts/suggestions.sh" init "$SH/Shipped - Review Suggestions.md" --branch feature/Brand-New --base main --head 1 >/dev/null
 bash "$root/plugins/tatty/scripts/suggestions.sh" done "$SH/Shipped - Review Suggestions.md" >/dev/null

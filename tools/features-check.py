@@ -7,8 +7,8 @@ the production mode's Jira board (from a sample board) and task boards
 (check_tasks), and the design mode's User Stories board (check_stories). Uses
 page-check.py's DevTools client. Standard library only.
 
-usage: features-check.py <browser exe> <page url> [feature | --stories | --tasks | --export | --whiteboard | --notepad | --diagram | --tabs | --actions | --sections | --split | --chats | --settings | --archive | --stages | --review | --commit | --mr | --pool | --suggestions | --decide | --loading | --launcher | --modes | --debug | --diff | --documents | --brainstorm]
-       features-check.py attach <devtools port> [feature | --stories | --tasks | --export | --whiteboard | --notepad | --diagram | --tabs | --actions | --sections | --split | --chats | --settings | --archive | --stages | --review | --commit | --mr | --pool | --suggestions | --decide | --loading | --launcher | --modes | --debug | --diff | --documents | --brainstorm]
+usage: features-check.py <browser exe> <page url> [feature | --stories | --tasks | --export | --whiteboard | --notepad | --diagram | --tabs | --actions | --sections | --split | --chats | --settings | --archive | --stages | --review | --commit | --mr | --pool | --suggestions | --decide | --loading | --launcher | --modes | --debug | --diff | --documents | --brainstorm | --jira | --validate | --intake | --qa | --mrs]
+       features-check.py attach <devtools port> [feature | --stories | --tasks | --export | --whiteboard | --notepad | --diagram | --tabs | --actions | --sections | --split | --chats | --settings | --archive | --stages | --review | --commit | --mr | --pool | --suggestions | --decide | --loading | --launcher | --modes | --debug | --diff | --documents | --brainstorm | --jira | --validate | --intake | --qa | --mrs]
 --settings only the Settings page's connections, session and step models, and a model picker; it
 changes a step's model and puts it back, so run it on a server with a throwaway TT_CONFIG_DIR;
 --tabs only the workflow tabs on the Features page, from sample sessions (nothing is started);
@@ -315,7 +315,7 @@ def check_sections(p):
               for (let i = 0; i < window.__copies; i++) list.push({ ...d.features[0], name: d.features[0].name + ' copy ' + i });
               window.__liveNames = list.filter((_, i) => i % 2 === 0).map(f => f.name);
             }
-            return { ...d, features: list.map(f => ({ ...f, live: (window.__liveAll || window.__liveNames.includes(f.name)) ? { name: f.name + ' : Workflow', status: 'running', tag: 's-' + f.name } : null })) };
+            return { ...d, features: list.map(f => ({ ...f, live: (window.__liveAll || window.__liveNames.includes(f.name)) ? { name: f.name + ' : Build', status: 'running', tag: 's-' + f.name } : null })) };
           };
           location.hash = '#home'; renderHome(); return 1; })()""")
         wait(p, "!!document.querySelector('#page-home .fsec')")
@@ -1551,8 +1551,10 @@ def install_section_helpers(p):
     p.js("""(() => {
       const CHAINS = { explore: ['tt-familiarise', 'tt-familiarisation-doc'], debug: ['tt-debug', 'tt-debug-doc'], plan: ['tt-adversarial-plan'], breakdown: ['tt-task-breakdown'],
                        build: ['tt-execute'], review: ['tatty:review', 'tatty:apply-review'], merge: ['tatty:merge'] };
-      window.__sec = (key, state, extra = {}) => ({ key, label: SECTION_LABELS[key], state, why: '', missing: '', supplies: '', docs: [], stale: [], chain: CHAINS[key], next: null,
-        suggested: false, canStart: state !== 'blocked' && state !== 'skipped', running: null, skipped: state === 'skipped' ? 'profile' : null, quickOk: false, ...extra });
+      window.__sec = (key, state, extra = {}) => { const o = { key, label: SECTION_LABELS[key], state, why: '', missing: '', supplies: '', docs: [], stale: [], chain: CHAINS[key], next: null,
+        suggested: false, running: null, skipped: state === 'skipped' ? 'profile' : null, quickOk: false, ...extra };
+        if (!('canStart' in extra)) o.canStart = state !== 'blocked' && state !== 'skipped' && !o.running;
+        return o; };
       window.__secs = (states, extra = {}) => { window.__list = SECTION_ORDER.map(k => window.__sec(k, states[k] || 'todo', extra[k] || {})); return window.__list; };
       window.__list = [];
       return 1; })()""")
@@ -1650,7 +1652,7 @@ def check_actions(p):
       return 1; })()""")
     DOC = "{ file: 'Demo - Comprehensive Tech Plan.md', doc: 'Comprehensive Tech Plan', updated: Date.now() / 1000 - 3600, revision: 3 }"
     BD = "{ file: 'Demo - Task Breakdown.md', doc: 'Task Breakdown', updated: Date.now() / 1000 - 1800, revision: 2 }"
-    STALE = "{ pair: 'plan-breakdown', reason: 'The plan was revised after the breakdown was made', units: ['WU1', 'WU2'] }"
+    STALE = "{ pair: 1, reason: 'The plan was revised after the breakdown was made', units: ['WU1', 'WU2'] }"
     panel = """(() => { const q = s => document.querySelector(s);
         return { title: (q('.start-panel .start-title') || {}).textContent || null, picker: !!q('.start-panel select[aria-label="Model"]'),
                  project: (q('.start-panel .project-line') || {}).textContent || null, idea: !!q('.start-panel textarea'), kinds: !!q('.start-panel .kind-toggle'),
@@ -1756,6 +1758,22 @@ def check_actions(p):
     res["complete"] = p.js("({ ...window.__bar(), merged: ((document.querySelector('.ov-head .chip') || {}).textContent) || null })")
 
     p.js("window.api = window.__real.api; document.querySelectorAll('.overview').forEach(n => n.remove()); 1")
+
+    # what the walk above must have shown; a failed one is listed and the run exits 1
+    sec_keys = ["explore", "debug", "plan", "breakdown", "build", "review", "merge"]
+    fresh = res["fresh"]["rows"]
+    problems = []
+    for k in sec_keys:
+        if not any(r.startswith(k + ":") and "[" in r for r in fresh):
+            problems.append("fresh: no Start button on the " + k + " row")
+    if len(fresh) != len(sec_keys):
+        problems.append("fresh: %d section rows, expected %d" % (len(fresh), len(sec_keys)))
+    if res["exploreSent"].get("section") != "explore":
+        problems.append("the explore Start sent section %r, not 'explore'" % res["exploreSent"].get("section"))
+    for want in ("unit-reopen-WU1", "unit-accept-WU1"):
+        if want not in res["unitButtons"]:
+            problems.append("the revised plan has no #" + want + " (buttons: %r)" % res["unitButtons"])
+    res["problems"] = problems
     return res
 
 
@@ -3237,6 +3255,68 @@ def check_settings(p):
                                           button: !!document.querySelector('#zz-restart-b #update-restart') })""")
     res["nothingToRestart"] = p.js("window.__noPanel")
     p.js("document.querySelector('#zz-restart-a').remove(); document.querySelector('#zz-restart-b').remove(); 1")
+    res["sectionSkills"] = check_section_skills(p)
+    return res
+
+
+def check_section_skills(p):
+    """The settings page's "Skills for each section" table, drawn by sectionSkillSettings() with the page's api()
+    stood in for (nothing is saved): a project override made, edited and reset on the explore row, your own default
+    edited, and the older merge skill setting shown on the merge row and cleared by Use the default."""
+    res = {}
+    p.js("""(() => {
+      window.__realApi = window.api; window.__ss = [];
+      const st = { user: {}, project: {}, merge: 'old-merge' };
+      const skills = [{ id: 'tt-familiarise', label: 'Familiarise' }, { id: 'tt-familiarisation-doc', label: 'Familiarisation doc' }, { id: 'tatty:merge', label: 'Merge' }];
+      window.api = async (path, body) => {
+        if (path === '/api/hub') return { projects: [{ id: 'p1', name: 'Proj', open: true }] };
+        if (path === '/api/merge/skill') { if (body) { window.__ss.push({ path, ...body }); st.merge = body.skill; } return { skill: st.merge }; }
+        if (path === '/api/settings') { window.__ss.push({ path, ...body }); st.user = body.sectionSkills; return { sectionSkills: st.user }; }
+        if (path.startsWith('/api/section-skills')) {
+          if (body) { window.__ss.push({ path, ...body }); if (body.skills) st.project[body.section] = body.skills; else delete st.project[body.section]; return { table: { ...st.project } }; }
+          return { skills, defaults: { explore: ['tt-familiarise', 'tt-familiarisation-doc'], merge: ['tatty:merge'] }, user: st.user, project: st.project };
+        }
+        return window.__realApi(path, body);
+      };
+      const h = document.createElement('div'); h.id = 'zz-ss'; h.append(sectionSkillSettings()); document.body.append(h); return 1; })()""")
+    wait(p, "!!document.querySelector('#zz-ss #section-skills-merge .dim')")
+    row = lambda k: "document.querySelector('#zz-ss #section-skills-%s')" % k
+    text = lambda k: row(k) + ".innerText.replace(/\\s+/g, ' ')"
+    res["mergeLegacy"] = p.js(text("merge"))
+    p.js("document.querySelector('#use-default-merge').click(); 1")
+    wait(p, "!!document.querySelector('#override-merge')")
+    res["mergeCleared"] = {"text": p.js(text("merge")), "sent": p.js("window.__ss.filter(x => x.path === '/api/merge/skill')")}
+    # a project override of the explore row, made, edited (a skill added), then reset
+    p.js("window.__ss = []; document.querySelector('#override-explore').click(); 1")
+    wait(p, "!!document.querySelector('#use-default-explore')")
+    res["overridden"] = p.js("window.__ss")
+    p.js("""(() => { const s = [...document.querySelectorAll('#zz-ss #section-skills-explore td')][2].querySelector('select'); s.value = 'tatty:merge'; s.dispatchEvent(new Event('change')); return 1; })()""")
+    wait(p, "window.__ss.length === 2")
+    res["edited"] = p.js("window.__ss[1]")
+    p.js("document.querySelector('#use-default-explore').click(); 1")
+    wait(p, "!!document.querySelector('#override-explore')")
+    res["reset"] = p.js("window.__ss[2]")
+    # your own default, edited on the same row
+    p.js("""(() => { const s = [...document.querySelectorAll('#zz-ss #section-skills-explore td')][1].querySelector('select'); s.value = 'tatty:merge'; s.dispatchEvent(new Event('change')); return 1; })()""")
+    wait(p, "window.__ss.length === 4")
+    res["userEdited"] = p.js("window.__ss[3]")
+    p.js("window.api = window.__realApi; document.querySelector('#zz-ss').remove(); 1")
+
+    problems = []
+    if "old-merge" not in res["mergeLegacy"]:
+        problems.append("the merge row did not show the older merge skill")
+    if "old-merge" in res["mergeCleared"]["text"] or res["mergeCleared"]["sent"] != [{"path": "/api/merge/skill", "skill": ""}]:
+        problems.append("Use the default did not clear the older merge skill: %r" % res["mergeCleared"])
+    o = res["overridden"][0] if res["overridden"] else {}
+    if (o.get("path"), o.get("section"), o.get("skills"), o.get("project")) != ("/api/section-skills", "explore", ["tt-familiarise", "tt-familiarisation-doc"], "p1"):
+        problems.append("the override sent %r" % res["overridden"])
+    if res["edited"].get("skills") != ["tt-familiarise", "tt-familiarisation-doc", "tatty:merge"]:
+        problems.append("the edited override sent %r" % res["edited"])
+    if res["reset"].get("skills") is not None or res["reset"].get("section") != "explore":
+        problems.append("the reset sent %r" % res["reset"])
+    if res["userEdited"].get("sectionSkills", {}).get("explore") != ["tt-familiarise", "tt-familiarisation-doc", "tatty:merge"]:
+        problems.append("your default's edit sent %r" % res["userEdited"])
+    res["problems"] = problems
     return res
 
 
@@ -3661,7 +3741,7 @@ def main(argv):
                                 "--whiteboard": check_whiteboard, "--notepad": check_notepad, "--diagram": check_diagram, "--tabs": check_tabs, "--actions": check_actions, "--sections": check_sections, "--split": check_split,
                                 "--chats": check_chats, "--settings": check_settings, "--archive": check_archive, "--stages": check_stages, "--review": check_review, "--commit": check_commit, "--mr": check_mr, "--mrs": check_mrs, "--pool": check_pool, "--suggestions": check_suggestions, "--decide": check_decide, "--validate": check_validate, "--intake": check_intake, "--loading": check_loading, "--launcher": check_launcher, "--modes": check_modes, "--debug": check_debug, "--diff": check_diff, "--qa": check_qa, "--documents": check_documents, "--brainstorm": check_brainstorm}[feature](p)
             print(json.dumps(out, indent=1))
-            return 0
+            return 1 if out.get("actions", {}).get("problems") or out.get("settings", {}).get("sectionSkills", {}).get("problems") else 0
         wait(p, "document.querySelectorAll('#page-home .hcard, #page-hub .hub-card, #page-hub .hub-new').length > 0")
         leave_hub(p)
         wait(p, "document.querySelectorAll('#page-home .hcard').length > 0")
