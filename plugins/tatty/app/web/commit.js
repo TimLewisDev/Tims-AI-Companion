@@ -112,7 +112,15 @@ async function commitPage(f, main, pick = {}) {
   branchSel.addEventListener("change", () => again({ repo: info.repo, branch: branchSel.value }));
   const where = el("div", { class: "card commit-target", id: "commit-target" },
     el("div", { class: "start-actions" }, el("label", {}, "Repo ", repoSel), el("label", {}, "Branch ", branchSel),
-      info.picked ? el("button", { type: "button", class: "linkish", id: "commit-target-reset", onclick: () => again({}) }, "Use the feature's own") : ""),
+      info.picked ? el("button", { type: "button", class: "linkish", id: "commit-target-reset", onclick: () => again({}) }, "Use the feature's own") : "",
+      // Wrong in Tatty's record, not just for this commit: point the feature itself at the chosen repo and branch.
+      info.picked && info.current ? el("button", { type: "button", id: "commit-repoint", title: "Record this repo and branch as the feature's own: its Start, review and merge steps use them from now on",
+        onclick: async ev => {
+          if (info.branch && info.branch !== info.current && !confirm(`The repo is on ${info.current}, not ${info.branch}. Point the feature at ${info.branch} anyway?`)) return;
+          ev.target.disabled = true;
+          try { await api("/api/branch/point", { name: f.name, repo: info.repo, branch: info.branch || info.current }); featureCache.delete(f.name); again({}); }
+          catch (e) { ev.target.disabled = false; alert(e.message || e); }
+        } }, "Point the feature at this") : ""),
     el("p", { class: "small dim" }, "Checked out now: ", el("code", {}, info.current || "(detached HEAD)"), ". The commit lands on the branch that is checked out in the repo chosen here."));
   const skipBtn = el("button", { type: "button", id: "commit-skip", onclick: () => skipCommit(f) }, "Skip commit");
   if (info.error) {

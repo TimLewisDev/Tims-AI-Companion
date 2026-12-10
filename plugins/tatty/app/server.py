@@ -4397,13 +4397,14 @@ def review_info(folder, repo=""):
     recorded = work_repo(rec) if os.path.isdir(work_repo(rec)) else ""  # its worktree, when it has one
     default = repo_of(recorded or project)
     where = repo_of(repo) if repo else default
-    out = {"repo": where, "default": default, "project": project, "current": "", "branch": ""}
+    out = {"repo": where, "default": default, "project": project, "current": "", "branch": "", "repos": [], "branches": []}
     if not where:
         out["note"] = "That folder isn't in a git repository." if repo else "No repository is known for this feature yet: choose one."
         return out
     here = current_branch(where)
     mine = rec.get("branch", "") if same_folder(rec.get("repo", ""), where) or same_folder(work_repo(rec), where) else ""
-    out.update(current=here, branch=mine if mine and branch_exists(where, mine) else here)
+    out.update(current=here, branch=mine if mine and branch_exists(where, mine) else here,
+               repos=commit_targets(folder, where), branches=local_branches(where))  # (what the Start panel's pickers offer)
     return out
 
 
@@ -4809,6 +4810,34 @@ def set_branch(folder, project, branch, home_project=""):
         if not (same and rec.get("branch") == branch and bool(rec.get("pinned")) == pinned):
             save_branch(feature, {"repo": repo, "branch": branch, "base": rec.get("base", "") if same and rec.get("base") != branch else "",
                                   "created": rec.get("created") or time.time(), "merge": {}, **({"pinned": True} if pinned else {})})
+    return 200, merge_view(feature)
+
+
+def point_feature(folder, repo, branch):
+    """(http code, answer): the person says the feature's work is on `branch` in `repo` (a repo, or one of its
+    worktrees: a worktree is recorded as its repo plus the worktree), in place of what Tatty recorded. Only
+    the record changes. The request found for the old branch is forgotten when the branch or repo changes.
+    The repo must be one the Commit page offers."""
+    feature = folder.name
+    own = commit_repo(folder)[1]
+    targets = commit_targets(folder, own) if own else known_repos(folder)
+    top = repo_of(str(repo or ""))
+    if not top or not any(same_folder(top, t) for t in targets):
+        return 400, {"error": f"{repo or '(none)'} isn't one of the repositories offered for this feature."}
+    branch = str(branch or "").strip()
+    if not branch_exists(top, branch):
+        return 400, {"error": f"{top} has no branch called {branch or '(none)'}."}
+    trees = worktrees_of(top)
+    main = trees[0]["path"] if trees else top
+    tree = "" if same_folder(main, top) else top
+    with BRANCH_LOCK:
+        rec = branch_record(feature)
+        same = same_folder(rec.get("repo", ""), main)
+        pinned = not same_folder(main, repo_of(feature_project(folder, docs_of(folder))[0]))
+        moved = not (same and rec.get("branch") == branch)
+        save_branch(feature, {"repo": main, "branch": branch, "base": rec.get("base", "") if same and rec.get("base") != branch else "",
+                              "created": rec.get("created") or time.time(), "merge": {} if moved else rec.get("merge") or {},
+                              **({"worktree": tree} if tree else {}), **({"pinned": True} if pinned else {})})
     return 200, merge_view(feature)
 
 
@@ -16157,6 +16186,12 @@ class Handler(BaseHTTPRequestHandler):
                 return self.send(404, {"error": "no such feature"})
             project = str(b.get("project") or "").strip() or feature_project(folder, docs_of(folder))[0]
             code, answer = set_branch(folder, project, b.get("branch"), feature_project(folder, docs_of(folder))[0])
+            return self.send(code, answer)
+        if path == "/api/branch/point":
+            folder = feature_dir(str(b.get("name", "")))
+            if not folder:
+                return self.send(404, {"error": "no such feature"})
+            code, answer = point_feature(folder, b.get("repo"), b.get("branch"))
             return self.send(code, answer)
         if path == "/api/pool/measure":
             code, answer = pool_measure_start()
