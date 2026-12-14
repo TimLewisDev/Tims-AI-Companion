@@ -69,7 +69,12 @@
   paint();
 
   // The server's word is the truth (another window may have changed it).
-  api("/api/settings").then(s => { if (typeof s.themeBase === "string") base = s.themeBase; if (!touched && typeof s.theme === "string") apply(s.theme); }).catch(() => {});
+  api("/api/settings").then(s => {
+    if (typeof s.themeBase === "string") base = s.themeBase;
+    if (!touched && typeof s.theme === "string") apply(s.theme);
+    // themes are off for now: a mode a worn theme moved the person to is given back
+    if (s.themesOn === false && base !== "none") forLook(null);
+  }).catch(() => {});
 
   window.TattyTheme = { set, effective, forLook };
 })();

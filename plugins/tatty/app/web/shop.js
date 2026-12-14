@@ -337,7 +337,7 @@ async function buy(t, card) {
     TattyWallet.burst(centreOf(card), 26, { reach: 110, size: 1.2 });
   }, 380);
   // and on he goes, straight away
-  setTimeout(() => (t.kind === "theme" ? wearLook(t.id, null, true) : t.kind === "avatar" ? choose(t.id, null, true) : wear(t.kind, t.id, null, true)), 720);
+  setTimeout(() => (t.kind === "theme" ? (shopNow.themesOn === false ? null : wearLook(t.id, null, true)) : t.kind === "avatar" ? choose(t.id, null, true) : wear(t.kind, t.id, null, true)), 720);
 }
 
 async function choose(id, card, quiet) {

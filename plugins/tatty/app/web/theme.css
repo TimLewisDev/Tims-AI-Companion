@@ -29,6 +29,12 @@
   --on-accent: #fff; /* text on a filled accent */
   --type-task: #1a6fd1; --type-bug: #c62828; --type-story: #2e7d32; --type-epic: #7b3fc4; /* a task's type icon */
   --mono: ui-monospace, "Cascadia Mono", Consolas, Menlo, monospace;
+  /* glass (the feature pages, overview.css): a deep backdrop, translucent panels on it */
+  --glass-base: #eef1f7; --glass-ink: #0b1122; --glass-dim: rgba(22, 32, 56, .66); --glass-faint: rgba(22, 32, 56, .46);
+  --glass-fill: linear-gradient(155deg, rgba(255, 255, 255, .86), rgba(255, 255, 255, .6) 45%, rgba(255, 255, 255, .5));
+  --glass-tint: rgba(255, 255, 255, .45); --glass-solid: rgba(255, 255, 255, .97); --glass-hi: rgba(255, 255, 255, .95);
+  --glass-line: rgba(25, 38, 74, .10); --glass-line2: rgba(25, 38, 74, .16); --glass-soft: rgba(25, 38, 74, .045); --glass-hover: rgba(25, 38, 74, .05);
+  --glass-shadow: 0 24px 50px -30px rgba(28, 44, 92, .34), 0 1px 3px rgba(28, 44, 92, .07); --glass-grid: rgba(25, 38, 74, .04); --glass-blob: 30%;
 }
 /* The dark values, twice: by Windows' setting unless the person chose light
    (data-theme="light" on <html>, theme.js), and when they chose dark. Keep the
@@ -47,6 +53,11 @@
     --accent-design-soft: #332a1d;
     --accent-production-soft: #272036;
     --accent-qa-soft: #1b2e2b;
+    --glass-base: #07090e; --glass-ink: #f1f4f9; --glass-dim: rgba(222, 229, 241, .64); --glass-faint: rgba(222, 229, 241, .40);
+    --glass-fill: linear-gradient(155deg, rgba(255, 255, 255, .095), rgba(255, 255, 255, .03) 40%, rgba(255, 255, 255, .018));
+    --glass-tint: rgba(12, 15, 23, .66); --glass-solid: rgba(16, 19, 28, .95); --glass-hi: rgba(255, 255, 255, .15);
+    --glass-line: rgba(255, 255, 255, .09); --glass-line2: rgba(255, 255, 255, .15); --glass-soft: rgba(255, 255, 255, .05); --glass-hover: rgba(255, 255, 255, .045);
+    --glass-shadow: 0 26px 56px -30px rgba(0, 0, 0, .85), 0 1px 6px rgba(0, 0, 0, .22); --glass-grid: rgba(255, 255, 255, .03); --glass-blob: 50%;
   }
 }
 :root[data-theme="dark"] {
@@ -62,6 +73,11 @@
     --accent-design-soft: #332a1d;
     --accent-production-soft: #272036;
     --accent-qa-soft: #1b2e2b;
+    --glass-base: #07090e; --glass-ink: #f1f4f9; --glass-dim: rgba(222, 229, 241, .64); --glass-faint: rgba(222, 229, 241, .40);
+    --glass-fill: linear-gradient(155deg, rgba(255, 255, 255, .095), rgba(255, 255, 255, .03) 40%, rgba(255, 255, 255, .018));
+    --glass-tint: rgba(12, 15, 23, .66); --glass-solid: rgba(16, 19, 28, .95); --glass-hi: rgba(255, 255, 255, .15);
+    --glass-line: rgba(255, 255, 255, .09); --glass-line2: rgba(255, 255, 255, .15); --glass-soft: rgba(255, 255, 255, .05); --glass-hover: rgba(255, 255, 255, .045);
+    --glass-shadow: 0 26px 56px -30px rgba(0, 0, 0, .85), 0 1px 6px rgba(0, 0, 0, .22); --glass-grid: rgba(255, 255, 255, .03); --glass-blob: 50%;
 }
 /* Native controls and scrollbars follow the theme too. */
 :root { color-scheme: light dark; }

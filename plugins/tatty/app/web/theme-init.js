@@ -13,8 +13,8 @@
   try {
     t = localStorage.getItem("tattyTheme") || "";
     if (t === "light" || t === "dark") root.dataset.theme = t;
-    const look = localStorage.getItem("tattyLook");
-    if (look && /^[a-z]{2,12}$/.test(look) && look !== "minimal") root.dataset.look = look;
+    // Themes are off for now (server.py THEMES_ON): the copy of a worn one is dropped, not put on.
+    localStorage.removeItem("tattyLook");
   } catch (e) { /* storage is blocked: the server's answer applies it a moment later */ }
   const dark = t === "dark" || (t !== "light" && window.matchMedia && window.matchMedia("(prefers-color-scheme: dark)").matches);
   root.dataset.shade = dark ? "dark" : "light";

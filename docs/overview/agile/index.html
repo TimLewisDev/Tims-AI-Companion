@@ -1,0 +1,66 @@
+<!doctype html>
+<html lang="en" data-shade="dark" data-theme="dark">
+<head>
+<meta charset="utf-8">
+<title>Tatty: the agile feature pages (mock-up board, round one)</title>
+<!--
+  A mock-up board: six ways the feature Overview, the Features list and the Engineering home could show
+  a workflow made of independent sections. Three are sleek, three are bold. It loads the app's own
+  theme.css (the mode accents and the light/dark neutrals) by relative path; the shop's themes are
+  off, so nothing else of the app's look is used. The data is made up (data.js). Open it straight
+  from the folder: no server, no build step. Nothing uses a style attribute, as the app's CSP refuses them.
+-->
+<link rel="stylesheet" href="../../../plugins/tatty/app/web/theme.css">
+<link rel="stylesheet" href="board.css">
+<link rel="stylesheet" href="c-s1.css">
+<link rel="stylesheet" href="c-s2.css">
+<link rel="stylesheet" href="c-s3.css">
+<link rel="stylesheet" href="c-b1.css">
+<link rel="stylesheet" href="c-b2.css">
+<link rel="stylesheet" href="c-b3.css">
+<link rel="stylesheet" href="c-x1.css">
+</head>
+<body data-mode="engineering">
+<div class="bb" id="bb">
+  <b>Agile feature pages</b>
+  <span class="seg" id="concepts" aria-label="Concept"></span>
+  <span class="seg" id="pages" aria-label="Page"></span>
+  <label>Feature <select id="scenario"></select></label>
+  <span class="seg" id="shade" aria-label="Light or dark"><button type="button" data-v="light">Light</button><button type="button" data-v="dark">Dark</button></span>
+  <label><input type="checkbox" id="motion"> Motion</label>
+  <span class="grow"></span>
+  <button type="button" id="notesbtn">Notes</button>
+</div>
+
+<div class="app" id="app">
+  <div class="titlebar"><span class="bot">[◉_◉]</span> <strong>Tatty</strong>
+    <span class="mini"><span class="on">Engineering</span><span>Design</span><span>Production</span></span>
+    <span class="grow"></span><span class="wbtn">Minimise</span><span class="wbtn">Restore</span><span class="wbtn">Compact</span><span class="wbtn">×</span></div>
+  <header class="apphead"><span class="bot">[◉_◉]</span> <strong>Tatty</strong> <span class="pill">1 · Tatty</span>
+    <nav id="appnav"><span data-p="projects">Projects</span><span data-p="home">Home</span><span data-p="features">Features</span><span data-p="toolbox">Toolbox</span></nav>
+    <span class="path">C:/work/demo</span><span class="grow"></span>
+    <span class="pill ok">connected</span><span class="coins">● 1,240</span><span>☀</span><span>⚙</span><span class="pill" id="sess">2 sessions</span></header>
+  <div class="appmain">
+    <nav class="rail" id="rail" aria-label="Feature pages"></nav>
+    <section class="host" id="host"></section>
+  </div>
+</div>
+
+<aside class="notes" id="notes" hidden>
+  <button type="button" class="x" id="notesx" aria-label="Close the notes">×</button>
+  <div id="notesbody"></div>
+</aside>
+
+<script src="data.js"></script>
+<script src="shared.js"></script>
+<script src="board.js"></script>
+<script src="c-s1.js"></script>
+<script src="c-s2.js"></script>
+<script src="c-s3.js"></script>
+<script src="c-b1.js"></script>
+<script src="c-b2.js"></script>
+<script src="c-b3.js"></script>
+<script src="c-x1.js"></script>
+<script>Board.start();</script>
+</body>
+</html>

@@ -186,19 +186,32 @@ function icon(name) {
   return svg;
 }
 
-// #mode: the mode's own home page: its name, and a card for each page it owns.
+// #mode: the mode's own home page: its name, and a card for each page it owns. Engineering's is in glass, as its
+// feature pages are (overview.css): the box that starts a task, then what waits on the person across the
+// features, what is running and the documents made last (engineeringBoard, overview.js), then the cards.
 function renderModeHome(box) {
   const info = MODE_INFO[currentMode];
   const pages = [...(MODE_PAGES[currentMode] || []), ALL_MODES_PAGE];
+  const tiles = () => el("div", { class: "mode-tiles" }, pages.map(p =>
+    el("a", { class: "mode-tile", href: p.href },
+      el("span", { class: "mode-tile-icon" }, icon(p.icon)),
+      el("strong", {}, p.label),
+      el("span", { class: "small dim" }, p.blurb))));
+  if (currentMode === "engineering" && typeof engineeringBoard === "function") {
+    const board = engineeringBoard();
+    box.replaceChildren(el("div", { class: "mode-home ag ag-home" }, glassBackdrop(),
+      el("div", { class: "ag-page" },
+        el("header", { class: "ag-hhero mode-home-head" }, el("h2", { class: "ag-h1" }, "What are we building?"), board.summary),
+        typeof intakeNode === "function" ? intakeNode() : "", // intake.js: type a task here to start it
+        board.grid,
+        tiles())));
+    return;
+  }
   box.replaceChildren(el("div", { class: "mode-home pad" },
     el("div", { class: "mode-home-head" }, modeDot(currentMode), el("h2", {}, info.label)),
     el("p", { class: "dim" }, info.blurb),
     currentMode === "engineering" && typeof intakeNode === "function" ? intakeNode() : "", // intake.js: type a task here to start it
-    el("div", { class: "mode-tiles" }, pages.map(p =>
-      el("a", { class: "mode-tile", href: p.href },
-        el("span", { class: "mode-tile-icon" }, icon(p.icon)),
-        el("strong", {}, p.label),
-        el("span", { class: "small dim" }, p.blurb))))));
+    tiles()));
 }
 
 // The remembered mode's colour is on before the first paint; the server's answer

@@ -384,6 +384,15 @@ through a feature, so most of it is in how it looks and sounds.
   (`{action: "wear", slot, id}`, an accessory owned, in its own spot; `id: ""`
   takes it off) and chooses an avatar unlocked (`{action: "choose", id}`). Each
   change is a `wallet` event, for the other windows.
+- **Themes are switched off for now** (`THEMES_ON` in `server.py`; `TATTY_THEMES=on` turns
+  them back on, and the tests run with it). While off, the app wears Minimal: `worn_theme`
+  answers `minimal` in `/api/wallet`, `/api/status` and the `wallet` event, the catalogue
+  the page gets (`shown_catalogue`) has no themes, so the shop has no Themes tab, and the
+  `theme` action and buying a theme are refused (409, "Themes are off for now."). The
+  wallet is not touched: the themes owned and the one chosen come back with the switch.
+  theme-init.js drops the page's copy of a worn theme, and theme.js gives the person's own
+  light/dark back if a worn theme had moved it (`themesOn` in `/api/settings`). What
+  follows is how themes work when they are on.
 - **Themes** dress the whole app. `shop.json`'s `themes` lists them, each with its own
   `rarity` (themes don't follow the price bands): Minimal, free and everyone's; Star
   Chart and Expedition Map (rare, 900); Chronograph and Night Drive (epic, 1,200);
@@ -412,7 +421,7 @@ through a feature, so most of it is in how it looks and sounds.
     Kintsugi's gold seam, Star Chart's stars, the Map's contour rings, Chronograph's minute
     track, Aurora's lit top edge, Night Drive's street glow; heading and label type; button
     and chip shapes; the big button; code and command blocks; the bars) laid by one set of
-    rules on the parts every page is made of (`.card`, `.hcard`, `.tcard`, task columns,
+    rules on the parts every page is made of (`.card`, `.tcard`, task columns,
     settings sections, the shop's side panels, chat and QA items, menus and toasts, the
     whiteboard's cards and toolbars: shape and edge only there, so panning rasters
     nothing new), so a page needs nothing of its own to be themed. A card's edge is set
@@ -422,59 +431,75 @@ through a feature, so most of it is in how it looks and sounds.
     (`.tatty`, as the tray app draws him) keep the mode's own colour. Tokens that name the
     accent are resolved where they are used, never in the token blocks (a custom property
     resolves where it is declared, and the mixed accent lives on `body`).
-  - **The Overview is the section page** (`overview`, features.js; drawn on
-    `docs/overview/section-page.html`): one full-window stage in the theme worn, so the
-    workflow is the only thing on it. From the top: the feature's line (id, title, chips,
-    Cancel workflow, Stages, Refresh, Archive), the hero (where the feature is, what is
-    next), the scene across the full width, the **attention strip** above the list, the
-    **section list** (the place the gate card had), and the **dock**, whose pills open the
-    other cards in a drawer over the stage (Documents with the folder, Branch & merge, Last
-    session, Build, Timeline, Usage; each is built with the page and hidden, so the page's
-    selectors still find them, and the one open stays open across redraws; Esc closes it).
-    There is no gate card with a single action any more. Inside a stage the neutrals follow
-    the scene (glass in its colours) and the big button takes the theme's colour. The stage
-    scrolls only when the list grows (a Start panel open). On the Overview the rail is
-    collapsed by default to a strip of the pages' icons, with what waits as a badge
-    (`tt-rail-overview`, apart from the other pages' `tt-rail`). A server without looks.js
-    gets the same page without the scene.
-    - **The section list** has one row per section: Explore, Debug (a row only when it has
-      begun or the feature has a Debug Log), Plan, Task Breakdown, Build, Review, Merge. A
-      row shows its state word (the words table at the top of features.js is the one place
-      the words live); its documents, each with how long ago it changed and, for a plan, a
-      lite brief and a breakdown, the revision; each stale reason with the units "possibly
-      affected"; for a blocked section the reason and a button that starts the section
-      that would supply the input; a Start button per skill in the section's chain (the
-      first not yet finished is primary) and "Next: <skill>" once a skill has finished; the
-      suggested section's mark; a Needed toggle (`POST /api/stages`), disabled with the
-      server's reason for Requirements, Technical Design and Sign-off inside a plan and for
-      a legacy skip; and a running chip with Open session. A **Quick start** button at the
-      top appears only when the server allows the shortcut.
-    - **Going back.** On the Plan row "Revise or start fresh" opens a dialog (revise the
-      plan, or start a fresh plan with the old plan set kept in earlier versions). Review
-      and Merge offer "Go back to Planning" the same way. Build lists the Done units a plan
-      revision may affect, each with Reopen and Accept as it is; answering moves nothing
-      until the next `tt-execute` run. None of this is offered once the merge request is
-      merged.
-    - **The scene.** `sectionModel(f)` builds the journey model from `f.sections` (Plan
-      opened up into the plan's own stages; Debug only once begun): `done`, `doing`, `todo`,
-      `skipped` and `blocked` draw as the scene's done, now, todo and skip states, with a
-      blocked section drawn as todo; `data-stages` and `data-mode` are set from it. Its
-      mode is running while a session is working, decide when something waits on the
-      person, gate at a break, waiting while a session is open but idle, complete once
-      merged. **Minimal only for now:** the scene is always drawn with Minimal, a node
-      click scrolls to its row, and every other worn look draws the page with Minimal. The
-      shop's previews still draw `TattyLooks.sample` with the old model. `web/looks.js`
-      holds the registry, the drawing kit and Minimal (Hairline) built in; each other
-      theme is a module, `look-<id>.js`, loaded only when it is worn or shown in the shop.
-      Everything goes through the DOM, the CSSOM and the Web Animations API (the CSP
-      refuses style attributes), gated on the shop's Motion switch; a scene ticks only
-      while it is on screen and the window is visible.
-    - **The ids** the browser walks rely on: `#journey` (with `data-stages` and
-      `data-mode`), `#attention`, `#sec-<key>` on each section row, `#start-<key>` on its
-      primary Start button, `#needed-<key>` on its toggle, `#plan-revise` and `#plan-fresh`
-      in the dialog, `#unit-reopen-<id>` and `#unit-accept-<id>` in the unit panel,
-      `#gate-continue`, `#gate-skip`, `#gate-stop` (the break), `#decide-waiting` and
-      `#feature-stages`.
+  - **The Overview is the section page** (`overview`, overview.js and overview.css; chosen
+    on the mock-up board `docs/overview/agile/`, concept X1 "Glass inspector"). The sections
+    are independent, so the page draws no line through them: a list of the sections grouped
+    by what can be done with each now, beside a card for the one picked. It is glass over a
+    slow gradient backdrop (the `--glass-*` tokens in theme.css, light and dark; `.ag`
+    redefines the page's neutrals to them, so the shared parts read on the glass). From the
+    top:
+    - **The hero**: the feature's id chip, Merged and live chips (a live one links to its
+      workflow tab), when it last changed, Cancel workflow, Stages, Refresh and Archive; the
+      title in big type with the ticket under it; the drawer pills; and beside it the
+      **progress card** (`#overview-progress`): needed sections done as a big numeral
+      (skipped ones left out), documents made, work units, tasks and the last event.
+    - **The Needs-you banner** (`.ag-needs`) holds the attention strip (`#attention`:
+      decisions, the break, review, the unit gate, Commit, each line tagged with the section
+      it belongs to) and the merge request's line. It glows while it holds something and
+      gives way to a calm line when it is empty; a MutationObserver keeps its count true as
+      the strip redraws. For a merged feature only the calm line shows.
+    - **The list** (`.ag-list`): Quick start (only when the server allows it), the Ticket
+      (the feature's source document), then a row per section under Needs you, Running,
+      Ready to start, In progress, Can't start yet, Done and Not needed. A row shows its
+      glyph, name, state word and document count. A click or the arrow keys pick it. The
+      first pick is what needs the person, else what is running, else the suggested
+      section, else one in progress, else one ready; the pick is kept per feature
+      (`overviewPick`). When Needed changes, the rows glide to their new groups (FLIP,
+      Web Animations, transforms only).
+    - **The card** (`#sections`, one `section.sec-row#sec-<key>` per section, only the
+      picked one shown): the state glyph and word, why, the Suggested mark, the Needed
+      toggle (`POST /api/stages`, disabled with the server's reason for Requirements,
+      Technical Design and Sign-off inside a plan and for a legacy skip), a live line with
+      Open session, what waits on the person, the stale reasons with the units "possibly
+      affected", for a blocked section what it needs and a button that starts the section
+      that supplies it, the plan's stages, the build's units, the section's documents as
+      chips (with revision and a stale flag) and a Start button per skill in its chain (the
+      first not yet finished is primary; "Next: <skill>" once one has finished). **Turn
+      over** flips the card (`overviewFlip`) to what the section **reads** (each document
+      with the section that makes it, or "the feature's source" for the Ticket; flagged
+      stale when its maker is) and what it **makes**. `SECTION_READS` at the top of
+      overview.js is the one table of which section reads which kind of document.
+    - **A document's menu** ("⋯" on every document row or chip): Open, Open in the side
+      panel, Open in the main panel, Copy path, Ask about it in a side chat (the document's
+      text is the chat's context), Start <section>, which reads it (the section's Start
+      panel, opened on the Overview), and for the Ticket, Quick start from it. Take to a
+      feature and Break into user stories are actions on design documents only, so a
+      feature's documents don't offer them.
+    - **The drawers** (Documents with the folder, Branch & merge, Last session, Build,
+      Timeline, Usage) open as a sheet over the page; each is built with the page and
+      hidden, so the page's selectors still find them, and the one open stays open across
+      redraws. Esc closes it.
+    Going back is as before: on Plan, "Revise or start fresh" opens a dialog (revise the
+    plan, or start a fresh plan with the old plan set kept in earlier versions); Review and
+    Merge offer "Go back to Planning" the same way; Build lists the Done units a plan
+    revision may affect, each with Reopen and Accept as it is (nothing moves until the next
+    `tt-execute` run). None of this is offered once the merge request is merged. On the
+    Overview the rail is collapsed by default to a strip of the pages' icons, with what
+    waits as a badge (`tt-rail-overview`, apart from the other pages' `tt-rail`). The
+    motion (the backdrop's drift, the banner's glow, the flip, the glide) is transforms
+    and opacity only and is not gated on reduced motion, like the rest of the app.
+    - **The ids** the browser walks rely on: `#attention`, `#sec-<key>` on each card and
+      `.ag-row[data-key]` on its row, `#start-<key>` on its primary Start button,
+      `#needed-<key>` on its toggle, `#plan-revise` and `#plan-fresh` in the dialog,
+      `#unit-reopen-<id>` and `#unit-accept-<id>` in the unit panel, `#gate-continue`,
+      `#gate-skip`, `#gate-stop` (the break), `#decide-waiting`, `#feature-stages` and
+      `#overview-progress`.
+  The journey scene is drawn only by the shop now: `web/looks.js` holds the registry, the
+  drawing kit and Minimal (Hairline) built in; each other theme is a module,
+  `look-<id>.js`, loaded only when it is shown in the shop. Everything goes through the
+  DOM, the CSSOM and the Web Animations API (the CSP refuses style attributes), gated on
+  the shop's Motion switch; a scene ticks only while it is on screen and the window is
+  visible.
   The shop's **Themes** tab has a big preview of the journey above the shelf; a hand over
   a card puts that theme on the whole app to try, and the shelf's thumbnails stand still
   (only the preview moves), to keep the paint cost down over Remote Desktop.
@@ -664,10 +689,18 @@ folders and Claude Code's own install records; see
 - **The root folder:** Tatty's root (default `~/Tatty`, chosen in Windows' own
   folder dialog) holds `features/<feature>/`. A feature folder may be a junction
   to a folder elsewhere, a vault say.
-- **The Features page** lists the features, from each feature's
-  section state (`feature_summary` / `sections_of`). It has two sections: Live Features
-  (features with a running session, the same test as the card's Live chip) above
-  the other features.
+- **The Features page** is a table of the features (`featureTable`, features.js), in
+  the Overview's glass, from each feature's section state (`feature_summary` /
+  `sections_of`): live features first, then the rest. A row has the name and title, a
+  glyph per section, a meter of needed sections done, what needs the person, a live
+  chip, its document count and when it changed. Filter chips (All, Live, Needs you,
+  Blocked, Stale) and a search box narrow it. Each feature in `/api/features` also
+  carries `recent`, its three newest documents, for the Engineering home.
+- **The Engineering home** (`renderModeHome`, modes.js, with `engineeringBoard` from
+  overview.js) is in the same glass: the task box as the hero, a Needs-you inbox across
+  the features (a row per thing waiting, with a Go link), Running now, and Recently
+  made (the features' newest documents), then the mode's tiles. The other modes'
+  homes are as they were.
 - **A feature's page** reads its documents, the toolbox ledger's events for it,
   and the tables in its Task Status and draft plan.
 - **A document** has a View | Edit toggle above it (`showDoc` in `features.js`),
@@ -2074,9 +2107,12 @@ every picker read the same provider and model state from it.
   and Completed with and without reduced motion. It leaves every task's file as
   it was (it never uses the done column).
   `features-check.py ... --sections` draws the Features page from sample live
-  states (the page's `api()` stood in for) and checks the split into Live
-  Features and the rest, a feature moving when its live state changes, and the
-  layout with many features and in a narrow window.
+  states (the page's `api()` stood in for) and checks the table: live features
+  first, a row's parts, a feature moving when its live state changes, the Live
+  filter, the search and its empty state, and the layout with many features and in
+  a narrow window. `--actions` also picks a row, turns a card over, opens a
+  document's menu and starts the section that reads it; `--stages` reads which
+  group Review's row is in as it is left out and put back.
   `features-check.py ... --tabs` walks only the workflow tabs, drawn from two
   sample sessions (the page's `api()` and `confirm()` stood in for): the tab on
   screen, × asking before it stops a going session and not for an ended one, and

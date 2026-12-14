@@ -431,18 +431,24 @@ async function renderHome(quiet) {
   // data null: the page's frame (title, buttons) with no list yet; the list goes in when it is read
   const drawList = data => {
     const r = data && data.root;
-    const live = data ? data.features.filter(f => f.live) : [], rest = data ? data.features.filter(f => !f.live) : [];
+    const live = data ? data.features.filter(f => f.live) : [];
     const n = data ? data.features.length : 0;
+    const waiting = data ? data.features.filter(f => featureWaits(f).length).length : 0;
     const head = el("div", { class: "fhead" },
-      el("div", { class: "fhead-title" }, el("h2", {}, "Features"),
-        data ? el("p", { class: "fhead-sub dim" }, `${n} feature${n === 1 ? "" : "s"} · ${live.length} live`) : "",
+      el("div", { class: "fhead-title" }, el("h2", { class: "ag-h1" }, "Features"),
+        data ? el("div", { class: "fhead-sub ag-fstats" },
+          el("div", {}, el("b", {}, String(n)), el("small", {}, `feature${n === 1 ? "" : "s"}`)),
+          el("div", {}, el("b", {}, String(live.length)), el("small", {}, "live")),
+          el("div", { class: waiting ? "warn" : "" }, el("b", {}, String(waiting)), el("small", {}, "need you"))) : "",
         data ? el("div", { class: "fhead-root dim small" }, "Root: ", copyable(r.root),
           el("button", { type: "button", class: "primary", title: "Pick another project, or make a new one", onclick: () => { location.hash = "#hub"; } }, "Switch project…")) : ""),
       el("div", { class: "fhead-actions" },
         el("button", { type: "button", class: "primary", onclick: () => newFeatureForm.toggle() }, "New feature…"),
         el("button", { type: "button", onclick: () => renderHome() }, "Refresh")),
       homeNote);
-    if (!data) { put(head, el("div", { class: "fsec-wait", "aria-busy": "true" }, waitNode())); return; }
+    // the page in glass (overview.css), as the feature's Overview is
+    const glass = (...nodes) => put(el("div", { class: "ag ag-feat" }, glassBackdrop(), el("div", { class: "ag-page" }, ...nodes)));
+    if (!data) { glass(head, el("div", { class: "fsec-wait", "aria-busy": "true" }, waitNode())); return; }
     newFeatureForm.next = data.nextId || ""; // the ID New feature… would give
     // Tatty only reads the workflow: without the TT toolbox there's nothing to show of it.
     const missing = data.toolbox ? "" : el("div", { class: "card toolbox-missing" },
@@ -451,15 +457,12 @@ async function renderHome(quiet) {
       el("span", { class: "dim" }, "For development, set TATTY_TOOLBOX to a Tims-AI-Toolbox checkout."));
     const form = newFeatureForm.node();
     if (!data.features.length) {
-      put(missing, head, form, el("div", { class: "card empty-state" },
+      glass(missing, head, form, el("div", { class: "card empty-state" },
         el("p", {}, "No features yet. ", el("strong", {}, "New feature…"), " makes one here and starts it with the workflow."),
         el("p", { class: "dim small" }, "Or make a folder in the features folder yourself.")), archivedSection(data.archived));
       return;
     }
-    put(missing, head, form,
-      featureSection("live", "Live Features", live, "No feature has a workflow running right now."),
-      rest.length ? featureSection("rest", "Other Features", rest) : "",
-      archivedSection(data.archived)); // archive.js
+    glass(missing, head, form, featureTable(data.features), archivedSection(data.archived)); // archive.js
   };
   if (!quiet) drawList(homeData);
   let data;
@@ -603,29 +606,72 @@ function focusAsk(id) {
   setTimeout(() => node.classList.remove("nudge"), 2600);
 }
 
-function featureTile(f) {
-  const building = f.tasks.total > 0 && !buildDone(f);
-  const dots = (f.sections || []).filter(x => !(x.key === "debug" && x.state === "todo")).map(x =>
-    el("span", { class: "sec-dot " + x.state + (x.suggested ? " suggested" : ""), title: (SECTION_LABELS[x.key] || x.key) + ": " + sectionWord(x) }));
-  const next = sectionByKey(f, f.suggested);
-  return el("a", { class: "hcard" + (f.live ? " hcard-live" : ""), href: featureHref(f.name) },
-    el("span", { class: "hcard-stripe", "aria-hidden": "true" }),
-    el("div", { class: "hcard-top" }, el("strong", { class: "hcard-name" }, f.name)),
-    f.title ? el("div", { class: "hcard-title" }, f.title) : "",
-    f.live ? el("div", { class: "hcard-livemark" }, chip(`● Live: ${f.live.name}`, "live")) : "",
-    el("div", { class: "sec-dots" }, dots),
-    next ? el("div", { class: "hcard-sug small dim" }, "Next: " + (SECTION_LABELS[next.key] || next.key)) : "",
-    building ? bar(f.tasks.done, f.tasks.total, `${f.units.done} of ${f.units.total} units · ${f.tasks.done} of ${f.tasks.total} tasks`) : "",
-    el("div", { class: "hcard-foot dim small" }, `${f.docs} document${f.docs === 1 ? "" : "s"} · updated ${ago(f.updated)}`));
+// The Features page's list: a row per feature (live ones first), a glyph per section (overview.js's), what
+// waits on the person, how many of its needed sections are done, its session, documents and age. Filter chips
+// and a search box narrow it; both are kept while the page is redrawn.
+let featureFilter = "all", featureSearch = "";
+const FEATURE_FILTERS = [
+  ["all", "All", () => true],
+  ["live", "Live", f => !!f.live],
+  ["needs", "Needs you", f => featureWaits(f).length > 0],
+  ["blocked", "Waiting on a section", f => (f.sections || []).some(s => s.state === "blocked" && s.supplies)],
+  ["stale", "Out of date", f => (f.sections || []).some(s => (s.stale || []).length)],
+];
+const TABLE_COLS = [["explore", "Ex"], ["debug", "Db"], ["plan", "Pl"], ["breakdown", "Bd"], ["build", "Bu"], ["review", "Rv"], ["merge", "Mg"]];
+
+function featureTable(features) {
+  const ordered = [...features.filter(f => f.live), ...features.filter(f => !f.live)];
+  const chips = el("div", { class: "ag-filters", role: "toolbar", "aria-label": "Show" });
+  const tbody = el("tbody");
+  const search = el("input", { type: "search", class: "ag-search", id: "feature-search", placeholder: "Filter by ID or title", "aria-label": "Filter by ID or title" });
+  search.value = featureSearch;
+  const empty = el("p", { class: "ag-dim ag-fempty", hidden: true }, "No feature matches.");
+  const paint = () => {
+    if (!FEATURE_FILTERS.some(([k]) => k === featureFilter)) featureFilter = "all";
+    chips.replaceChildren(...FEATURE_FILTERS.map(([k, label, test]) => el("button", { type: "button", class: "ag-fchip" + (featureFilter === k ? " on" : ""), "data-filter": k,
+      "aria-pressed": featureFilter === k ? "true" : "false", onclick: () => { featureFilter = k; paint(); } }, label, el("span", {}, String(features.filter(test).length)))));
+    const test = FEATURE_FILTERS.find(([k]) => k === featureFilter)[2];
+    const words = featureSearch.trim().toLowerCase();
+    const shown = ordered.filter(test).filter(f => !words || `${f.name} ${f.title || ""}`.toLowerCase().includes(words));
+    tbody.replaceChildren(...shown.map(featureRow));
+    empty.hidden = !!shown.length;
+  };
+  search.addEventListener("input", () => { featureSearch = search.value; paint(); });
+  paint();
+  return el("section", { class: "ag-ftable", id: "feature-table" },
+    el("div", { class: "ag-fbar" }, chips, el("span", { class: "grow" }), search),
+    el("div", { class: "ag-glass ag-tablewrap" }, el("table", { class: "ag-table" },
+      el("thead", {}, el("tr", {}, el("th", {}, "Feature"), TABLE_COLS.map(([k, a]) => el("th", { class: "ag-gc", title: SECTION_LABELS[k] }, a)),
+        el("th", {}, "Sections"), el("th", {}, "Needs you"), el("th", {}, "Session"), el("th", { class: "ag-num-c" }, "Docs"), el("th", {}, "Updated"))), tbody)),
+    empty);
 }
 
-function featureSection(kind, title, list, emptyText) {
-  const head = el("div", { class: "fsec-head" },
-    kind === "live" ? el("span", { class: "pulse", "aria-hidden": "true" }) : "",
-    el("h3", { id: "fsec-title-" + kind }, title), el("span", { class: "fsec-count" }, String(list.length)));
-  return el("section", { class: "fsec fsec-" + kind, "aria-labelledby": "fsec-title-" + kind }, head,
-    list.length ? el("div", { class: "fsec-grid" }, list.map(featureTile))
-                : el("p", { class: "fsec-empty dim" }, emptyText));
+function featureRow(f) {
+  const needed = (f.sections || []).filter(s => s.state !== "skipped");
+  const done = needed.filter(s => s.state === "done").length;
+  const waits = featureWaits(f).length;
+  const next = sectionByKey(f, f.suggested);
+  const meter = el("span", { class: "ag-meter" }), fill = el("i");
+  fill.style.transform = `scaleX(${needed.length ? done / needed.length : 0})`; // (through the DOM: the CSP refuses inline styles)
+  meter.append(fill);
+  const href = featureHref(f.name);
+  const row = el("tr", { class: "ag-frow" + (f.live ? " live" : ""), "data-name": f.name },
+    el("td", {}, el("a", { class: "ag-fname", href }, el("b", {}, f.name), el("span", {}, f.title || "")),
+      next ? el("div", { class: "ag-fnext" }, "Next: " + (SECTION_LABELS[next.key] || next.key)) : ""),
+    TABLE_COLS.map(([k]) => {
+      const s = sectionByKey(f, k);
+      const none = !s || (k === "debug" && s.state === "todo");
+      return el("td", { class: "ag-gc", title: none ? "" : `${SECTION_LABELS[k]}: ${sectionWord(s)}` },
+        none ? el("span", { class: "ag-g none", "aria-hidden": "true" }, "·") : sectionGlyph(s));
+    }),
+    el("td", {}, el("div", { class: "ag-mini" }, el("b", {}, `${done}/${needed.length}`), meter)),
+    el("td", {}, waits ? el("span", { class: "ag-tag warn" }, `${waits} need${waits === 1 ? "s" : ""} you`) : ""),
+    el("td", {}, f.live ? el("span", { class: "ag-livechip sm", title: f.live.name }, el("i", { class: "ag-pulse" }), f.live.name) : ""),
+    el("td", { class: "ag-dim ag-num-c" }, String(f.docs)),
+    el("td", { class: "ag-dim" }, ago(f.updated)));
+  // the whole row opens the feature (its link is the one keyboard stop)
+  row.addEventListener("click", e => { if (!e.target.closest("a")) location.hash = href; });
+  return row;
 }
 
 // ------------------------------------------------------------- a new feature
@@ -1024,78 +1070,9 @@ function reviewChips(f) {
     r.total ? el("div", { class: "dim small" }, `${r.decided || 0} of ${r.total} suggestions decided`) : "");
 }
 
-// The feature as a journey for looks.js: one node per section of its work (Plan opened up into the plan's
-// own stages, Debug only once it is started or has a log), each one done, now, next (waiting for you at a
-// gate), todo, skip or out, and the mode: running (a session is working), decide (something waits on you),
-// gate (nothing runs until you continue), waiting (a session is open but idle) or complete (merged).
+// The plan's own stages, short, for the Plan card's chips (overview.js).
 const PLAN_SHORT = { "Scope & Constraints": "Scope", "Technical Design": "Tech design" };
 const PLAN_STAGES = ["Requirements", "Scope & Constraints", "Approach", "Technical Design", "Whole plan", "Sign-off"];
-function sectionModel(f) {
-  const sections = f.sections || [];
-  const hasLog = (f.notes || []).some(n => /debug-log\.md$/.test(n.file));
-  const word = s => { s = (s || "").toLowerCase(); return /not selected/.test(s) ? "out" : /skipped|dropped/.test(s) ? "skip" : statusClass(s) === "done" ? "done" : statusClass(s) === "now" ? "now" : "todo"; };
-  const nodes = [], st = [], keys = [];
-  for (const key of SECTION_ORDER) {
-    const s = sections.find(x => x.key === key);
-    if (!s || (key === "debug" && s.state === "todo" && !hasLog)) continue;
-    if (key !== "plan") {
-      nodes.push({ k: key, l: SECTION_LABELS[key], units: key === "build" && f.units && f.units.total ? f.units.total : 0 });
-      st.push(NODE_STATE[s.state] || "todo"); keys.push(key);
-      continue;
-    }
-    const rows = (f.stages || []).filter(r => r.stage !== "Familiarisation");
-    let nowSeen = false;
-    for (const r of rows.length ? rows : PLAN_STAGES.map(stage => ({ stage, status: "" }))) {
-      nodes.push({ k: r.stage, l: PLAN_SHORT[r.stage] || r.stage, plan: true });
-      let w = rows.length ? word(r.status) : "todo";
-      if (w !== "out" && w !== "skip") {
-        if (s.state === "done") w = "done";
-        else if (s.state === "skipped") w = "skip";
-        else if (s.state !== "doing") w = "todo";
-        else if (w === "now" || (w === "todo" && !nowSeen)) { w = nowSeen ? "todo" : "now"; nowSeen = true; }
-      }
-      st.push(w); keys.push("plan");
-    }
-  }
-  let cur = st.indexOf("now");
-  if (cur < 0) cur = keys.indexOf(f.suggested);
-  if (cur < 0) cur = st.indexOf("todo");
-  if (cur < 0) cur = st.length - 1;
-  // a session that is open but idle (or asking) is waiting for the person, not working
-  const working = sections.filter(s => s.running);
-  const going = working.map(s => sessionInfo.get(s.running.tag) || { tag: s.running.tag, status: "running" }).filter(s => LIVE.has(s.status));
-  const busy = going.some(s => MOVING.has(sessionStatus(s, sessionEvents.get(s.tag) || [])[2]));
-  const decide = ((f.decide || {}).open || 0) + ((f.validate || {}).open || 0) > 0 || !!f.unitGate;
-  const mode = featureMerged(f) ? "complete" : decide ? "decide" : f.gate ? "gate" : busy ? "running" : "waiting";
-  if (mode === "gate" && st[cur] === "now") st[cur] = "next";
-  if (mode === "complete") cur = st.length - 1;
-  const name = working.length ? working[0].running.name || "" : "";
-  const waitingValidate = ((f.validate || {}).open || 0) > 0 && !((f.decide || {}).open || 0);
-  return { nodes, st, cur, mode, units: (f.units && f.units.done) || 0, dec: (f.decide && f.decide.open) || 0, what: waitingValidate ? "validate" : "",
-    base: (f.merge && f.merge.base) || "", idle: mode === "waiting" && going.length > 0, session: name.includes(" : ") ? name.slice(0, name.lastIndexOf(" : ")) : name };
-}
-
-function gotoSection(k) {
-  const key = SECTION_ORDER.includes(k) ? k : "plan";
-  const row = document.getElementById("sec-" + key);
-  if (!row) return;
-  row.scrollIntoView({ block: "center", behavior: "smooth" });
-  row.focus({ preventScroll: true });
-}
-
-// The scene across the top of the page. It is always the Minimal look, so a worn look never changes it.
-function sectionScene(f) {
-  if (!window.TattyLooks) return null;
-  let m;
-  try { m = sectionModel(f); } catch (e) { return null; }
-  if (!m.nodes.length) return null;
-  const card = TattyLooks.journey(m, { key: f.name, look: "minimal", onNode: gotoSection });
-  card.id = "journey";
-  // what it shows, in words, for the walks (features-check.py): Label:state|... and the mode
-  card.dataset.stages = m.nodes.map((n, i) => `${n.l}:${m.st[i]}`).join("|");
-  card.dataset.mode = m.mode;
-  return card;
-}
 
 // ------------------------------------------------------------- starting the next step
 // Start… opens a panel: the project the new session runs in, the command, the
@@ -1424,15 +1401,10 @@ function unitPanel(f) {
   return box;
 }
 
-// The documents, flags, reasons and unit answers of one section's row.
+// The flags, reasons and unit answers of one section's card (its documents are the card's chips, overview.js).
 function sectionBody(f, s, open) {
   const run = s.running;
   const body = el("div", { class: "sec-body" });
-  for (const d of s.docs || []) {
-    const rev = d.revision == null ? "" : d.doc === "Task Breakdown" ? ` · plan read: revision ${d.revision}` : ` · revision ${d.revision}`;
-    body.append(el("div", { class: "sec-doc" }, el("a", { href: featureHref(f.name, d.file) }, d.doc), el("small", { class: "dim" }, ` · ${ago(d.updated)}${rev}`)));
-  }
-  if (!(s.docs || []).length && s.state !== "blocked") body.append(el("div", { class: "sec-none dim" }, "Nothing produced yet"));
   for (const st of s.stale || []) {
     body.append(el("div", { class: "sec-flag" }, "⚠ " + st.reason, (st.units || []).length ? " possibly affected: " + st.units.join(", ") : ""));
   }
@@ -1514,38 +1486,11 @@ function neededBox(f, s) {
   if (locked) needed.title = s.why || (prow && prow.why) || "This section can't be left out.";
   needed.addEventListener("change", async () => {
     needed.disabled = true;
+    if (typeof noteRowPositions === "function") noteRowPositions(f.name); // overview.js
     try { await api("/api/stages", { name: f.name, stage: s.key, on: needed.checked }); featureCache.delete(f.name); route(); }
     catch (e) { alert(e.message || e); needed.checked = !needed.checked; needed.disabled = false; }
   });
   return el("label", { class: "sec-needed" }, needed, " Needed");
-}
-
-function sectionRow(f, s) {
-  const slot = el("div", { class: "sec-slot" });
-  const clear = () => slot.replaceChildren();
-  const open = (key, o) => slot.replaceChildren(startPanel(f, key, clear, o));
-  const row = el("section", { class: "sec-row " + s.state, id: "sec-" + s.key, tabindex: "-1" });
-  const head = el("div", { class: "sec-head" }, el("span", { class: "sec-name" }, s.label || SECTION_LABELS[s.key]),
-    el("span", { class: "sec-state" }, sectionWord(s)), s.suggested ? el("span", { class: "sec-mark" }, "Suggested next") : "");
-  const acts = sectionButtons(f, s, slot, clear, open);
-  acts.append(neededBox(f, s));
-  row.append(head, sectionBody(f, s, open), acts, slot);
-  return row;
-}
-
-function sectionList(f) {
-  const list = el("section", { class: "sec-list", id: "sections" });
-  if ((f.sections || []).some(s => s.quickOk)) {
-    const slot = el("div", { class: "sec-slot" });
-    const q = el("button", { type: "button", id: "quick-start", title: "For a small change" }, "Quick start");
-    q.addEventListener("click", () => slot.replaceChildren(startPanel(f, "quick", () => slot.replaceChildren())));
-    list.append(el("div", { class: "sec-top" }, el("span", { class: "dim small" }, "for a small change "), q), slot);
-  }
-  for (const key of SECTION_ORDER) {
-    const s = sectionByKey(f, key);
-    if (s) list.append(sectionRow(f, s));
-  }
-  return list;
 }
 
 // ------------------------------------------------------------- a started session, live
@@ -2028,31 +1973,27 @@ function mergeCard(f) {
   return card;
 }
 
-// ------------------------------------------------------------- the Overview as a stage
-// The feature's Overview is one scene in the theme the app wears, filling the window (proposed on
-// docs/overview/section-page.html): a top line (whose feature, its chips, the page's few actions), the
-// hero (where it is, what is next), the journey across the full width, the gate (the one place to
-// act: what "Where it stands" held, the live sessions in a line each), and a dock whose pills open
-// the other cards in a drawer over the stage. Every drawer's card is built with the page (hidden
-// until asked for), so nothing is lost and the page's selectors still find them.
+// ------------------------------------------------------------- what waits on the person
+// The Overview itself is in overview.js.
 let sectionAsk = null; // set by the break's answer: { name }, so the strip asks which section starts next
 
-// What wants the person now, above the section list: open decisions or checks, the review's suggestions, the
+// What wants the person now, in the Overview's Needs-you banner: open decisions or checks, the review's suggestions, the
 // break, a validated unit, files to commit, and the choice of section after a break. "" when there is nothing.
 function attentionStrip(f) {
   const lines = [];
-  const line = (...kids) => lines.push(el("div", { class: "sec-attn-line" }, ...kids));
+  // label: the section the line is about, drawn as a tag before it (overview.css) and not part of its text
+  const line = (label, ...kids) => lines.push(el("div", { class: "sec-attn-line", "data-label": label }, ...kids));
   const w = waitingOn(f);
   if (w) {
     const kinds = ((f.decide || {}).kinds || []).map(k => k + "s").join(", ");
     const said = w.page === "validate" ? `${w.n} ${w.n === 1 ? "check waits" : "checks wait"} for your result.`
       : `${w.n} ${w.n === 1 ? "question waits" : "questions wait"} for your decision${kinds ? ` (${kinds})` : ""}.`;
-    line(el("span", {}, said), " ", el("a", { id: "decide-waiting", href: w.href }, `${w.label} (${w.n})`));
+    line(w.page === "validate" ? "Build" : "Plan", el("span", {}, said), " ", el("a", { id: "decide-waiting", href: w.href }, `${w.label} (${w.n})`));
   }
   const r = f.review || {};
   if (r.phase === "decide" && r.total > r.decided) {
     const n = r.total - r.decided;
-    line(el("span", {}, `${n} ${n === 1 ? "suggestion is" : "suggestions are"} waiting for your decision. `), el("a", { href: featureReviewHref(f.name) }, "Review suggestions"));
+    line("Review", el("span", {}, `${n} ${n === 1 ? "suggestion is" : "suggestions are"} waiting for your decision. `), el("a", { href: featureReviewHref(f.name) }, "Review suggestions"));
   }
   if (f.gate && !f.gate.answer) {
     const go = el("button", { type: "button", id: "gate-continue", class: "primary gate-pulse" }, "Continue");
@@ -2060,112 +2001,26 @@ function attentionStrip(f) {
     const stop = el("button", { type: "button", id: "gate-stop" }, "Stop here");
     skip.disabled = !f.gate.skippable;
     for (const [b, choice] of [[go, "continue"], [skip, "skip"], [stop, "stop"]]) b.addEventListener("click", () => gateAnswer(f, choice, [go, skip, stop]));
-    line(el("span", {}, `Next: ${f.gate.label}.`), " ", go, skip, stop,
+    line(PLAN_STAGES.includes(f.gate.label) ? "Plan" : "Break", el("span", {}, `Next: ${f.gate.label}.`), " ", go, skip, stop,
       !f.gate.skippable && f.gate.why ? el("span", { class: "dim small gate-why", id: "gate-why" }, f.gate.why) : "");
   }
   const unit = unitGateCard(f); // unitgate.js
-  if (unit) lines.push(unit);
+  if (unit) { unit.dataset.label = "Build"; lines.push(unit); }
   const commit = commitCard(f); // commit.js (an empty slot until its own look finds uncommitted files)
-  if (commit) lines.push(commit);
+  if (commit) { commit.dataset.label = "Commit"; lines.push(commit); }
   if (sectionAsk && sectionAsk.name === f.name) {
     const row = el("div", { class: "sec-attn-line", id: "section-ask" }, el("span", {}, "Which section should start next?"));
     for (const s of f.sections || []) {
       if (!s.canStart) continue;
       row.append(" ", el("button", { type: "button", class: s.suggested ? "primary" : "", onclick: () => {
         sectionAsk = null;
-        const b = document.getElementById("start-" + s.key);
-        if (b) b.click();
+        startFromOverview(s.key); // overview.js: the section's card, then its Start panel
       } }, `Start ${s.label || SECTION_LABELS[s.key] || s.key}`));
     }
     lines.push(row);
   }
   return lines.length ? el("section", { id: "attention", class: "sec-attn" }, lines) : "";
 }
-let stageDrawer = null; // the drawer open, kept across the redraws a feature's changes cause
-
-function overview(f) {
-  const sessions = (f.sessions || []).map(s => sessionInfo.get(s.tag) || s);
-  const going = sessions.filter(s => LIVE.has(s.status));
-  statusViews.clear();
-  const gate = el("section", { class: "card sv-gate" },
-    f.toolbox ? "" : el("p", { class: "st missing" }, "Tatty can't find the TT toolbox, so it can't say where this feature stands."),
-    attentionStrip(f),
-    sectionList(f),
-    typeof mrGateButton === "function" ? mrGateButton(f) : ""); // mr.js: the way to the Merge request page
-  // the drawers: today's cards, one click away
-  const last = !going.length && sessions[0];
-  const shown = going[0] || last;
-  usageViews.clear();
-  let usage = "";
-  if (shown) { const w = usageWidget(shown.usage); usageViews.set(shown.tag, { tag: shown.tag, update: w.update }); usage = w.node; }
-  const docItems = [...f.docList.map(d => el("a", { class: "fnav-item", href: featureHref(f.name, d.file) }, el("span", {}, d.doc), el("span", { class: "dim small" }, ago(d.updated)))),
-    ...f.notes.map(n => el("a", { class: "fnav-item", href: featureHref(f.name, n.file) }, el("span", {}, n.name), el("span", { class: "dim small" }, n.group)))];
-  const panes = [
-    ["docs", `Documents · ${f.docList.length}`, el("div", {}, el("div", { class: "dim small sv-folder" }, copyable(f.folder)), docItems.length ? docItems : el("p", { class: "dim" }, "None yet."))],
-    ["merge", "Branch & merge", mergeCard(f)],
-    ["session", "Last session", last && last.status === "ended" ? el("details", { class: "card ended-session", open: true },
-      el("summary", {}, `Last session: ${last.name}, ended`), sessionPanel(f, last, () => {}, true)) : ""],
-    ["build", f.units && f.units.total ? `Build · ${f.units.done}/${f.units.total}` : "Build", f.unitList.length ? el("section", { class: "card" }, el("h4", {}, "Build"),
-      bar(f.tasks.done, f.tasks.total, `${f.units.done} of ${f.units.total} work units done · ${f.tasks.done} of ${f.tasks.total} tasks implemented or done`),
-      el("table", { class: "units" }, el("tbody", {}, f.unitList.map(u => el("tr", {},
-        el("td", { class: "mono" }, u.id), el("td", {}, u.outcome), el("td", {}, chip(u.status || "—", statusClass(u.status)))))))) : ""],
-    ["timeline", "Timeline", f.events.length ? el("section", { class: "card" }, el("h4", {}, "Timeline"),
-      el("ul", { class: "timeline" }, f.events.map(e => el("li", {},
-        el("span", { class: "dim small mono" }, e.ts ? new Date(e.ts).toLocaleString() : ""),
-        el("span", {}, (e.qualifier ? e.qualifier + " " : "") + (EVENTS[e.event] || e.event)),
-        e.approx ? el("span", { class: "dim small", title: "Recorded when Tatty noticed it, not when it happened" }, " (noticed)") : "")))) : ""],
-    ["usage", "Usage", usage],
-  ].filter(([, , node]) => node);
-  if (stageDrawer && !panes.some(([k]) => k === stageDrawer)) stageDrawer = null;
-  const title = el("h3", {});
-  const body = el("div", { class: "sv-drawer-body" }, panes.map(([k, , node]) => el("div", { class: "sv-pane", "data-k": k, hidden: true }, node)));
-  const drawer = el("aside", { class: "sv-drawer", hidden: true, "aria-label": "Details" },
-    el("div", { class: "sv-drawer-head" }, title, el("button", { type: "button", title: "Close (Esc)", onclick: () => openPane(null) }, "×")), body);
-  const pills = panes.map(([k, label]) => el("button", { type: "button", "data-k": k,
-    class: k === "merge" && sectionState(f, "review") === "done" && !["opened", "merged"].includes((f.merge || {}).state) ? "merge-pulse" : "",
-    onclick: () => openPane(stageDrawer === k ? null : k) }, label));
-  function openPane(k) {
-    stageDrawer = k;
-    drawer.hidden = !k;
-    for (const p of body.children) p.hidden = p.dataset.k !== k;
-    for (const b of pills) b.classList.toggle("open", b.dataset.k === k);
-    if (k) title.textContent = panes.find(p => p[0] === k)[1];
-  }
-  // the top line: whose feature, what can be read of it, the page's actions
-  const head = el("div", { class: "ov-head sv-top" },
-    el("h2", {}, f.name, f.title ? el("span", { class: "ov-title" }, f.title) : ""),
-    featureMerged(f) ? chip("Merged", "done") : "",
-    el("span", { class: "dim small sv-when" }, "updated " + ago(f.updated)),
-    el("span", { class: "ov-acts" },
-      f.task || going.length ? el("button", { type: "button", id: "feature-cancel",
-        title: f.task ? `Stop its sessions and undo the start of ${f.task.id}` : "Stop its sessions", onclick: async () => {
-          const r = await cancelWorkflow(f.name, cancelWorkflowText(f.name, f.task, f.ticketOnly, going.length > 0));
-          if (r) { if (r.folder === "removed") location.hash = "#home"; else route(); }
-        } }, "Cancel workflow") : "",
-      stagesButton(f), // stages.js
-      el("button", { type: "button", onclick: () => route() }, "Refresh"),
-      archiveCombo(f))); // archive.js
-  const stage = sectionScene(f);
-  const dock = pills.length ? el("div", { class: "sv-dock" }, pills) : "";
-  let root;
-  if (stage) {
-    const fx = stage.querySelector(".fx");
-    stage.insertBefore(head, stage.firstChild);
-    stage.insertBefore(el("div", { class: "sv-gate-wrap" }, gate), fx);
-    if (dock) stage.insertBefore(dock, fx);
-    root = el("div", { class: "overview sv" }, stage, drawer);
-  } else {
-    root = el("div", { class: "overview" }, head, gate, dock, drawer);
-  }
-  if (stageDrawer) openPane(stageDrawer);
-  return root;
-}
-document.addEventListener("keydown", e => {
-  if (e.key !== "Escape" || !stageDrawer) return;
-  const close = document.querySelector(".overview.sv .sv-drawer-head button");
-  if (close) close.click();
-});
-
 // A document is read in View (a viewer made for its kind, views.js; the plain
 // markdown for a kind without one) or changed in Edit (its markdown, saved back to
 // the file). It opens in View; the choice is kept for the session.

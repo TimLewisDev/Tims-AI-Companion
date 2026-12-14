@@ -89,7 +89,7 @@ STATIC = {"index.html": "text/html", "app.js": "text/javascript", "modes.js": "t
           "diagram.js": "text/javascript", "diagram-layout.js": "text/javascript", "diagram.css": "text/css",
           "ids.js": "text/javascript", "split.js": "text/javascript", "split.css": "text/css",
           "chat.js": "text/javascript", "chat.css": "text/css", "archive.js": "text/javascript", "archive.css": "text/css",
-          "intake.js": "text/javascript", "intake.css": "text/css",
+          "intake.js": "text/javascript", "intake.css": "text/css", "overview.js": "text/javascript", "overview.css": "text/css",
           "review.js": "text/javascript", "commit.js": "text/javascript", "mr.js": "text/javascript", "mr.css": "text/css", "mrs.js": "text/javascript", "mrs.css": "text/css", "spinner.js": "text/javascript", "spinner.css": "text/css", "pool.js": "text/javascript", "pool.css": "text/css", "unitgate.js": "text/javascript", "commit.css": "text/css",
           "review-page.js": "text/javascript", "review-page.css": "text/css", "decide-page.js": "text/javascript", "validate-page.js": "text/javascript",
           "diff.js": "text/javascript", "diff.css": "text/css", "stages.js": "text/javascript",
@@ -3299,6 +3299,8 @@ def feature_summary(state, folder, detail=False, chains=None):
     merge = merge_view(folder.name)
     out = {"name": folder.name, "title": feature_title(folder.name, folder), "folder": folder.as_posix(), "updated": max(stamps),
            "docs": len(docs), "units": {"done": sum(u["status"] == "Done" for u in units), "total": len(units)},
+           # the newest few documents, for the Engineering home's "Recently made"
+           "recent": [{"doc": d["doc"], "file": d["file"], "updated": d["updated"]} for d in sorted(docs, key=lambda d: -d["updated"])[:3]],
            "tasks": tasks, "merge": {**merge, "skill": merge_skill_get(), "mr": mr_counts(folder)}, "review": review, "decide": decide_view(state, folder), "validate": decide_view(state, folder, "validate"),
            "live": next(({"name": x["name"], "status": x["status"], "tag": x["tag"]} for x in sessions_of(state, folder)
                          if x["status"] in ("starting", "running", "lost")), None)}
@@ -3379,6 +3381,24 @@ def shop_catalogue():
             "themes": [t for t in keep("themes", ("id",)) if t["id"] not in taken]}
 
 
+# Themes are switched off for now: the app wears Minimal, the shop sells none and none can be worn.
+# The wallet keeps the themes owned and the one chosen, so switching them back on gives both back.
+# TATTY_THEMES=on turns them on (the tests do, to keep the shop's themes checked).
+THEMES_ON = os.environ.get("TATTY_THEMES", "") == "on"
+THEMES_OFF_TEXT = "Themes are off for now."
+
+
+def shown_catalogue(cat=None):
+    """The catalogue the page is shown: shop.json's, without the themes while they are off."""
+    cat = cat or shop_catalogue()
+    return cat if THEMES_ON else {**cat, "themes": []}
+
+
+def worn_theme(w):
+    """The theme the app wears: the wallet's choice, or Minimal while themes are off."""
+    return w["theme"] if THEMES_ON else "minimal"
+
+
 def free_themes(cat):
     """The themes everyone owns (price 0); the first is the one worn when none is chosen."""
     return [t["id"] for t in cat["themes"] if not t.get("price")] or ["minimal"]
@@ -3429,8 +3449,8 @@ def wallet_view(w=None):
     """What the page is told: the balance, what is owned and worn, the last few transactions, and which
     project the wallet is (None where there is none: the Hub window)."""
     w = w or wallet_load()
-    return {"coins": w["coins"], "owned": w["owned"], "avatar": w["avatar"], "outfit": w["outfit"], "theme": w["theme"],
-            "log": w["log"][-10:], "project": project_status()}
+    return {"coins": w["coins"], "owned": w["owned"], "avatar": w["avatar"], "outfit": w["outfit"], "theme": worn_theme(w),
+            "themesOn": THEMES_ON, "log": w["log"][-10:], "project": project_status()}
 
 
 def wallet_glance():
@@ -3438,7 +3458,7 @@ def wallet_glance():
     theme the app wears, so every window, and each tray app's Tatty, catches up on a change made in another."""
     w = wallet_load()
     return {"coins": w["coins"], "look": w["avatar"] + "|" + ",".join(f"{k}={v}" for k, v in sorted(w["outfit"].items())),
-            "theme": w["theme"]}
+            "theme": worn_theme(w), "themesOn": THEMES_ON}
 
 
 def wallet_log(w, amount, reason):
@@ -3565,6 +3585,8 @@ def shop_act(state, b):
     things = {**themes, **items, **avatars}
     slots = {x["id"] for x in cat["slots"]}
     slot = str(b.get("slot", ""))
+    if not THEMES_ON and (action == "theme" or (action == "buy" and iid in themes)):
+        return 409, {"error": THEMES_OFF_TEXT}
 
     def change(w):
         if action == "buy":
@@ -15476,7 +15498,7 @@ class Handler(BaseHTTPRequestHandler):
         if path == "/api/hub":
             return self.send(200, hub_view(st))
         if path == "/api/wallet":
-            return self.send(200, {**wallet_view(), "catalogue": shop_catalogue()})
+            return self.send(200, {**wallet_view(), "catalogue": shown_catalogue()})
         if path == "/api/events":
             since = int(q.get("since", ["0"])[0] or 0)
             with st.cond:
@@ -15534,7 +15556,7 @@ class Handler(BaseHTTPRequestHandler):
             return self.send(200, root_info())
         if path == "/api/settings":
             return self.send(200, {**load_settings(), "unresolvedModels": unresolved_models(load_settings()),
-                                   "version": plugin_version(), "update": update_view(st)})
+                                   "version": plugin_version(), "update": update_view(st), "themesOn": THEMES_ON})
         if path == "/api/section-skills":
             return self.send(200, section_skills_view(q.get("project", [""])[0]))
         if path == "/api/llms":

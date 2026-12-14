@@ -112,6 +112,8 @@ EOS
 # whichever are installed on this machine. installed_modes() itself is checked
 # against real pointer folders further down.
 export TATTY_MODES=engineering,design
+# themes are off in Tatty for now; the servers here have them on, so the shop's theme checks still run
+export TATTY_THEMES=on
 # Settings' debug coins, with a password of the tests' own (server.py keeps only a hash of the real one).
 export TATTY_DEBUG_KEY=1c8bfe8f801d79745c4631d09fff36c82aa37fc4cce4fc946683d7b336b63032
 # (the server holds its log open until it has shut down: try again a few times rather than leave the folder behind)
@@ -323,6 +325,8 @@ hasnt "the greeting is the banner alone, with no table of where things stand" "$
 [ "$(code "$U/")" = 200 ] && ok "page served" || bad "page served"
 [ "$(code "$U/static/../server.py")" = 404 ] && ok "only the page's files" || bad "only the page's files"
 [ "$(code "$U/static/features.js")" = 200 ] && ok "features.js served" || bad "features.js served"
+[ "$(code "$U/static/overview.js")" = 200 ] && ok "overview.js served" || bad "overview.js served"
+[ "$(code "$U/static/overview.css")" = 200 ] && ok "overview.css served" || bad "overview.css served"
 [ "$(code "$U/static/modes.js")" = 200 ] && ok "modes.js served" || bad "modes.js served"
 [ "$(code "$U/static/tasktype.js")" = 200 ] && ok "tasktype.js served" || bad "tasktype.js served"
 [ "$(code "$U/static/split.js")" = 200 ] && ok "split.js served" || bad "split.js served"
@@ -994,6 +998,8 @@ pick "$T/j" "'\n'.join(f['name'] + ' ' + ' '.join(x['key'] + '=' + x['state'] fo
 [ "$(fsec Lite plan) $(fsec Lite breakdown) $(fsec Lite build)" = "done done todo" ] && ok "Lite: the brief is its plan and breakdown, the build not begun" || bad "Lite: the brief is its plan and breakdown, the build not begun" "$(cat "$T/f")"
 pick "$T/j" "[f for f in d['features'] if f['name'] == 'Demo'][0]['tasks']" >"$T/f"
 has "Demo's task counts" "$T/f" "{'done': 3, 'total': 4}"
+pick "$T/j" "(lambda r: (0 < len(r) <= 3, all(set(x) == {'doc', 'file', 'updated'} for x in r), [x['updated'] for x in r] == sorted((x['updated'] for x in r), reverse=True), r[0]['doc'] if r else ''))([f for f in d['features'] if f['name'] == 'Demo'][0]['recent'])" >"$T/f"
+has "each feature names its newest documents, newest first, for the Engineering home" "$T/f" "(True, True, True, '"
 get "/api/feature?name=Demo" >"$T/j"
 [ "$(pick "$T/j" "sorted(set(d) & {'phase', 'route', 'stage', 'text', 'next', 'rows', 'action', 'liteFirst'})")" = "[]" ] && ok "a feature's data has none of the retired fields" || bad "a feature's data has none of the retired fields" "$(head -c 300 "$T/j")"
 [ "$(pick "$T/j" "('sections' in d, 'suggested' in d, 'route' in (d['profile'] or {}))")" = "(True, True, False)" ] && ok "it has sections and the suggested one, and its profile has no route" || bad "it has sections and the suggested one, and its profile has no route"
@@ -3051,6 +3057,33 @@ get /api/events >"$T/ev"
 [ "$(shopto '{"action":"theme","id":"minimal"}')" = 200 ] && [ "$(pick "$T/shop" "d['theme']")" = minimal ] &&
 	ok "Minimal can always be put back on" || bad "Minimal can always be put back on" "$(cat "$T/shop")"
 shop '{"action":"theme","id":"chart"}' >/dev/null
+# Themes off (Tatty's default for now, TATTY_THEMES unset): the same wallet, read by a server without them.
+TATTY_THEMES= $PY - "$TATTY_HOME" "$root/plugins/tatty/app" <<'PYEOF' >"$T/off" 2>&1
+import json, os, sys, types
+os.environ["TATTY_HOME"], here = sys.argv[1], sys.argv[2]
+sys.argv = ["server.py"]
+sys.path.insert(0, here)
+import importlib.util
+spec = importlib.util.spec_from_file_location("srv", os.path.join(here, "server.py"))
+srv = importlib.util.module_from_spec(spec)
+spec.loader.exec_module(srv)
+st = types.SimpleNamespace(emit=lambda t, **d: d)
+view = srv.wallet_view()
+worn = srv.shop_act(st, {"action": "theme", "id": "minimal"})
+buy = srv.shop_act(st, {"action": "buy", "id": "map"})
+kept = json.load(open(srv.wallet_path(), encoding="utf-8"))
+print(json.dumps({"on": srv.THEMES_ON, "theme": view["theme"], "themesOn": view["themesOn"],
+                  "glance": srv.wallet_glance()["theme"], "shown": srv.shown_catalogue()["themes"],
+                  "worn": worn[0], "buy": buy[0], "said": buy[1].get("error"),
+                  "kept": [kept["theme"], "chart" in kept["owned"], "map" in kept["owned"]]}))
+PYEOF
+[ "$(pick "$T/off" "d['on'] is False and d['theme'] == 'minimal' and d['themesOn'] is False and d['glance'] == 'minimal'")" = True ] &&
+	ok "themes off: the app wears Minimal whatever the wallet chose" || bad "themes off: the app wears Minimal whatever the wallet chose" "$(head -c 400 "$T/off")"
+[ "$(pick "$T/off" "d['shown'] == []")" = True ] && ok "and the shop shows no themes" || bad "and the shop shows no themes" "$(head -c 400 "$T/off")"
+[ "$(pick "$T/off" "d['worn'] == 409 and d['buy'] == 409 and d['said'] == 'Themes are off for now.'")" = True ] &&
+	ok "and none can be worn or bought" || bad "and none can be worn or bought" "$(head -c 400 "$T/off")"
+[ "$(pick "$T/off" "d['kept'] == ['chart', True, False]")" = True ] &&
+	ok "while the wallet keeps the theme owned and chosen, for when they are back" || bad "while the wallet keeps the theme owned and chosen" "$(head -c 400 "$T/off")"
 # ... and unlocks can be taken away again, to be bought again: but only with the password, never a free one.
 dbl() { curl -s -o "$T/dbl" -w '%{http_code}' -H "X-TT-Token: $K" -H 'Content-Type: application/json' -d "$1" "$U/api/debug/lock"; }
 [ "$(dbl '{"password":"nope","id":"party"}')" = 403 ] && ok "debug lock: a wrong password is refused" || bad "debug lock: a wrong password is refused"

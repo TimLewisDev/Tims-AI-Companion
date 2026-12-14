@@ -1,8 +1,8 @@
 #!/usr/bin/env python3
 """features-check.py: walk Tatty's Features pages in a headless
 Chromium browser (or a companion's WebView2, with `attach <port>`) the way a
-person would: the home page's feature cards, one feature's overview (journey,
-documents, work units, timeline), a document, a [[wikilink]] inside it, Back,
+person would: the Features page's table, one feature's overview (its sections
+grouped, the card shown, documents, work units, timeline), a document, a [[wikilink]] inside it, Back,
 the production mode's Jira board (from a sample board) and task boards
 (check_tasks), and the design mode's User Stories board (check_stories). Uses
 page-check.py's DevTools client. Standard library only.
@@ -16,7 +16,7 @@ changes a step's model and puts it back, so run it on a server with a throwaway 
 started): a Start button per section, Quick start, Revise or start fresh, the units a plan revision may affect with Reopen
 and Accept, a running section, going back from Review and Merge, and the attention strip (Decisions Needed, the break's
 Continue, Skip and Stop and the section choice that follows, the unit gate, Commit);
---sections only the Features page's Live Features and other features sections, from sample live states (the page's api() stood in for: nothing is started);
+--sections only the Features page's table, from sample live states (the page's api() stood in for: nothing is started);
 --split only the documents split beside a workflow tab: it starts two sessions (no terminal opens), uses real mouse input and
 writes nothing to the features, so a throwaway home is still best;
 --chats only the chats: side chats from selected text and from a code block in a workflow's reply, the "+" on
@@ -291,14 +291,13 @@ def check_ids(p, feature="Draft"):
 
 
 def check_sections(p):
-    """The Features page's two sections, drawn from the real feature list with
-    sample live states (the page's api() is stood in for; nothing is started):
-    which features sit under Live Features and under the rest, a feature moving
-    when its live state changes, the card's parts, the header buttons, and no
-    sideways overflow with many features or in a narrow window."""
+    """The Features page's table, drawn from the real feature list with sample live states (the page's api() is
+    stood in for; nothing is started): live features first, a feature moving to the top when its live state changes,
+    a row's parts (its glyph per section, sections done, session, documents), the filter chips (Live, and back to
+    All), the search box, the header buttons, and no sideways overflow of the page with many features or in a
+    narrow window (the table scrolls in its own box)."""
     res = {}
-    cards = """[...document.querySelectorAll('#page-home .hcard')]"""
-    names = lambda sel: f"[...document.querySelectorAll('#page-home {sel} .hcard strong')].map(s => s.textContent)"
+    rows = "[...document.querySelectorAll('#page-home .ag-frow')].map(r => r.dataset.name)"
     try:
         p.js("""(() => {
           window.__real = { api };
@@ -308,7 +307,7 @@ def check_sections(p):
             const d = await window.__real.api(path, body);
             if (path !== '/api/features') return d;
             window.__names = d.features.map(f => f.name);
-            if (!window.__liveNames) window.__liveNames = window.__names.slice(0, 1);
+            if (!window.__liveNames) window.__liveNames = window.__names.slice(-1);
             let list = d.features;
             if (window.__copies) {
               list = [];
@@ -317,30 +316,27 @@ def check_sections(p):
             }
             return { ...d, features: list.map(f => ({ ...f, live: (window.__liveAll || window.__liveNames.includes(f.name)) ? { name: f.name + ' : Build', status: 'running', tag: 's-' + f.name } : null })) };
           };
+          featureFilter = 'all'; featureSearch = '';
           location.hash = '#home'; renderHome(); return 1; })()""")
-        wait(p, "!!document.querySelector('#page-home .fsec')")
-        res["demoLive"] = p.js(f"""({{ live: {names('.fsec-live')}, rest: {names('.fsec-rest')},
-            both: {names('.fsec-live')}.some(n => {names('.fsec-rest')}.includes(n)),
-            liveFirst: !!(document.querySelector('.fsec-live').compareDocumentPosition(document.querySelector('.fsec-rest')) & Node.DOCUMENT_POSITION_FOLLOWING),
-            headings: [...document.querySelectorAll('#page-home .fsec-head h3')].map(h => h.textContent) }})""")
-        res["cardParts"] = p.js(f"""{cards}.map(c => {{
-            const t = s => (c.querySelector(s) || {{}}).textContent || '';
-            return {{ name: t('strong.hcard-name'), live: t('.chip.live'), dots: [...c.querySelectorAll('.sec-dots .sec-dot')].map(d => d.title),
-                      suggested: t('.hcard-sug'), bar: !!c.querySelector('.bar'), barLabel: (c.querySelector('.bar') || {{}}).textContent || '',
-                      foot: t('.hcard-foot') }}; }})""")
-        p.js("window.__liveNames = []; renderHome(true); 1")
-        wait(p, "document.querySelectorAll('#page-home .fsec-live .hcard').length === 0 && !!document.querySelector('#page-home .fsec-live .fsec-empty')")
-        res["noneLive"] = p.js(f"""({{ liveCards: document.querySelectorAll('#page-home .fsec-live .hcard').length,
-            empty: document.querySelector('#page-home .fsec-live .fsec-empty').textContent,
-            rest: {names('.fsec-rest')}.length, all: {cards}.length }})""")
-        p.js("window.__liveAll = true; renderHome(true); 1")
-        wait(p, "document.querySelectorAll('#page-home .fsec-rest').length === 0 && document.querySelectorAll('#page-home .fsec-live .hcard').length > 0")
-        res["allLive"] = {"rest": p.js("document.querySelectorAll('#page-home .fsec-rest').length")}
-        p.js("window.__liveAll = false; window.__liveNames = [window.__names[0]]; renderHome(true); 1")
-        wait(p, "document.querySelectorAll('#page-home .fsec-rest').length > 0")
+        wait(p, "!!window.__names && !!document.querySelector('#page-home #feature-table .ag-frow.live')")
+        res["liveFirst"] = p.js(f"""({{ rows: {rows}, live: [...document.querySelectorAll('#page-home .ag-frow.live')].map(r => r.dataset.name),
+            listedLast: window.__names[window.__names.length - 1] }})""")
+        res["rowParts"] = p.js("""[...document.querySelectorAll('#page-home .ag-frow')].slice(0, 2).map(r => ({
+            name: r.querySelector('.ag-fname b').textContent, title: r.querySelector('.ag-fname span').textContent,
+            glyphs: [...r.querySelectorAll('td.ag-gc')].map(td => td.title || '·'), done: r.querySelector('.ag-mini b').textContent,
+            session: (r.querySelector('.ag-livechip') || {}).textContent || '', docs: r.children[r.children.length - 2].textContent,
+            href: r.querySelector('a.ag-fname').getAttribute('href') }))""")
         p.js("window.__liveNames = [window.__names[1]]; renderHome(true); 1")
-        wait(p, f"{names('.fsec-live')}.includes(window.__names[1])")
-        res["move"] = p.js(f"({{ live: {names('.fsec-live')}, rest: {names('.fsec-rest')} }})")
+        wait(p, f"{rows}[0] === window.__names[1]")
+        res["move"] = p.js(f"({{ first: {rows}[0], second: window.__names[1] }})")
+        p.js("document.querySelector('#page-home .ag-fchip[data-filter=\"live\"]').click(); 1")
+        res["liveFilter"] = p.js(f"({{ rows: {rows}, on: document.querySelector('#page-home .ag-fchip.on').dataset.filter }})")
+        p.js("document.querySelector('#page-home .ag-fchip[data-filter=\"all\"]').click(); 1")
+        p.js("(() => { const s = document.querySelector('#feature-search'); s.value = window.__names[0].slice(0, 3); s.dispatchEvent(new Event('input')); })(); 1")
+        res["search"] = p.js(f"({{ typed: document.querySelector('#feature-search').value, rows: {rows} }})")
+        p.js("(() => { const s = document.querySelector('#feature-search'); s.value = 'no such feature at all'; s.dispatchEvent(new Event('input')); })(); 1")
+        res["noMatch"] = p.js("({ rows: document.querySelectorAll('#page-home .ag-frow').length, empty: !document.querySelector('#page-home .ag-fempty').hidden })")
+        p.js("(() => { const s = document.querySelector('#feature-search'); s.value = ''; s.dispatchEvent(new Event('input')); })(); 1")
         res["buttons"] = p.js("""(() => {
           const texts = [...document.querySelectorAll('#page-home .fhead button')].map(b => b.textContent);
           const btn = [...document.querySelectorAll('#page-home .fhead button')].find(b => b.textContent.startsWith('New feature'));
@@ -349,9 +345,9 @@ def check_sections(p):
           btn.click();
           return { texts, opened, closed: !document.querySelector('#page-home .new-feature') }; })()""")
         p.js("window.__copies = 40; renderHome(true); 1")
-        wait(p, "document.querySelectorAll('#page-home .hcard').length >= 40")
+        wait(p, "document.querySelectorAll('#page-home .ag-frow').length >= 40")
         fit = """(() => { const h = document.querySelector('#page-home');
-          return { overflow: h.scrollWidth > h.clientWidth, wide: [...h.querySelectorAll('.hcard')].filter(c => c.getBoundingClientRect().width > h.clientWidth).length }; })()"""
+          return { overflow: h.scrollWidth > h.clientWidth, rows: h.querySelectorAll('.ag-frow').length }; })()"""
         res["many"] = {"normal": p.js(fit)}
         p.call("Emulation.setDeviceMetricsOverride", width=480, height=900, deviceScaleFactor=1, mobile=False)
         time.sleep(0.5)
@@ -362,7 +358,7 @@ def check_sections(p):
             p.call("Emulation.clearDeviceMetricsOverride")
         except Exception:
             pass
-        p.js("if (window.__real) { api = window.__real.api; } location.hash = '#home'; 1")
+        p.js("if (window.__real) { api = window.__real.api; } featureFilter = 'all'; featureSearch = ''; location.hash = '#home'; 1")
     return res
 
 
@@ -1523,13 +1519,13 @@ def check_archive(p):
     res["section"] = p.js(f"""({{ summary: document.querySelector('#archived-section summary').innerText.replace(/\\s+/g, ' ').trim(),
                                  open: document.querySelector('#archived-section').open,
                                  row: !!document.querySelector('.arow[data-name=' + JSON.stringify({q}) + ']'),
-                                 card: [...document.querySelectorAll('#page-home .hcard strong')].some(s => s.textContent === {q}),
+                                 card: [...document.querySelectorAll('#page-home .ag-frow .ag-fname b')].some(s => s.textContent === {q}),
                                  note: document.querySelector('.home-note').textContent }})""")
     click(p, *center(p, "#archived-section summary"))
     res["opens"] = wait(p, "document.querySelector('#archived-section').open")
     # Restore
     click(p, *center(p, ".arow .restore-btn"))
-    res["restored"] = wait(p, f"[...document.querySelectorAll('#page-home .hcard strong')].some(s => s.textContent === {q}) && !document.querySelector('#archived-section')")
+    res["restored"] = wait(p, f"[...document.querySelectorAll('#page-home .ag-frow .ag-fname b')].some(s => s.textContent === {q}) && !document.querySelector('#archived-section')")
     # Archive again, then Delete from the section
     p.js(f"location.hash = '#feature/' + encodeURIComponent({q}); 1")
     wait(p, "!!document.querySelector('#feature-archive')")
@@ -1564,11 +1560,13 @@ def check_stages(p):
     """The Stages button on a feature of its own ("Walk stages"), with real mouse and keys: the
     menu's rows and which are locked, leaving Scope out and the menu opening again with it
     unticked, Plan out (the Plan section is marked skipped; Task Breakdown and Build stay as they were),
-    Review out (the Review node leaves the scene, and the section list's Needed checkbox, #needed-review,
+    Review out (Review's row moves to the list's Not needed group, and its card's Needed checkbox, #needed-review,
     is read as unchecked), and putting each back. It writes the feature's stage profile, so only ever
     on a throwaway root."""
     res, name = {}, "Walk stages"
     q = json.dumps(name)
+    # The menu is taller than a small headless window, and a menu taller than the window runs off its foot
+    p.call("Emulation.setDeviceMetricsOverride", width=1280, height=900, deviceScaleFactor=1, mobile=False)
     p.js(f"api('/api/new-feature', {{ name: {q} }}).then(() => 1); 1")
     time.sleep(0.5)
     p.js(f"location.hash = '#feature/' + encodeURIComponent({q}); 1")
@@ -1611,14 +1609,15 @@ def check_stages(p):
     res["planIn"] = choose("Plan")
     res["reviewOut"] = choose("Review")
     key(p, "Escape", 27)
-    res["trackerNoReview"] = p.js("[...(document.querySelector('#journey') || { dataset: { stages: '' } }).dataset.stages.split('|')].filter(x => x && !x.endsWith(':out') && !x.endsWith(':skip')).map(x => x.split(':')[0])")  # (the journey's nodes, less those left out)
+    res["reviewGroup"] = p.js("(() => { const r = document.querySelector('.overview .ag-row[data-key=\"review\"]'); return r ? r.closest('.ag-grp').querySelector('.ag-grp-h').firstChild.textContent : null; })()")  # (the Overview's list: Review's row moves to Not needed)
     res["reviewRow"] = p.js(review_row)
     time.sleep(0.4)
     open_menu()
     res["reviewIn"] = choose("Review")
     key(p, "Escape", 27)
-    res["trackerBack"] = p.js("[...(document.querySelector('#journey') || { dataset: { stages: '' } }).dataset.stages.split('|')].filter(x => x && !x.endsWith(':out') && !x.endsWith(':skip')).map(x => x.split(':')[0])")
+    res["reviewGroupBack"] = p.js("(() => { const r = document.querySelector('.overview .ag-row[data-key=\"review\"]'); return r ? r.closest('.ag-grp').querySelector('.ag-grp-h').firstChild.textContent : null; })()")
     res["reviewRowBack"] = p.js(review_row)
+    p.call("Emulation.clearDeviceMetricsOverride")
     return res
 
 
@@ -1755,7 +1754,35 @@ def check_actions(p):
 
     # nothing left to do
     p.js("window.__draw({ merge: { state: 'merged' }, sections: window.__secs({ explore: 'done', plan: 'done', breakdown: 'done', build: 'done', review: 'done', merge: 'done' }) }); 1")
-    res["complete"] = p.js("({ ...window.__bar(), merged: ((document.querySelector('.ov-head .chip') || {}).textContent) || null })")
+    res["complete"] = p.js("({ ...window.__bar(), merged: ((document.querySelector('.ag-eyebrow .ag-okchip') || {}).textContent) || null, calm: (document.querySelector('.ag-calm:not([hidden])') || {}).innerText || null })")
+
+    # the list grouped by what can be done now, the card shown for a row, the card turned over to its documents,
+    # a document's menu (and Start from it, which shows that section's card first), and the Needs-you count
+    PLAN = "{ file: 'Demo - Comprehensive Tech Plan.md', doc: 'Comprehensive Tech Plan', updated: Date.now() / 1000 - 3600, revision: 3 }"
+    p.js("overviewPick.clear(); overviewFlip.clear(); window.__sent = []; window.__draw({ suggested: 'build', decide: { open: 2, apply: 0, kinds: ['challenge'] }, docList: [" + PLAN + ", " + BD + "], "
+         "sections: window.__secs({ explore: 'done', plan: 'done', breakdown: 'done', build: 'doing', review: 'blocked' }, "
+         "{ plan: { docs: [" + PLAN + "] }, breakdown: { docs: [" + BD + "], stale: [" + STALE + "] }, review: { missing: 'Needs commits', supplies: 'build' } }) }); 1")
+    shown = "(document.querySelector('#sections > [data-key]:not([hidden])') || { dataset: {} }).dataset.key || null"
+    res["list"] = p.js("""({ groups: [...document.querySelectorAll('.overview .ag-grp')].map(g => g.querySelector('.ag-grp-h').firstChild.textContent + ': ' + [...g.querySelectorAll('.ag-row')].map(r => r.dataset.key).join(',')),
+                            shown: """ + shown + """, on: (document.querySelector('.ag-row.on') || { dataset: {} }).dataset.key || null,
+                            cards: document.querySelectorAll('#sections > .sec-row').length, hidden: document.querySelectorAll('#sections > .sec-row[hidden]').length,
+                            needs: document.querySelector('.ag-needs-n').textContent, banner: !document.querySelector('.ag-needs').hidden,
+                            needsTags: [...document.querySelectorAll('#attention [data-label]')].map(n => n.dataset.label) })""")
+    p.js("document.querySelector('.ag-row[data-key=\"breakdown\"]').click(); 1")
+    res["picked"] = p.js("({ shown: " + shown + ", on: document.querySelector('.ag-row.on').dataset.key, chips: [...document.querySelectorAll('#sec-breakdown .ag-dchip b')].map(b => b.textContent) })")
+    p.js("document.querySelector('#sec-breakdown .ag-flipbtn').click(); 1")
+    res["flipped"] = p.js("""(() => { const c = document.querySelector('#sec-breakdown');
+        return { on: c.querySelector('.ag-flip').classList.contains('on'), frontInert: c.querySelector('.ag-front').inert,
+                 reads: [...c.querySelectorAll('.ag-back .ag-docs')].map(d => [...d.querySelectorAll('.ag-doc-link b')].map(b => b.textContent).join(',')),
+                 from: (c.querySelector('.ag-back .ag-doc-link small') || {}).textContent || '' }; })()""")
+    p.js("document.querySelector('#sec-breakdown .ag-back .ag-flipbtn').click(); 1")
+    res["flippedBack"] = p.js("!document.querySelector('#sec-breakdown .ag-flip').classList.contains('on')")
+    p.js("document.querySelector('.ag-row[data-key=\"plan\"]').click(); document.querySelector('#sec-plan .ag-dchip .ag-doc-more').click(); 1")
+    wait(p, "!!document.querySelector('.linkmenu')")
+    res["docMenu"] = p.js("[...document.querySelectorAll('.linkmenu .linkmenu-item')].map(b => b.textContent + (b.disabled ? ' (disabled)' : ''))")
+    p.js("[...document.querySelectorAll('.linkmenu .linkmenu-item')].find(b => b.textContent.startsWith('Start Task Breakdown')).click(); 1")
+    res["startFromDoc"] = p.js("({ shown: " + shown + ", panel: !!document.querySelector('#sec-breakdown .start-panel') })")
+    p.js("window.__cancel(); 1")
 
     p.js("window.api = window.__real.api; document.querySelectorAll('.overview').forEach(n => n.remove()); 1")
 
@@ -1773,6 +1800,19 @@ def check_actions(p):
     for want in ("unit-reopen-WU1", "unit-accept-WU1"):
         if want not in res["unitButtons"]:
             problems.append("the revised plan has no #" + want + " (buttons: %r)" % res["unitButtons"])
+    # the list and the card (overview.js)
+    if res["list"]["cards"] != len(sec_keys) or res["list"]["hidden"] != len(sec_keys) - 1:
+        problems.append("expected every section's card in the page and one shown: %r" % res["list"])
+    if res["list"]["shown"] != "plan" or res["list"]["needs"] != "1":
+        problems.append("with decisions open, Plan should be picked and one thing need you: %r" % res["list"])
+    if res["picked"]["shown"] != "breakdown":
+        problems.append("a row's click didn't show its card: %r" % res["picked"])
+    if not res["flipped"]["on"] or not res["flippedBack"]:
+        problems.append("the card didn't turn over and back: %r" % res["flipped"])
+    if not any(x.startswith("Start Task Breakdown") for x in res["docMenu"]) or "Copy path" not in res["docMenu"]:
+        problems.append("the plan's menu lacks Copy path or Start Task Breakdown: %r" % res["docMenu"])
+    if res["startFromDoc"] != {"shown": "breakdown", "panel": True}:
+        problems.append("Start from a document didn't open the section's panel on its card: %r" % res["startFromDoc"])
     res["problems"] = problems
     return res
 
@@ -3742,17 +3782,18 @@ def main(argv):
                                 "--chats": check_chats, "--settings": check_settings, "--archive": check_archive, "--stages": check_stages, "--review": check_review, "--commit": check_commit, "--mr": check_mr, "--mrs": check_mrs, "--pool": check_pool, "--suggestions": check_suggestions, "--decide": check_decide, "--validate": check_validate, "--intake": check_intake, "--loading": check_loading, "--launcher": check_launcher, "--modes": check_modes, "--debug": check_debug, "--diff": check_diff, "--qa": check_qa, "--documents": check_documents, "--brainstorm": check_brainstorm}[feature](p)
             print(json.dumps(out, indent=1))
             return 1 if out.get("actions", {}).get("problems") or out.get("settings", {}).get("sectionSkills", {}).get("problems") else 0
-        wait(p, "document.querySelectorAll('#page-home .hcard, #page-hub .hub-card, #page-hub .hub-new').length > 0")
+        wait(p, "document.querySelectorAll('#page-home .ag-frow, #page-hub .hub-card, #page-hub .hub-new').length > 0")
         leave_hub(p)
-        wait(p, "document.querySelectorAll('#page-home .hcard').length > 0")
-        out["home"] = p.js("""({ cards: [...document.querySelectorAll('#page-home .hcard')].map(c => c.querySelector('strong').textContent + ' · ' + [...c.querySelectorAll('.sec-dot')].map(d => d.title).join(', ')),
+        wait(p, "document.querySelectorAll('#page-home .ag-frow').length > 0")
+        out["home"] = p.js("""({ rows: [...document.querySelectorAll('#page-home .ag-frow')].map(r => r.dataset.name + ' · ' + [...r.querySelectorAll('td.ag-gc')].map(td => td.title).filter(Boolean).join(', ')),
                                setup: false,
-                               bars: document.querySelectorAll('#page-home .hcard .bar span').length,
-                               barWidth: (document.querySelector('#page-home .hcard .bar span') || {style: {}}).style.width || '' })""")
+                               done: [...document.querySelectorAll('#page-home .ag-frow .ag-mini b')].map(b => b.textContent),
+                               meter: (document.querySelector('#page-home .ag-meter i') || {style: {}}).style.transform || '' })""")
         p.js(f"location.hash = '#feature/' + encodeURIComponent({json.dumps(feature)}); 1")
-        wait(p, "!!document.querySelector('#page-feature #journey')")
-        out["feature"] = p.js("""({ tracker: document.querySelector('#journey').dataset.stages.split('|'), mode: document.querySelector('#journey').dataset.mode,
-                                  look: document.querySelector('#journey').className,
+        wait(p, "!!document.querySelector('#page-feature .overview.ag')")
+        out["feature"] = p.js("""({ groups: [...document.querySelectorAll('.overview .ag-grp')].map(g => g.querySelector('.ag-grp-h').firstChild.textContent + ': ' + [...g.querySelectorAll('.ag-row')].map(r => r.dataset.key).join(',')),
+                                  shown: (document.querySelector('#sections > [data-key]:not([hidden])') || { dataset: {} }).dataset.key || null,
+                                  progress: (document.querySelector('#overview-progress') || {}).innerText || '',
                                   sections: [...document.querySelectorAll('#sections .sec-row')].map(r => r.id.slice(4) + ':' + r.className.replace('sec-row', '').trim() + ' / ' + (r.querySelector('.sec-state') ? r.querySelector('.sec-state').textContent : '')),
                                   docs: [...document.querySelectorAll('.fnav > .fnav-item')].map(a => a.querySelector('span').textContent),
                                   notes: document.querySelectorAll('.fnav-notes .fnav-item').length,
