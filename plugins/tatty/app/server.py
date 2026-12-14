@@ -8773,8 +8773,10 @@ def toolbox_too_old():
     for name in ("core", "engineering"):
         if toolbox_plugin(name) is None:
             return ""
-        if version_tuple(plugin_version_of(name)) < version_tuple(SECTION_MIN[name]):
-            return f"The installed toolbox is too old for this: update its {name} plugin."
+        have = plugin_version_of(name)
+        if version_tuple(have) < version_tuple(SECTION_MIN[name]):
+            return (f"The installed toolbox is too old for this: update its {name} plugin "
+                    f"(installed {have or 'unknown'}, needs {SECTION_MIN[name]} or newer).")
     return ""
 
 
