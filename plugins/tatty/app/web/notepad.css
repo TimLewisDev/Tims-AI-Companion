@@ -3,7 +3,7 @@
    are classes, never style attributes: the page's CSP forbids those. */
 
 .fmain.fmain-notepad { display: flex; flex-direction: column; overflow: hidden; }
-.fmain-notepad > .np { max-width: 980px; width: 100%; margin-top: 8px; }
+.fmain-notepad > .np { max-width: none; width: 100%; margin-top: 8px; }
 
 .np { display: flex; flex-direction: column; flex: 1; min-height: 0; }
 .np-top { display: flex; align-items: center; gap: 10px; flex-wrap: wrap; min-height: 30px; padding-bottom: 8px; }

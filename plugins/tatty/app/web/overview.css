@@ -17,7 +17,7 @@
   color: var(--glass-ink); font-size: 13px;  /* (no background: the app's backdrop shows through) */
 }
 .ag .grow { flex: 1; }
-.ag-page { position: relative; z-index: 1; box-sizing: border-box; max-width: 1440px; margin: 0 auto; padding: 20px clamp(16px, 2.4vw, 36px) 44px;
+.ag-page { position: relative; z-index: 1; box-sizing: border-box; max-width: none; padding: 20px clamp(16px, 2.4vw, 36px) 44px;
   display: flex; flex-direction: column; gap: 14px; }
 .ag-dim { color: var(--glass-dim); }
 .ag-warn { color: var(--warn); }

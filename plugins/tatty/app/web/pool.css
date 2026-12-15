@@ -1,5 +1,5 @@
 /* The Worktrees page (pool.js). */
-.pool-page { padding: 16px 20px 70px; display: flex; flex-direction: column; gap: 10px; max-width: 1100px; }
+.pool-page { padding: 16px 20px 70px; display: flex; flex-direction: column; gap: 10px; max-width: none; }
 .pool-head { display: flex; align-items: baseline; gap: 12px; flex-wrap: wrap; }
 .pool-head h2 { margin: 0; }  /* (its size is the glass's page title, glass.css) */
 .pool-repo { font-family: ui-monospace, Consolas, monospace; overflow-wrap: anywhere; }

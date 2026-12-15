@@ -1,5 +1,5 @@
 /* The Code Diff section of a feature (diff.js). */
-.diff-page { display: flex; flex-direction: column; gap: 14px; max-width: 1400px; }
+.diff-page { display: flex; flex-direction: column; gap: 14px; max-width: none; }
 .diff-line { margin: 8px 0 0; color: var(--dim); }
 
 .diff-task-head { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; margin-bottom: 8px; }

@@ -2,7 +2,7 @@
    Colour comes only from the app's variables, so every theme and the dark mode work. The motion is on whatever
    the system says (this machine reports reduced motion with its animations off); the shop's Motion switch turns it
    off with `.still`. */
-.mr-page { --mr-radius: 12px; --mr-ring: color-mix(in srgb, var(--accent) 55%, transparent); padding: 16px 22px 80px; display: flex; flex-direction: column; gap: 12px; max-width: 1320px; }
+.mr-page { --mr-radius: 12px; --mr-ring: color-mix(in srgb, var(--accent) 55%, transparent); padding: 16px 22px 80px; display: flex; flex-direction: column; gap: 12px; max-width: none; }
 .mr-page h2 { margin: 0; font-size: 21px; letter-spacing: -.01em; line-height: 1.25; }
 .mr-page .add { color: var(--ok); }
 .mr-page .del { color: var(--bad); }

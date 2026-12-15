@@ -158,7 +158,7 @@ body.companion:not(.expanded) #alert:not([hidden]) { display: flex; flex: none; 
 .themebtn { position: relative; color: var(--dim); background: none; border: 0; cursor: pointer; font: inherit; font-size: 16px; line-height: 1; margin-left: 6px; padding: 2px 4px; border-radius: 6px; }
 .themebtn:hover { color: var(--accent); background: var(--bg); }
 .gear .dot { position: absolute; top: 0; right: 0; width: 7px; height: 7px; border-radius: 50%; background: var(--accent); }
-.settings-page { padding: 16px 24px; max-width: 720px; overflow: auto; flex: 1; }
+.settings-page { padding: 16px 24px; overflow: auto; flex: 1; }
 .settings-page h2 { margin: 0 0 12px; }
 .settings-page section { background: var(--panel); border: 1px solid var(--line); border-radius: 8px; padding: 12px 16px; margin-bottom: 14px; }
 .settings-page h3 { margin: 0 0 8px; font-size: 14px; }
@@ -348,8 +348,8 @@ body.companion.expanded #feed > .card:not(.ask, .notice), body.companion.expande
 .fnav-notes { margin-top: 14px; }
 .fnav-notes summary { cursor: pointer; font-size: 12px; color: var(--dim); }
 .fmain { flex: 1; min-width: 0; overflow: auto; padding: 16px 22px 28px; }
-.fmain > .md { max-width: 860px; }
-.overview { display: flex; flex-direction: column; gap: 12px; max-width: 900px; }
+.fmain > .md { max-width: none; }
+.overview { display: flex; flex-direction: column; gap: 12px; }
 .ov-head, .doc-head { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; }
 .ov-head h2, .doc-head h2 { margin: 0; font-size: 19px; }
 .doc-head { border-bottom: 1px solid var(--line); padding-bottom: 8px; margin-bottom: 8px; }
@@ -642,14 +642,14 @@ a.doclink.missing { color: var(--bad); text-decoration: underline dotted; cursor
 .spanel code { overflow-wrap: anywhere; }
 
 /* ---- document modes (features.js) and the Challenges cards (views.js) */
-.fmain .doc-body > .md { max-width: 860px; }
-.fmain .doc-body > .chview { max-width: 980px; }
+.fmain .doc-body > .md { max-width: none; }
+.fmain .doc-body > .chview { max-width: none; }
 .mode-toggle { display: inline-flex; }
 .mode-toggle .mode-btn { padding: 2px 12px; font-size: 12.5px; border-radius: 0; }
 .mode-toggle .mode-btn:first-child { border-radius: 6px 0 0 6px; }
 .mode-toggle .mode-btn:last-child { border-radius: 0 6px 6px 0; border-left: none; }
 .mode-toggle .mode-btn.on { background: var(--accent); border-color: var(--accent); color: var(--on-accent); }
-.doc-editor { display: flex; flex-direction: column; gap: 6px; max-width: 980px; }
+.doc-editor { display: flex; flex-direction: column; gap: 6px; }
 .ed-bar { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; }
 .ed-bar button:disabled { opacity: .5; cursor: default; }
 .ed-fix { display: inline-flex; gap: 6px; }
@@ -680,7 +680,7 @@ a.doclink.missing { color: var(--bad); text-decoration: underline dotted; cursor
   font: 600 12px/1.6 ui-monospace, Consolas, monospace; color: var(--dim); }
 
 /* ---- the Task Breakdown as a ticket list (views.js) */
-.fmain .doc-body > .bdview { max-width: 980px; }
+.fmain .doc-body > .bdview { max-width: none; }
 .bd-toolbar { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; margin: 12px 0 10px; }
 .bd-toolbar button { padding: 2px 10px; font-size: 12.5px; }
 .bd-toolbar .ch-summary { margin: 0 0 0 8px; flex: 1; }

@@ -1,5 +1,5 @@
 /* The Review page: one suggestion at a time (review-page.js). */
-.rv-page { padding: 16px 20px; display: flex; flex-direction: column; gap: 12px; max-width: 900px; }
+.rv-page { padding: 16px 20px; display: flex; flex-direction: column; gap: 12px; max-width: none; }
 .rv-page h2 { margin: 0; font-size: 19px; }
 .rv-progress { display: flex; align-items: center; gap: 10px; }
 .rv-progress .bar { flex: 1; max-width: 320px; }
@@ -19,7 +19,7 @@
 .rv-row { padding: 5px 0; border-top: 1px solid var(--line); }
 .rv-row:first-child { border-top: none; }
 /* The Decide page reuses the Review page's layout (decide-page.js). */
-.dc-page .rv-item { line-height: 1.5; max-width: 76ch; }
+.dc-page .rv-item { line-height: 1.5; }
 .dc-title { font-size: 17px; margin: 8px 0 10px; }
 .dc-context { margin: 6px 0 10px; color: var(--dim); }
 .dc-facts { display: grid; grid-template-columns: max-content 1fr; gap: 6px 14px; margin: 8px 0 12px; padding: 8px 10px;
@@ -38,7 +38,7 @@
 .dc-actions { position: sticky; bottom: 0; padding: 8px 0; background: var(--card-bg, var(--glass-solid)); border-top: 1px solid var(--line); margin-top: 8px; }
 #dc-note { width: 100%; box-sizing: border-box; margin-top: 4px; font: inherit; }
 /* The Validation page: a work unit's checks as one checklist (validate-page.js). */
-.vl-page { max-width: 900px; }
+.vl-page { max-width: none; }
 .vl-group { margin: 14px 0 0; font-size: 15px; }
 .vl-check { margin: 8px 0; line-height: 1.5; border-left: 3px solid var(--line); }
 .vl-check.vl-done { border-left-color: var(--ok); }

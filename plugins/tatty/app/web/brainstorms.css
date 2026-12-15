@@ -74,7 +74,7 @@ button.linkish { border: 0; background: none; padding: 0; color: var(--accent); 
 
 /* the middle: the feature page's preview, or a section's text */
 .bs-mid { min-width: 0; min-height: 0; overflow: auto; display: flex; flex-direction: column; }
-.bs-preview { max-width: 760px; width: 100%; margin: 0 auto; padding: 20px 30px 34px; }
+.bs-preview { max-width: none; width: 100%; margin: 0 auto; padding: 20px 30px 34px; }
 .bs-title { margin: 0 0 10px; font-size: 20px; display: flex; align-items: center; gap: 10px; }
 .bs-acts { display: flex; gap: 8px; align-items: center; flex-wrap: wrap; margin-bottom: 16px; }
 .bs-sumbox { border-left: 3px solid var(--accent); background: color-mix(in srgb, var(--accent) 6%, var(--panel)); border-radius: 0 8px 8px 0; padding: 10px 14px; margin-bottom: 16px; }
@@ -88,7 +88,7 @@ button.linkish { border: 0; background: none; padding: 0; color: var(--accent); 
 .bs-empty { color: var(--dim); padding: 20px 0; }
 .bs-chg, .bs-textpage .np-mark { background: color-mix(in srgb, var(--accent) 10%, transparent); border-left: 3px solid var(--accent);
   margin-left: -15px; padding: 2px 8px 2px 12px; border-radius: 0 4px 4px 0; }
-.bs-textpage { max-width: 820px; width: 100%; margin: 0 auto; padding: 14px 26px 20px; display: flex; flex-direction: column; flex: 1; min-height: 0; }
+.bs-textpage { max-width: none; width: 100%; margin: 0 auto; padding: 14px 26px 20px; display: flex; flex-direction: column; flex: 1; min-height: 0; }
 .bs-text-head { display: flex; align-items: center; gap: 8px; padding-bottom: 10px; }
 .bs-text-head .spacer { flex: 1; }
 .bs-textpage > .np { flex: 1; min-height: 320px; }

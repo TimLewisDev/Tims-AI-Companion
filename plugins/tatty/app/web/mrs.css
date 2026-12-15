@@ -5,7 +5,7 @@
 .mode-tile[data-badge] { position: relative; }
 .mode-tile[data-badge]::after { position: absolute; top: 10px; right: 10px; margin: 0; }
 
-.mrs-page { padding: 16px 22px 80px; max-width: 1500px; }
+.mrs-page { padding: 16px 22px 80px; max-width: none; }
 .mrs-page h2 { margin: 0; font-size: 21px; letter-spacing: -.01em; }
 .mrs-head { display: flex; align-items: baseline; gap: 12px; flex-wrap: wrap; }
 .mrs-repo { margin: 4px 0 12px; }

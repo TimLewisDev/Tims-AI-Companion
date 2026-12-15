@@ -4,7 +4,7 @@
 
 .docpage { display: grid; grid-template-columns: minmax(0, 1fr) minmax(300px, 400px); gap: 16px; flex: 1; min-height: 0; padding: 12px 18px 18px; }
 .dr-main { display: flex; flex-direction: column; min-width: 0; min-height: 0; }
-.dr-main > .np { max-width: 980px; width: 100%; }
+.dr-main > .np { max-width: none; width: 100%; }
 .dr-top { display: flex; align-items: baseline; gap: 8px; padding-bottom: 8px; flex-wrap: wrap; }
 .dr-top h2 { margin: 0; font-size: 18px; }
 .dr-top a { color: var(--accent); }

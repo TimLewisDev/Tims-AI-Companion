@@ -25,7 +25,7 @@
 .ttype-pick { display: flex; align-items: center; gap: 8px; }
 
 /* ---------------------------------------------------------------- the lists */
-.tlist-page, .tdone-page { padding: 4px 20px 24px; max-width: 980px; }
+.tlist-page, .tdone-page { padding: 4px 20px 24px; max-width: none; }
 .tlist-page > .tquick-row { margin: 4px 0 10px; }
 .tquick-row { display: flex; align-items: center; gap: 6px; }
 .tquick-row .tquick { flex: 1 1 auto; min-width: 0; width: auto; }

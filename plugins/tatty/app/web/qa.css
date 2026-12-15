@@ -1,5 +1,5 @@
 /* The QA mode's pages (qa.js). Colours are the page's own variables, so the mode's accent shows. */
-.qa-home, .qa-bug, .qa-plan-page { max-width: 1040px; }
+.qa-home, .qa-bug, .qa-plan-page { max-width: none; }
 .qa-h { margin: 18px 0 8px; font-size: 15px; }
 .qa-row { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; margin: 8px 0; }
 .qa-row .spacer { flex: 1; }
