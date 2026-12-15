@@ -199,7 +199,7 @@ function renderModeHome(box) {
       el("span", { class: "small dim" }, p.blurb))));
   if (currentMode === "engineering" && typeof engineeringBoard === "function") {
     const board = engineeringBoard();
-    box.replaceChildren(el("div", { class: "mode-home ag ag-home" }, glassBackdrop(),
+    box.replaceChildren(el("div", { class: "mode-home ag ag-home" },
       el("div", { class: "ag-page" },
         el("header", { class: "ag-hhero mode-home-head" }, el("h2", { class: "ag-h1" }, "What are we building?"), board.summary),
         typeof intakeNode === "function" ? intakeNode() : "", // intake.js: type a task here to start it

@@ -1,5 +1,6 @@
 /* Glass: the feature's Overview, the Features list and the Engineering home (overview.js, features.js, modes.js).
-   A deep backdrop with a slow gradient drifting in it, and translucent panels on it. The glass is faked (a
+   The whole app is glass (glass.css); these are the parts of these three pages. A deep backdrop with a slow
+   gradient drifting in it (index.html's .app-mesh, behind every page), and translucent panels on it. The glass is faked (a
    translucent gradient, a 1px highlight and a still shadow, no backdrop-filter), because the backdrop moves under
    it. The colours are theme.css's --glass-* tokens (light, and dark by Windows' setting or the person's choice).
    The motion is transforms and opacity only and, like the rest of the app's, not gated on prefers-reduced-motion
@@ -13,7 +14,7 @@
   --ag-acc2: color-mix(in srgb, var(--accent) 50%, #a07bff);
   --ag-acc3: color-mix(in srgb, var(--accent) 45%, #36d6c3);
   position: relative; isolation: isolate; box-sizing: border-box; min-height: 100%; width: 100%;
-  background: var(--glass-base); color: var(--glass-ink); font-size: 13px;
+  color: var(--glass-ink); font-size: 13px;  /* (no background: the app's backdrop shows through) */
 }
 .ag .grow { flex: 1; }
 .ag-page { position: relative; z-index: 1; box-sizing: border-box; max-width: 1440px; margin: 0 auto; padding: 20px clamp(16px, 2.4vw, 36px) 44px;
@@ -25,11 +26,11 @@
 /* where the glass fills a page: the feature page's main column, the Features list, the Engineering home */
 .fmain:has(> .overview.ag) { padding: 0; }
 .overview.ag { max-width: none; display: block; gap: 0; }
-#page-home:has(.ag-feat), #page-mode:has(.ag-home) { background: var(--glass-base); }
 #page-mode.on:has(.ag-home) { align-items: stretch; }
 .mode-home.ag-home { max-width: none; padding: 0; text-align: left; }
 
-/* the backdrop: two big layers of soft colour that drift by transform, and a faint grid fading down */
+/* the backdrop (index.html's .app-mesh, fixed behind every page by glass.css): two big layers of soft colour
+   that drift by transform, and a faint grid fading down */
 .ag-mesh { position: absolute; inset: 0; z-index: 0; overflow: hidden; pointer-events: none; }
 .ag-ml { position: absolute; left: -22%; right: -22%; top: -22%; height: 110vh; }
 .ag-bl { position: absolute; border-radius: 50%; aspect-ratio: 1; }

@@ -7,6 +7,7 @@
 <script src="/static/theme-init.js"></script>
 <link rel="stylesheet" href="/static/theme.css">
 <link rel="stylesheet" href="/static/style.css">
+<link rel="stylesheet" href="/static/glass.css">
 <link rel="stylesheet" href="/static/whiteboard.css">
 <link rel="stylesheet" href="/static/notepad.css">
 <link rel="stylesheet" href="/static/diagram.css">
@@ -35,6 +36,12 @@
 <link rel="stylesheet" href="/static/overview.css">
 </head>
 <body>
+<!-- The glass's backdrop, behind every page (glass.css): soft colour drifting, and a faint grid. -->
+<div class="ag-mesh app-mesh" aria-hidden="true">
+  <div class="ag-ml a"><i class="ag-bl ag-bl1"></i><i class="ag-bl ag-bl2"></i></div>
+  <div class="ag-ml b"><i class="ag-bl ag-bl3"></i></div>
+  <div class="ag-grid"></div>
+</div>
 <div id="chrome">
 <!-- Tatty's face: the avatar chosen in the shop, in a circle as tall as the bars beside it
      (face.js draws it). It is the way back to the modes. -->

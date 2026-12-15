@@ -327,6 +327,8 @@ hasnt "the greeting is the banner alone, with no table of where things stand" "$
 [ "$(code "$U/static/features.js")" = 200 ] && ok "features.js served" || bad "features.js served"
 [ "$(code "$U/static/overview.js")" = 200 ] && ok "overview.js served" || bad "overview.js served"
 [ "$(code "$U/static/overview.css")" = 200 ] && ok "overview.css served" || bad "overview.css served"
+[ "$(code "$U/static/glass.css")" = 200 ] && ok "glass.css served" || bad "glass.css served"
+curl -s "$U/" | grep -q 'href="/static/glass.css"' && ok "the page loads the glass" || bad "the page loads the glass"
 [ "$(code "$U/static/modes.js")" = 200 ] && ok "modes.js served" || bad "modes.js served"
 [ "$(code "$U/static/tasktype.js")" = 200 ] && ok "tasktype.js served" || bad "tasktype.js served"
 [ "$(code "$U/static/split.js")" = 200 ] && ok "split.js served" || bad "split.js served"

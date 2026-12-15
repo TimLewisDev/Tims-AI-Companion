@@ -35,7 +35,7 @@
 .dc-page .rv-opt { padding: 9px 11px; }
 .dc-page .rv-opt.rec { border-left: 3px solid var(--accent); }
 .dc-page .rv-opt:focus-within { outline: 2px solid var(--accent); outline-offset: 1px; }
-.dc-actions { position: sticky; bottom: 0; padding: 8px 0; background: var(--card-bg, var(--bg)); border-top: 1px solid var(--line); margin-top: 8px; }
+.dc-actions { position: sticky; bottom: 0; padding: 8px 0; background: var(--card-bg, var(--glass-solid)); border-top: 1px solid var(--line); margin-top: 8px; }
 #dc-note { width: 100%; box-sizing: border-box; margin-top: 4px; font: inherit; }
 /* The Validation page: a work unit's checks as one checklist (validate-page.js). */
 .vl-page { max-width: 900px; }
@@ -53,5 +53,5 @@
 .vl-opt.vl-failed.picked { border-color: var(--bad); color: var(--bad); }
 .vl-opt:focus-within { outline: 2px solid var(--accent); outline-offset: 1px; }
 .vl-note { width: 100%; box-sizing: border-box; margin-top: 4px; font: inherit; }
-.vl-foot { position: sticky; bottom: 0; align-items: center; padding: 10px 0; background: var(--card-bg, var(--bg)); border-top: 1px solid var(--line); margin-top: 10px; }
+.vl-foot { position: sticky; bottom: 0; align-items: center; padding: 10px 0; background: var(--card-bg, var(--glass-solid)); border-top: 1px solid var(--line); margin-top: 10px; }
 .vl-sent { margin: 8px 0; }

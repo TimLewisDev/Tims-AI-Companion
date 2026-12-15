@@ -89,7 +89,7 @@ STATIC = {"index.html": "text/html", "app.js": "text/javascript", "modes.js": "t
           "diagram.js": "text/javascript", "diagram-layout.js": "text/javascript", "diagram.css": "text/css",
           "ids.js": "text/javascript", "split.js": "text/javascript", "split.css": "text/css",
           "chat.js": "text/javascript", "chat.css": "text/css", "archive.js": "text/javascript", "archive.css": "text/css",
-          "intake.js": "text/javascript", "intake.css": "text/css", "overview.js": "text/javascript", "overview.css": "text/css",
+          "intake.js": "text/javascript", "intake.css": "text/css", "overview.js": "text/javascript", "overview.css": "text/css", "glass.css": "text/css",
           "review.js": "text/javascript", "commit.js": "text/javascript", "mr.js": "text/javascript", "mr.css": "text/css", "mrs.js": "text/javascript", "mrs.css": "text/css", "spinner.js": "text/javascript", "spinner.css": "text/css", "pool.js": "text/javascript", "pool.css": "text/css", "unitgate.js": "text/javascript", "commit.css": "text/css",
           "review-page.js": "text/javascript", "review-page.css": "text/css", "decide-page.js": "text/javascript", "validate-page.js": "text/javascript",
           "diff.js": "text/javascript", "diff.css": "text/css", "stages.js": "text/javascript",

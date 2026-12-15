@@ -447,7 +447,7 @@ async function renderHome(quiet) {
         el("button", { type: "button", onclick: () => renderHome() }, "Refresh")),
       homeNote);
     // the page in glass (overview.css), as the feature's Overview is
-    const glass = (...nodes) => put(el("div", { class: "ag ag-feat" }, glassBackdrop(), el("div", { class: "ag-page" }, ...nodes)));
+    const glass = (...nodes) => put(el("div", { class: "ag ag-feat" }, el("div", { class: "ag-page" }, ...nodes)));
     if (!data) { glass(head, el("div", { class: "fsec-wait", "aria-busy": "true" }, waitNode())); return; }
     newFeatureForm.next = data.nextId || ""; // the ID New feature… would give
     // Tatty only reads the workflow: without the TT toolbox there's nothing to show of it.

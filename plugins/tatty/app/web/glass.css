@@ -1,0 +1,105 @@
+/* Glass, the whole app: the look the feature pages set (overview.css), laid over every page.
+   One backdrop sits behind everything (the drifting gradient and the faint grid, index.html's .app-mesh), the
+   neutrals are the glass's (theme.css), and the parts every page is made of take the glass: the top bar, the
+   rail, page heads, cards, buttons, fields, chips, tables, menus and toasts. A page's own layout is untouched.
+   The glass is faked (a translucent gradient, a 1px highlight and a still shadow, no backdrop-filter), because
+   the backdrop moves under it. The motion is transforms and opacity only and, like the rest of the app's, not
+   gated on prefers-reduced-motion (see style.css). Loaded straight after style.css, so it takes the place
+   of style.css's own look and every page's stylesheet, loaded after it, still wins where it says otherwise. */
+
+body, body[data-mode] { --accent-soft: color-mix(in srgb, var(--accent) 14%, transparent); }
+body { background: var(--glass-base); }
+:root { scrollbar-color: var(--glass-line2) transparent; }
+
+/* ---------------------------------------------------------------- the backdrop, behind every page */
+.app-mesh { position: fixed; inset: 0; z-index: 0; }
+#chrome, main, #alert, #compact-tabs { position: relative; z-index: 1; }
+#toasts { z-index: 40; }
+
+/* ---------------------------------------------------------------- the top bar */
+#chrome { background: linear-gradient(180deg, var(--glass-soft), transparent), var(--glass-tint); border-bottom-color: var(--glass-line);
+  box-shadow: inset 0 -1px 0 var(--glass-soft), 0 10px 30px -24px rgba(0, 0, 0, .5); }
+#tatty-face { background: var(--glass-base); box-shadow: 0 0 0 4px color-mix(in srgb, var(--accent) 16%, transparent); }
+.pnav { gap: 4px; }
+.pnav a { padding: 5px 10px; border-radius: 99px; color: var(--glass-dim); border: 1px solid transparent; }
+.pnav a:hover { background: var(--glass-hover); color: var(--glass-ink); }
+.pnav a.on { color: var(--glass-ink); background: color-mix(in srgb, var(--accent) 16%, transparent);
+  border-color: color-mix(in srgb, var(--accent) 38%, transparent); font-weight: 600; }
+.gear:hover, .gear.on { background: var(--glass-hover); }
+.badge { border-color: var(--glass-line2); background: var(--glass-soft); }
+
+/* ---------------------------------------------------------------- type */
+/* A page's own title, in the feature pages' big type: the list pages' heads and the pages that title themselves */
+/* (under .page, so a page's own size for its h2s, loaded later, doesn't take the title back) */
+.page :is(.fhead, .home-head, .mrs-head, .pool-head) h2, .page :is(.settings-page, .rv-page, .mr-page, .commit-page) > h2 {
+  font-family: "Segoe UI Variable Display", "Segoe UI", system-ui, sans-serif; font-weight: 700; font-size: clamp(26px, 2.4vw, 38px);
+  line-height: 1.06; letter-spacing: -.03em; padding-bottom: .06em;
+  background: linear-gradient(175deg, var(--glass-ink) 35%, color-mix(in srgb, var(--glass-ink) 55%, var(--accent)));
+  -webkit-background-clip: text; background-clip: text; color: transparent; }
+.fhead { border-bottom-color: var(--glass-line); }
+/* a document's title, on the feature's own pages: the same type, a size down */
+.page .doc-head h2 { font-family: "Segoe UI Variable Display", "Segoe UI", system-ui, sans-serif; font-size: 24px; font-weight: 700; letter-spacing: -.02em; }
+.doc-head { border-bottom-color: var(--glass-line); }
+h3, h4 { letter-spacing: -.01em; }
+
+/* ---------------------------------------------------------------- the controls */
+button, select { color: var(--glass-ink); background: linear-gradient(180deg, rgba(255, 255, 255, .08), rgba(255, 255, 255, .025)), var(--glass-tint);
+  border: 1px solid var(--glass-line2); border-radius: 8px; box-shadow: inset 0 1px 0 var(--glass-hi); }
+select { font: inherit; padding: 4px 8px; }
+button:hover:not(:disabled), select:hover:not(:disabled) { border-color: color-mix(in srgb, var(--accent) 60%, var(--glass-line2)); }
+button:disabled { opacity: .55; cursor: default; }
+button.primary { color: var(--on-accent); border-color: transparent;
+  background: linear-gradient(180deg, color-mix(in srgb, var(--accent) 80%, #fff), var(--accent));
+  box-shadow: inset 0 1px 0 rgba(255, 255, 255, .35), 0 6px 16px -8px color-mix(in srgb, var(--accent) 70%, transparent); }
+button.primary:hover:not(:disabled) { border-color: transparent; filter: brightness(1.06); }
+input, textarea { background: var(--glass-tint); border-color: var(--glass-line2); border-radius: 8px; }
+input:focus, textarea:focus, select:focus { outline: none; border-color: color-mix(in srgb, var(--accent) 70%, transparent);
+  box-shadow: 0 0 0 3px color-mix(in srgb, var(--accent) 22%, transparent); }
+input[type="checkbox"], input[type="radio"], input[type="range"] { accent-color: var(--accent); box-shadow: none; }
+button:focus-visible, a:focus-visible, [tabindex]:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
+a { color: var(--accent); }
+
+/* ---------------------------------------------------------------- the surfaces */
+.card, .fcard, .settings-page section {
+  background: var(--glass-fill), var(--glass-tint); border-color: var(--glass-line); border-radius: 14px;
+  box-shadow: inset 0 1px 0 var(--glass-hi), 0 14px 34px -26px rgba(0, 0, 0, .55); }
+.fcard { transition: border-color .15s ease, transform .15s ease; }
+.fcard:hover { border-color: color-mix(in srgb, var(--accent) 50%, var(--glass-line)); transform: translateY(-1px); }
+.card.you { background: color-mix(in srgb, var(--accent) 16%, transparent); border-color: color-mix(in srgb, var(--accent) 34%, transparent); }
+.card.ask { border-color: color-mix(in srgb, var(--accent) 55%, transparent); }
+.start-panel { border-radius: 12px; border-color: color-mix(in srgb, var(--accent) 45%, transparent); }
+.opt { border-color: var(--glass-line2); border-radius: 10px; background: var(--glass-soft); }
+.opt.picked { background: color-mix(in srgb, var(--accent) 14%, transparent); }
+/* the rail beside a feature's pages and the toolbox page's */
+.frail, .rail { background: linear-gradient(180deg, var(--glass-soft), transparent 60%), var(--glass-tint); border-right-color: var(--glass-line); }
+.fnav-item { border-radius: 8px; }
+.fnav-item:hover { background: var(--glass-hover); }
+.fnav-item.on { background: color-mix(in srgb, var(--accent) 14%, transparent); }
+.tabs { border-bottom-color: var(--glass-line); }
+
+/* chips and tags */
+.chip { border-color: var(--glass-line2); background: var(--glass-soft); border-radius: 99px; }
+.chip.done, .chip.live { background: color-mix(in srgb, var(--ok) 12%, transparent); border-color: color-mix(in srgb, var(--ok) 45%, transparent); }
+.chip.now { background: color-mix(in srgb, var(--accent) 14%, transparent); border-color: color-mix(in srgb, var(--accent) 45%, transparent); }
+.chip.bad { background: color-mix(in srgb, var(--bad) 12%, transparent); border-color: color-mix(in srgb, var(--bad) 45%, transparent); }
+
+/* tables: the Features table's quiet heads and hairlines */
+th { font-size: 10.5px; text-transform: uppercase; letter-spacing: .08em; color: var(--glass-faint); font-weight: 650; }
+th, td { border-bottom-color: var(--glass-line); }
+tbody tr:hover > td { background: var(--glass-hover); }
+code { border-radius: 5px; }
+:not(pre) > code { background: var(--glass-soft); padding: 1px 5px; }
+pre { border-radius: 10px; }
+
+/* what floats over a page: menus, peeks, toasts, dialogs */
+.linkmenu, .m-menu, .peek, .toast, dialog {
+  background: var(--glass-fill), var(--glass-solid); border-color: var(--glass-line2); border-radius: 12px;
+  box-shadow: inset 0 1px 0 var(--glass-hi), 0 22px 48px -18px rgba(0, 0, 0, .6); }
+dialog::backdrop { background: rgba(4, 6, 12, .45); }
+
+/* progress: the Overview's meter, at the bars' size */
+.bar { background: var(--glass-soft); border-color: var(--glass-line); }
+.bar span { background: linear-gradient(90deg, var(--accent), color-mix(in srgb, var(--accent) 45%, #36d6c3)); opacity: .5; }
+/* a breakdown's work units, as glass cards */
+details.wu, details.bd-tail { background: var(--glass-fill), var(--glass-tint); border-color: var(--glass-line); border-radius: 14px;
+  box-shadow: inset 0 1px 0 var(--glass-hi), 0 14px 34px -26px rgba(0, 0, 0, .55); }

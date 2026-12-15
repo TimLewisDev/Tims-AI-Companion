@@ -434,10 +434,8 @@ through a feature, so most of it is in how it looks and sounds.
   - **The Overview is the section page** (`overview`, overview.js and overview.css; chosen
     on the mock-up board `docs/overview/agile/`, concept X1 "Glass inspector"). The sections
     are independent, so the page draws no line through them: a list of the sections grouped
-    by what can be done with each now, beside a card for the one picked. It is glass over a
-    slow gradient backdrop (the `--glass-*` tokens in theme.css, light and dark; `.ag`
-    redefines the page's neutrals to them, so the shared parts read on the glass). From the
-    top:
+    by what can be done with each now, beside a card for the one picked. It is in the app's
+    glass (see "The glass" below), with overview.css's own parts on it. From the top:
     - **The hero**: the feature's id chip, Merged and live chips (a live one links to its
       workflow tab), when it last changed, Cancel workflow, Stages, Refresh and Archive; the
       title in big type with the ticket under it; the drawer pills; and beside it the
@@ -683,6 +681,19 @@ folders and Claude Code's own install records; see
   toggle of our own, say) one block in the theme layer. The tray app follows:
   the page sends `mode`, and `App.xaml.cs` swaps the `TtAccent` brush Tatty is
   drawn with.
+- **The glass** is the whole app's look (`glass.css`, from the look the feature pages
+  set on the mock-up board's X1). One backdrop sits behind every page (`.app-mesh` in
+  index.html: soft colour in the mode's accent drifting by transform, and a faint grid),
+  and the theme layer's neutrals are the `--glass-*` tokens (`--bg`, a well inside the
+  glass, is the base made translucent; the page itself is the base). glass.css then
+  dresses the parts every page is made of: the top bar, the rail, a page's own title (in
+  big type), cards and list cards, buttons, fields, chips, tables, progress bars, menus,
+  peeks and toasts. It is loaded straight after style.css, so it takes the place of
+  style.css's own look while every page's stylesheet, loaded later, still has the last word
+  on its own parts; it changes no page's layout. The glass is faked (a translucent gradient, a 1px
+  highlight and a still shadow, no `backdrop-filter`), because the backdrop moves under
+  it; the motion is transforms only and, like the rest of the app's, not gated on reduced
+  motion. The shop keeps its own awning and shelves on it.
 
 ## Features and the workflow
 

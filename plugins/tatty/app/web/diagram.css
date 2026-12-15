@@ -109,8 +109,10 @@
 
 /* the pages it is on */
 .dgtabs { display: flex; gap: 4px; padding: 8px 16px 0; }
-.dgtabs a { padding: 4px 12px; border: 1px solid var(--line); border-bottom: none; border-radius: 6px 6px 0 0; color: var(--dim); text-decoration: none; }
-.dgtabs a.on { color: var(--ink); font-weight: 600; background: var(--panel); }
+.dgtabs a { padding: 4px 12px; border: 1px solid transparent; border-radius: 99px; color: var(--dim); text-decoration: none; }
+.dgtabs a:hover { background: var(--glass-hover); color: var(--ink); }
+.dgtabs a.on { color: var(--ink); font-weight: 600; background: color-mix(in srgb, var(--accent) 16%, transparent);
+  border-color: color-mix(in srgb, var(--accent) 38%, transparent); }
 #page-diagram.on { display: flex; flex-direction: column; min-height: 0; }
 #page-diagram .dgpanel { min-height: calc(100vh - 140px); }
 .fmain.fmain-diagram { padding: 0; overflow: hidden; display: flex; flex-direction: column; }

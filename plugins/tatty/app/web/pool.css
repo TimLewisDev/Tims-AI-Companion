@@ -1,7 +1,7 @@
 /* The Worktrees page (pool.js). */
 .pool-page { padding: 16px 20px 70px; display: flex; flex-direction: column; gap: 10px; max-width: 1100px; }
 .pool-head { display: flex; align-items: baseline; gap: 12px; flex-wrap: wrap; }
-.pool-head h2 { margin: 0; font-size: 19px; }
+.pool-head h2 { margin: 0; }  /* (its size is the glass's page title, glass.css) */
 .pool-repo { font-family: ui-monospace, Consolas, monospace; overflow-wrap: anywhere; }
 .pool-card { border: 1px solid var(--line); border-radius: 8px; padding: 12px 14px; display: flex; flex-direction: column; gap: 8px; }
 .pool-card h3 { margin: 0; font-size: 15px; }
@@ -12,7 +12,7 @@
 .pool-meter { height: 10px; border-radius: 5px; background: var(--line); overflow: hidden; }
 .pool-meter-used { height: 100%; background: var(--accent); }
 .pool-nums { display: flex; gap: 16px; flex-wrap: wrap; }
-.pool-busy { display: flex; align-items: center; gap: 8px; color: var(--accent); position: sticky; top: 0; z-index: 2; padding: 6px 0; background: var(--bg, inherit); }
+.pool-busy { display: flex; align-items: center; gap: 8px; color: var(--accent); position: sticky; top: 0; z-index: 2; padding: 6px 0; background: var(--glass-base); }
 /* a plain turning ring: set explicitly, as this machine's own animation settings would otherwise leave it still */
 .pool-table { border-collapse: collapse; width: 100%; }
 .pool-table th { text-align: left; font-weight: 600; color: var(--dim); font-size: 12.5px; padding: 4px 8px; border-bottom: 1px solid var(--line); }

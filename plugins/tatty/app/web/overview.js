@@ -80,12 +80,6 @@ function featureWaits(f) {
 
 // ---------------------------------------------------------------- the backdrop and glass parts
 
-function glassBackdrop() {
-  return el("div", { class: "ag-mesh", "aria-hidden": "true" },
-    el("div", { class: "ag-ml a" }, el("i", { class: "ag-bl ag-bl1" }), el("i", { class: "ag-bl ag-bl2" })),
-    el("div", { class: "ag-ml b" }, el("i", { class: "ag-bl ag-bl3" })),
-    el("div", { class: "ag-grid" }));
-}
 const sectionGlyph = (s, big) => el("span", { class: "ag-g st-" + glyphState(s) + (big ? " big" : ""), "aria-hidden": "true" }, SECTION_GLYPH[glyphState(s)] || "○");
 // Motion that says what changed (a card coming in, rows moving to their new group): transforms and opacity
 // only, and not gated on prefers-reduced-motion, like the rest of the app's motion (see style.css).
@@ -298,7 +292,7 @@ function overview(f) {
     if (s) cards.append(sectionCard(f, s, needs, going));
   }
 
-  const root = el("div", { class: "overview ag" }, glassBackdrop(),
+  const root = el("div", { class: "overview ag" },
     el("div", { class: "ag-page" },
       hero,
       f.toolbox ? "" : el("p", { class: "st missing" }, "Tatty can't find the TT toolbox, so it can't say where this feature stands."),
