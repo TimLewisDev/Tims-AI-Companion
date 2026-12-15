@@ -155,11 +155,30 @@ function makeTaskBoard(o) {
 
   function card(x) {
     const started = x.feature || (s.data.started || {})[x.id];
-    return el("div", { class: "tcard" + (o.cardClass ? " " + (o.cardClass(x) || "") : ""), tabindex: "0", role: "listitem", "data-id": x.id,
+    const node = el("div", { class: "tcard" + (o.cardClass ? " " + (o.cardClass(x) || "") : ""), tabindex: "0", role: "listitem", "data-id": x.id,
       "aria-label": `${x.id}: ${x.title}` },
       ...o.cardBody(x),
       started ? el("div", { class: "small jstarted" }, wfLine(x.id) || "Feature: " + started) : "",
       o.cardFoot ? o.cardFoot(x) : "");
+    return setContextMenu(node, () => cardMenu(x, node, started)); // split.js
+  }
+
+  // Right-clicking a card: open it, go to its feature, copy its ID, move it to another list.
+  function cardMenu(x, node, started) {
+    const list = node.parentElement && node.parentElement.dataset.list;
+    const items = [{ label: "Open", ok: true, title: `Open this ${o.noun}'s panel`, run: () => o.open(x.id) }];
+    if (typeof started === "string" && started) items.push({ label: "Go to its feature", ok: true, title: started, run: () => { location.hash = featureHref(started); } });
+    items.push({ label: `Copy ${x.id}`, ok: true, title: `Copy the ${o.noun}'s ID`, run: () => navigator.clipboard.writeText(x.id) });
+    if (s.view === "board" && list) {
+      const lists = [...(s.data.backlog ? [["backlog", "Backlog"]] : []), ...s.data.columns.map(c => [c.id, c.name])];
+      for (const [id, name] of lists) {
+        const here = id === list;
+        const refused = !here && o.canDrop && !o.canDrop(x.id, id);
+        items.push({ label: `Move to ${name}`, ok: !here && !refused, why: here ? "It is already there" : `A ${o.noun} can't be moved there`,
+          title: `Move it to ${name}`, run: () => moveTask(x.id, id, null, true) });
+      }
+    }
+    return { items, label: `Ways to use this ${o.noun}`, heading: x.id };
   }
 
   // ----------------------------------------------------------- columns

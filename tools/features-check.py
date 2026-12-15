@@ -574,6 +574,10 @@ def check_split(p):
     p.js(f"location.hash = '#workflows/' + encodeURIComponent('{tag}'); 1")
     wait(p, "document.querySelectorAll('.dpane .wtab').length === 2")
     res["afterMenus"] = {"tabs": p.js(panes), "doc": p.js(HEAD)}
+    # right-clicking a tab of the pane: Tatty's menu, with the ways to use that document and to close tabs (not the browser's)
+    prevented = right_click("document.querySelector('.dpane .wtab:not(.on)')")
+    res["paneTabMenu"] = {"prevented": prevented, "head": p.js("document.querySelector('.linkmenu-head').textContent"), "items": p.js(menu)}
+    p.js("document.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true })); 1")
     # a [[wikilink]] in the pane's document opens in the pane (its target is a tab already: that one comes up)
     p.js("[...document.querySelectorAll('.dpane a.doclink:not(.idlink)')].find(a => /Tech Plan/.test(a.dataset.doc)).click(); 1")
     wait(p, "/Plan/.test(HEAD)".replace("HEAD", HEAD))
@@ -680,7 +684,7 @@ def check_chats(p):
     p.js(f"location.hash = '#workflows/' + encodeURIComponent('{tag}'); 1")
     wait(p, "!!document.querySelector('.act.reply .codeblock')")
     res["codeBar"] = p.js("[...document.querySelectorAll('.act.reply .code-actions button')].map(b => b.textContent)")
-    # a right-click with nothing selected is the browser's own
+    # a right-click with nothing selected shows nothing: the browser's menu is never Tatty's
     res["noSelection"] = p.js("""(() => { getSelection().removeAllRanges(); const e = document.querySelector('.act.reply .md p');
                                  return { prevented: !e.dispatchEvent(new MouseEvent('contextmenu', { bubbles: true, cancelable: true })),
                                           menu: !!document.querySelector('.linkmenu') }; })()""")

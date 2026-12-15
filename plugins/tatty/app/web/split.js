@@ -77,6 +77,27 @@ function drawPaneTabs() {
       el("button", { type: "button", class: "x", title: "Close this document", "aria-label": "Close " + t.title, onclick: () => closePaneTab(t.key) }, "×"));
   }), el("button", { type: "button", class: "wtab-add", title: "New chat in the side panel", "aria-label": "New chat in the side panel",
     onclick: () => newChat("pane") }, "+"));
+  for (const n of paneStrip.querySelectorAll(".wtab")) setContextMenu(n, () => { const t = paneTabs.find(o => o.key === n.dataset.key); return t ? tabMenu(t) : null; });
+}
+
+// What a right-click on a tab of the pane offers: the ways to use that document (or chat), and to close tabs.
+function tabMenu(t) {
+  const others = paneTabs.filter(o => o.key !== t.key);
+  const closeAll = async keys => { for (const k of keys) await closePaneTab(k); };
+  const items = [];
+  if (t.kind !== "chat") {
+    const f = featureCache.get(t.feature);
+    items.push({ label: "Open in main panel", ok: true, title: "Go to the document's page", run: () => openItem(t.feature, t.file, t.at, "main") });
+    if (f && f.folder) {
+      const path = `${f.folder}/${t.file}`;
+      items.push({ label: "Copy path", ok: true, title: path, run: () => navigator.clipboard.writeText(path) });
+    }
+  }
+  items.push({ label: t.kind === "chat" ? "Close this chat" : "Close tab", ok: true, title: "", run: () => closePaneTab(t.key) });
+  items.push({ label: "Close other tabs", ok: others.length > 0, why: "It is the only tab", title: "Keep only this one",
+    run: () => closeAll(others.map(o => o.key)) });
+  items.push({ label: "Close all tabs", ok: true, title: "Empty the side panel", run: () => closeAll(paneTabs.map(o => o.key)) });
+  return { items, label: "Ways to use this tab", heading: t.title };
 }
 
 // Draws the tab, a document or a chat, into the pane.
@@ -302,7 +323,9 @@ function paneLeaveBlocked(r) {
 // ------------------------------------------------------------- the menu
 
 // Tatty's own right-click menu, in place of the browser's (whose "open in a new
-// window" opens nothing here). On a document link it offers the ways to open it:
+// window" opens nothing here; that one is never shown outside a text box). Elements
+// can bring their own items (setContextMenu below): a document's row, a side-panel
+// tab, a document in the rail. On a document link it offers the ways to open it:
 // Open (as a click does), Open in side panel, Open in main panel. When the
 // document is already open in the side panel, Open becomes Navigate to, which
 // moves that document to the item the link names. On selected text in a
@@ -363,18 +386,39 @@ function showMenu(x, y, items, label, heading = "", gone = null) {
   (buttons.find(b => !b.disabled) || buttons[0]).focus();
 }
 
+// Elements with a menu of their own: setContextMenu(node, () => ({ items, label, heading })) (the function may be
+// async). Right-clicking the node, or anything in it that has no menu of its own, shows those items.
+const ownMenus = new WeakMap();
+function setContextMenu(node, build) { ownMenus.set(node, build); return node; }
+
+// The browser's menu (open in a new window, view source, ...) does nothing useful in a desktop app, so Tatty never
+// shows it, except in a text box, where it is how you cut, copy and paste.
 document.addEventListener("contextmenu", async e => {
-  if (!e.target.closest || e.target.closest("input, textarea")) return; // the browser's own, for editing
-  const a = e.target.closest("a.doclink");
-  const pick = selectionPick(e.target); // chat.js
-  if (!a && !pick) return;
+  const target = e.target;
+  if (!target.closest || target.closest("input, textarea, [contenteditable='true']")) return; // the browser's own, for editing
+  if (e.defaultPrevented) return; // a surface with its own right-click (the whiteboard) has dealt with it
   e.preventDefault();
   closePeek(); // ids.js: the hover card, if one is up
   closeLinkMenu();
   const { clientX, clientY } = e;
+  const selected = String(getSelection() || "").trim(); // read now, while the selection is still there
+  let own = null, a = null;
+  for (let n = target; n && n.nodeType === 1 && !own; n = n.parentElement) {
+    if (ownMenus.has(n)) own = ownMenus.get(n);
+    else if (!a && n.matches("a.doclink")) a = n;
+  }
+  const pick = selectionPick(target); // chat.js
   const items = pick ? [askItem(pick)] : [];
-  if (a) items.push(...linkItems(await linkTarget(a)));
-  showMenu(clientX, clientY, items, a ? "Open this link" : "Ask about this");
+  let label = "Ask about this", heading = "";
+  if (own) {
+    const made = await own(e);
+    if (made) { items.push(...made.items); label = made.label || "Ways to use this"; heading = made.heading || ""; }
+  } else if (a) {
+    items.push(...linkItems(await linkTarget(a)));
+    label = "Open this link";
+  }
+  if (selected) items.push({ label: "Copy", ok: true, title: "Copy the selected text", run: () => navigator.clipboard.writeText(selected) });
+  if (items.length) showMenu(clientX, clientY, items, label, heading);
 });
 
 document.addEventListener("keydown", e => {

@@ -520,6 +520,22 @@ function drawTabs() {
         el("button", { type: "button", class: "x", title: "Close this chat", "aria-label": "Close " + (c.title || "the chat"),
           onclick: () => closeChatTab(c.id) }, "×"))),
     el("button", { type: "button", class: "wtab-add", title: "New chat", "aria-label": "New chat", onclick: () => newChat("strip") }, "+"));
+  // Right-clicking a workflow's tab, or a chat's: the ways to use it (split.js's setContextMenu)
+  for (const n of tabsNode.querySelectorAll(".wtab[data-tag]")) setContextMenu(n, () => {
+    const tag = n.dataset.tag, info = sessionInfo.get(tag) || tabList.get(tag);
+    if (!info) return null;
+    return { label: "Ways to use this workflow", heading: info.name, items: [
+      { label: "Open", ok: true, title: "Go to the workflow", run: () => { location.hash = "#workflows/" + encodeURIComponent(tag); } },
+      { label: "Go to its feature", ok: !!info.feature, why: "It has no feature", title: info.feature || "", run: () => { location.hash = featureHref(info.feature); } },
+      { label: LIVE.has(info.status) ? "Stop and close" : "Close tab", ok: true, danger: LIVE.has(info.status),
+        title: LIVE.has(info.status) ? "Ends its Claude session" : "Close the tab", run: () => closeTab(tag) }] };
+  });
+  for (const n of tabsNode.querySelectorAll(".wtab[data-chat]")) setContextMenu(n, () => {
+    const id = n.dataset.chat, c = chatList.get(id);
+    return { label: "Ways to use this chat", heading: (c && c.title) || "Chat", items: [
+      { label: "Open", ok: true, title: "Go to the chat", run: () => { location.hash = "#chats/" + encodeURIComponent(id); } },
+      { label: "Close chat", ok: true, title: "Close the tab", run: () => closeChatTab(id) }] };
+  });
 }
 
 async function loadTabs() {
@@ -671,7 +687,28 @@ function featureRow(f) {
     el("td", { class: "ag-dim" }, ago(f.updated)));
   // the whole row opens the feature (its link is the one keyboard stop)
   row.addEventListener("click", e => { if (!e.target.closest("a")) location.hash = href; });
-  return row;
+  return setContextMenu(row, () => featureRowMenu(f, href)); // split.js
+}
+
+// Right-clicking a feature in the table.
+function featureRowMenu(f, href) {
+  const merged = typeof featureMerged === "function" && featureMerged(f);
+  const next = sectionByKey(f, f.suggested);
+  const items = [{ label: "Open", ok: true, title: "Go to the feature's Overview", run: () => { location.hash = href; } }];
+  if (f.live && f.live.tag) items.push({ label: "Go to its session", ok: true, title: f.live.name, run: () => { location.hash = "#workflows/" + encodeURIComponent(f.live.tag); } });
+  if (next && !merged) items.push({ label: `Start ${SECTION_LABELS[next.key] || next.key}`, ok: !!next.canStart && !f.live, why: f.live ? "A session is running" : next.missing || "It can't start now",
+    title: "Opens the feature with that section's Start panel", run: () => {
+      location.hash = href;
+      let tries = 0; // overview.js's startFromOverview, once the feature's page has drawn its Start button
+      const wait = setInterval(() => {
+        if (document.getElementById("start-" + next.key)) { clearInterval(wait); startFromOverview(next.key); }
+        else if (++tries > 25) clearInterval(wait);
+      }, 200);
+    } });
+  items.push({ label: "Copy ID", ok: true, title: f.name, run: () => navigator.clipboard.writeText(f.name) });
+  items.push({ label: "Copy folder path", ok: !!f.folder, why: "The folder isn't known", title: f.folder || "", run: () => navigator.clipboard.writeText(f.folder) });
+  items.push({ label: "Archive", ok: !f.live, why: "A session is running", title: "Move it to Archived. Restore brings it back.", run: () => archiveFeature(f) }); // archive.js
+  return { items, label: "Ways to use this feature", heading: f.name };
 }
 
 // ------------------------------------------------------------- a new feature
@@ -911,6 +948,10 @@ function featureNav(f, current, board, opts = {}) {
       a.dataset.key = f.name + "/" + file;
       a.addEventListener("click", e => { e.preventDefault(); openInPane(f.name, file, ""); });
     }
+    // Right-clicking a document in the rail: the ways to open it (split.js)
+    if (file) setContextMenu(a, () => ({ items: [...linkItems({ name: f.name, file, at: "" }),
+      { label: "Copy path", ok: !!f.folder, why: "The feature's folder isn't known", title: `${f.folder}/${file}`, run: () => navigator.clipboard.writeText(`${f.folder}/${file}`) }],
+      label: "Ways to open this document", heading: label }));
     return a;
   };
   const docs = f.docList.map(d => item(d.doc, featureHref(f.name, d.file), current === d.file, (f.docList.some(o => o.prefix !== d.prefix) ? d.prefix + " · " : "") + ago(d.updated), d.file));

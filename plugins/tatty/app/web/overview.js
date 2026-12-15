@@ -103,11 +103,17 @@ function docRow(f, d, opts = {}) {
   const more = el("button", { type: "button", class: "ag-doc-more", "aria-label": `Ways to use ${d.doc}`, title: "Open it, copy its path, ask about it, start a section that reads it" }, "⋯");
   more.addEventListener("click", e => { e.preventDefault(); e.stopPropagation(); const r = more.getBoundingClientRect(); docMenu(f, d, r.left, r.bottom + 4); });
   const stale = (d.stale || "") && el("span", { class: "ag-doc-flag", title: d.stale }, "⚠ out of date");
-  return el("div", { class: (opts.chip ? "ag-dchip" : "ag-doc") + (d.stale ? " stale" : ""), title: opts.chip ? docMeta(d) : "" },
+  const row = el("div", { class: (opts.chip ? "ag-dchip" : "ag-doc") + (d.stale ? " stale" : ""), title: opts.chip ? docMeta(d) : "" },
     icon("documents"), link, opts.chip ? "" : stale, more);
+  // Right-clicking anywhere on the row gives the ⋯ menu's items (split.js's setContextMenu).
+  return setContextMenu(row, () => ({ items: docMenuItems(f, d), label: "Ways to use this document", heading: d.doc }));
 }
 
 function docMenu(f, d, x, y) {
+  showMenu(x, y, docMenuItems(f, d), "Ways to use this document", d.doc); // split.js
+}
+
+function docMenuItems(f, d) {
   const items = linkItems({ name: f.name, file: d.file, at: "" }); // split.js: Open, Open in side panel, Open in main panel
   const path = `${f.folder}/${d.file}`;
   items.push({ label: "Copy path", ok: true, title: path, run: () => navigator.clipboard.writeText(path) });
@@ -125,7 +131,7 @@ function docMenu(f, d, x, y) {
   }
   if (d.doc === "Ticket" && (f.sections || []).some(s => s.quickOk) && document.getElementById("quick-start"))
     items.push({ label: "Quick start from it", ok: true, title: "For a small change", run: () => document.getElementById("quick-start").click() });
-  showMenu(x, y, items, "Ways to use this document", d.doc); // split.js
+  return items;
 }
 
 // ---------------------------------------------------------------- the Overview
