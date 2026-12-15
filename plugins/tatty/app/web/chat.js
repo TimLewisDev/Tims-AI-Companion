@@ -59,11 +59,15 @@ function chatView(id, opts = {}) {
         chat.cost ? ` · $${chat.cost.toFixed(2)} so far` : ""));
     ctxSlot.replaceChildren(chat.context ? contextChip(chat) : "");
     if (drawn !== chat.messages.length) {
-      drawn = chat.messages.length;
-      list.replaceChildren(...(chat.messages.length ? chat.messages.map(m => chatMessage(m, chat))
+      // a message that arrives is added after the ones drawn (a long session is dozens of rendered answers, and drawing them all
+      // again for each new one is what made it stutter); anything else draws the list afresh
+      const grew = drawn > 0 && chat.messages.length > drawn && list.children.length === drawn;
+      if (grew) list.append(...chat.messages.slice(drawn).map(m => chatMessage(m, chat)));
+      else list.replaceChildren(...(chat.messages.length ? chat.messages.map(m => chatMessage(m, chat))
         : [el("li", { class: "chat-msg dim" }, opts.empty ? opts.empty : chat.kind === "side"
           ? "Ask your question about it: the context above goes in front of your first message."
           : `Ask anything. The chat can read ${chat.project} and use the toolbox's skills, but can't change anything.`)]));
+      drawn = chat.messages.length;
       list.scrollTop = list.scrollHeight;
     }
     const busy = !!chat.busy;

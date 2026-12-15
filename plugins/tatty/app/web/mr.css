@@ -18,7 +18,7 @@
 .mr-person .mr-badge { font-size: 10px; font-weight: 800; width: 15px; height: 15px; border-radius: 50%; display: inline-flex; align-items: center; justify-content: center; background: var(--line); color: var(--ink); }
 .mr-person.ok { border-color: color-mix(in srgb, var(--ok) 55%, var(--line)); }
 .mr-person.ok .mr-badge { background: var(--ok); color: var(--on-accent); }
-.mr-person.bad { border-color: var(--bad); box-shadow: 0 0 0 0 color-mix(in srgb, var(--bad) 50%, transparent); }
+.mr-person.bad { border-color: var(--bad); }
 .mr-person.bad .mr-badge { background: var(--bad); color: #fff; }
 .mr-label { --h: 200; font-size: 11.5px; padding: 1px 9px; border-radius: 999px; color: hsl(var(--h) 55% 32%); background: hsl(var(--h) 70% 90%); border: 1px solid hsl(var(--h) 45% 78%); }
 :root[data-theme="dark"] .mr-label { color: hsl(var(--h) 70% 82%); background: hsl(var(--h) 35% 22%); border-color: hsl(var(--h) 30% 36%); }
@@ -37,7 +37,7 @@
 .mr-signals { display: flex; flex-wrap: wrap; gap: 8px; position: relative; z-index: 1; }
 
 /* ---- the status pills */
-.mr-sig { display: inline-flex; align-items: center; gap: 7px; padding: 5px 12px 5px 8px; border-radius: 999px; border: 1px solid var(--line); background: var(--bg); color: var(--ink); font: inherit; font-size: 12.5px; cursor: default; transition: transform .15s ease, box-shadow .15s ease; }
+.mr-sig { position: relative; display: inline-flex; align-items: center; gap: 7px; padding: 5px 12px 5px 8px; border-radius: 999px; border: 1px solid var(--line); background: var(--bg); color: var(--ink); font: inherit; font-size: 12.5px; cursor: default; transition: transform .15s ease, box-shadow .15s ease; }
 .mr-sig:hover, .mr-sig:focus-visible { transform: translateY(-1px); box-shadow: 0 3px 10px color-mix(in srgb, var(--ink) 14%, transparent); outline: none; }
 .mr-sig-ic { width: 20px; height: 20px; border-radius: 50%; display: inline-flex; align-items: center; justify-content: center; font-size: 11px; font-weight: 800; background: var(--line); color: var(--ink); flex: none; }
 .mr-sig b { font-weight: 800; }
@@ -87,9 +87,14 @@
 /* ---- comment threads */
 .mr-bar-top { display: flex; align-items: center; gap: 14px; margin: 2px 0 6px; }
 .mr-group h4 { margin: 14px 0 8px; font-family: ui-monospace, Consolas, monospace; font-size: 12.5px; font-weight: 500; text-transform: none; letter-spacing: 0; color: var(--dim); overflow-wrap: anywhere; }
-.mr-thread { position: relative; display: flex; flex-direction: column; gap: 9px; margin-bottom: 10px; padding-left: 18px; overflow: hidden; transition: transform .18s ease, box-shadow .18s ease, border-color .18s ease; }
+/* A long discussion is many cards, most of them off the screen: from the fifth card on (`far`, set by the page) the browser skips
+   laying out and painting the ones that are (content-visibility), keeping the height it last measured, so opening, redrawing
+   and scrolling cost what is in view. (What is skipped has no innerText: the first few cards are drawn whole.)
+   No lift or blurred shadow on hover: a card is large and on a big screen that is a repaint of it on every step of the move. */
+.mr-thread { position: relative; display: flex; flex-direction: column; gap: 9px; margin-bottom: 10px; padding-left: 18px; overflow: hidden; transition: border-color .18s ease; }
+.mr-thread.far { content-visibility: auto; contain-intrinsic-size: auto 300px; }
 .mr-thread::before { content: ""; position: absolute; left: 0; top: 0; bottom: 0; width: 4px; background: var(--line); }
-.mr-thread:hover { transform: translateY(-1px); box-shadow: 0 6px 18px color-mix(in srgb, var(--ink) 11%, transparent); }
+.mr-thread:hover { border-color: color-mix(in srgb, var(--accent) 45%, var(--line)); }
 .mr-thread.needs::before { background: linear-gradient(180deg, var(--warn), color-mix(in srgb, var(--warn) 40%, transparent)); }
 .mr-thread.ready::before { background: linear-gradient(180deg, var(--accent), color-mix(in srgb, var(--accent) 40%, transparent)); }
 .mr-thread.chosen { border-color: var(--accent); box-shadow: 0 0 0 1px var(--accent), 0 6px 20px color-mix(in srgb, var(--accent) 18%, transparent); }
@@ -206,29 +211,34 @@ button.busy { cursor: progress; }
 @keyframes mr-pop-in { from { opacity: 0; transform: translateY(3px) scale(.98); } to { opacity: 1; transform: none; } }
 @keyframes mr-shimmer { to { background-position: -200% 0; } }
 @keyframes mr-sweep { from { transform: translateX(-100%); } to { transform: translateX(350%); } }
-@keyframes mr-ring-bad { 0% { box-shadow: 0 0 0 0 color-mix(in srgb, var(--bad) 55%, transparent); } 70%, 100% { box-shadow: 0 0 0 9px transparent; } }
-@keyframes mr-ring-warn { 0% { box-shadow: 0 0 0 0 color-mix(in srgb, var(--warn) 50%, transparent); } 70%, 100% { box-shadow: 0 0 0 8px transparent; } }
-@keyframes mr-ring-accent { 0% { box-shadow: 0 0 0 0 var(--mr-ring); } 70%, 100% { box-shadow: 0 0 0 9px transparent; } }
+/* A ring that pulses out of a pill or a button is a pseudo-element drawn once (a border) and moved with transform and opacity,
+   which the browser does without painting again. (The first version animated a box-shadow's spread: every frame was a
+   repaint, per card, for as long as the page was open.) What only asks to be noticed pulses a few times and rests; what is
+   going on (checks running, an agent working) keeps moving. */
+@keyframes mr-ring { 0% { opacity: .75; transform: scale(1); } 70%, 100% { opacity: 0; transform: scale(var(--ring-x, 1.1), var(--ring-y, 1.45)); } }
+.mr-sig.bad::before, .mr-sig.warn::before, .mr-person.bad::before, .mr-bar.lit #mr-change::after { content: ""; position: absolute; inset: -1px; border-radius: inherit; border: 2px solid var(--ring, var(--accent));
+  opacity: 0; pointer-events: none; }
+.mr-sig.bad, .mr-person.bad { --ring: var(--bad); }
+.mr-sig.warn { --ring: var(--warn); }
+.mr-bar.lit #mr-change { position: relative; --ring: var(--accent); --ring-x: 1.08; --ring-y: 1.5; }
 @keyframes mr-glow { 0%, 100% { opacity: .55; } 50% { opacity: 1; } }
 @keyframes mr-pop-ok { 0% { transform: scale(.6); } 60% { transform: scale(1.14); } 100% { transform: scale(1); } }
 @keyframes mr-bump { 0% { transform: scale(1); } 35% { transform: scale(1.025); } 100% { transform: scale(1); } }
 @keyframes mr-cheer-in { 0% { opacity: 0; transform: scale(.94); } 60% { transform: scale(1.02); } 100% { opacity: 1; transform: none; } }
-.mr-page:not(.still) .mr-hero, .mr-page:not(.still) .mr-over, .mr-page:not(.still) .mr-grid > *, .mr-page:not(.still) .mr-skel { animation: mr-in .4s ease-out both; }
+.mr-page:not(.still):not(.settled) .mr-hero, .mr-page:not(.still):not(.settled) .mr-over, .mr-page:not(.still) .mr-grid > *, .mr-page:not(.still) .mr-skel { animation: mr-in .4s ease-out both; }
 .mr-page:not(.still) .mr-thread.enter { animation: mr-in .38s ease-out both; animation-delay: calc(var(--i, 0) * 45ms); }
-.mr-page:not(.still) .mr-sig.bad { animation: mr-ring-bad 1.7s ease-out infinite; }
-.mr-page:not(.still) .mr-sig.warn { animation: mr-ring-warn 2s ease-out infinite; }
+.mr-page:not(.still) .mr-sig.bad::before { animation: mr-ring 1.7s ease-out 4; }
+.mr-page:not(.still) .mr-sig.warn::before { animation: mr-ring 2s ease-out 4; }
 .mr-page:not(.still) .mr-sig.run .mr-sig-ic { animation: mr-glow 1.4s ease-in-out infinite; }
 .mr-page:not(.still) .mr-sig.ok .mr-sig-ic { animation: mr-pop-ok .5s cubic-bezier(.3, 1.5, .5, 1) both; }
-.mr-page:not(.still) .mr-person.bad { animation: mr-ring-bad 1.7s ease-out infinite; }
+.mr-page:not(.still) .mr-person.bad::before { animation: mr-ring 1.7s ease-out 4; }
 .mr-page:not(.still) .mr-person.ok .mr-badge { animation: mr-pop-ok .5s cubic-bezier(.3, 1.5, .5, 1) both; }
-.mr-page:not(.still) .mr-dot { animation: mr-glow 1.2s ease-in-out infinite; }
-.mr-page:not(.still) .mr-thread.ready::before { animation: mr-glow 1.8s ease-in-out infinite; }
-.mr-page:not(.still) .mr-thread.ready { animation: mr-ring-accent 2.6s ease-out infinite; }
-.mr-page:not(.still) .mr-thread.ready.enter { animation: mr-in .38s ease-out both, mr-ring-accent 2.6s ease-out 1s infinite; animation-delay: calc(var(--i, 0) * 45ms), 1s; }
+.mr-page:not(.still) .mr-dot { animation: mr-glow 1.2s ease-in-out 6; }
+.mr-page:not(.still) .mr-thread.ready::before { animation: mr-glow 1.8s ease-in-out 4; }
 .mr-page:not(.still) .mr-thread.working::after, .mr-page:not(.still) .mr-sig.run::after { content: ""; position: absolute; left: 0; top: 0; height: 3px; width: 30%; background: linear-gradient(90deg, transparent, var(--accent), transparent); animation: mr-sweep 1.1s ease-in-out infinite; }
 .mr-page:not(.still) .mr-skel span { animation: mr-shimmer 1.3s linear infinite; }
 .mr-page:not(.still) .mr-bar.bump { animation: mr-bump .45s ease-out; }
-.mr-page:not(.still) .mr-bar.lit #mr-change { animation: mr-ring-accent 2s ease-out infinite; }
+.mr-page:not(.still) .mr-bar.lit #mr-change::after { animation: mr-ring 2s ease-out 4; }
 .mr-page:not(.still) .mr-cheer { animation: mr-cheer-in .55s cubic-bezier(.3, 1.4, .5, 1) both; }
 .mr-page:not(.still) .mr-action { animation: mr-pop-ok .45s cubic-bezier(.3, 1.5, .5, 1) both; }
 .mr-page.still *, .mr-page.still *::before, .mr-page.still *::after { animation: none !important; transition: none !important; }
@@ -236,6 +246,10 @@ button.busy { cursor: progress; }
 .mr-thread.working { position: relative; }
 
 @media (max-width: 1000px) { .mr-diff, .mr-grid, .mr-over-body { grid-template-columns: minmax(0, 1fr); } }
+
+/* The glass's drifting backdrop (overview.css) is paused while a merge request page is open: it is the one thing that keeps the
+   screen changing when nothing else is, and over Remote Desktop every frame of it is sent. It starts again on any other page. */
+body:has(.mr-page, .mrs-page) .ag-ml { animation-play-state: paused; }
 
 /* ---- the Overview's button to this page */
 .mr-gate { display: flex; flex-direction: column; align-items: center; gap: 6px; margin: 2px 0 10px; }

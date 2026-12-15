@@ -128,7 +128,7 @@ async function mrsDetail(box, key, tab0) {
     btn.disabled = true; btn.replaceChildren(...spun(text));
     try { await api1(route, body); if (!busy(id)) view.data.busy.push(id); }
     catch (e) { alert(mrsErr(e)); }
-    draw(); reload(false);
+    drawBody(); reload(false);
   };
 
   view.onEvent = ev => {
@@ -280,7 +280,7 @@ async function mrsDetail(box, key, tab0) {
       if (table) {
         for (const t of mr.threads.filter(x => x.path === path && x.line)) {
           inlineCard(table, t.line, "new", el("div", { class: "card mrs-thread-inline" + (t.resolved ? " resolved" : "") }, mrNotes(t).slice(0, 3),
-            el("button", { type: "button", class: "linkish", onclick: () => { view.tab = "discussion"; draw(); } }, "open in Discussion")));
+            el("button", { type: "button", class: "linkish", onclick: () => { view.tab = "discussion"; drawBody(); } }, "open in Discussion")));
         }
         for (const p of pending().filter(x => x.path === path)) inlineCard(table, p.side === "old" ? p.oldLine : p.line, p.side === "old" ? "old" : "new", pendingCard(p));
       }
@@ -430,7 +430,7 @@ async function mrsDetail(box, key, tab0) {
     const strip = el("div", { class: "mrs-work-strip card", id: "mrs-work-strip" }, el("div", { class: "mrs-work-chips" }, chips),
       el("div", { class: "dim small" }, w.dir ? `Works in ${w.dir}` : `${w.repo}`), why, files, el("div", { class: "start-actions" }, actions), note);
     return el("div", { class: "mrs-work", id: "mrs-work" }, strip, view.work && view.work.chat ? view.work.chat.node
-      : w.can ? el("p", { class: "dim small" }, "Starting the session…") : "");
+      : w.can ? el("p", { class: "dim small" }, ...spun("Starting the session…")) : "");
   };
 
   // ---- the discussion
@@ -440,7 +440,7 @@ async function mrsDetail(box, key, tab0) {
     const resolved = mr.threads.filter(t => t.resolved).length;
     const toggle = el("label", { class: "small" }, el("input", { type: "checkbox", id: "mrs-all" }), ` Show the ${resolved} resolved`);
     toggle.querySelector("input").checked = view.all;
-    toggle.querySelector("input").addEventListener("change", e => { view.all = e.target.checked; draw(); });
+    toggle.querySelector("input").addEventListener("change", e => { view.all = e.target.checked; drawBody(); });
     const card = (t, i) => {
       const st = view.data.state.replies[t.id] || {};
       const rec = st.recommendation || {};
@@ -458,8 +458,8 @@ async function mrsDetail(box, key, tab0) {
       } }, "Post reply…");
       const resolve = el("button", { type: "button", class: "mrs-resolve", onclick: async () => { if (await sheet([{ kind: "resolve", tid: t.id, on: !t.resolved }], t.resolved ? "Reopen this thread" : "Resolve this thread")) reload(true); } },
         t.resolved ? "Reopen…" : "Resolve…");
-      const out = el("div", { class: "card mr-thread mrs-thread" + (t.resolved ? " resolved" : ""), "data-id": t.id },
-        mrThreadHead(t, x => { view.tab = "files"; view.file = x.path; draw(); }), ...mrNotes(t),
+      const out = el("div", { class: "card mr-thread mrs-thread" + (i >= MR_NEAR ? " far" : "") + (t.resolved ? " resolved" : ""), "data-id": t.id },
+        mrThreadHead(t, x => { view.tab = "files"; view.file = x.path; drawBody(); }), ...mrNotes(t),
         el("div", { class: "mr-actions" }, help, working ? el("span", { class: "dim small mr-step", "data-step": t.id }, view.steps[t.id] || "Starting") : "",
           working ? el("button", { type: "button", onclick: () => api1("cancel", { tid: t.id }) }, "Stop") : ""),
         rec.error ? el("p", { class: "st missing mr-error" }, rec.error) : "",
@@ -481,7 +481,7 @@ async function mrsDetail(box, key, tab0) {
     const results = ((d.state.rereview || {}).results || []).filter(x => threads.some(t => t.id === x.tid));
     if (!cands.length && !results.length && !running) return "";
     const thread = tid => threads.find(t => t.id === tid) || {};
-    const whereBtn = tid => { const t = thread(tid); return t.path ? el("button", { type: "button", class: "mr-where", onclick: () => { view.tab = "files"; view.file = t.path; draw(); } }, `${t.path}:${t.line || ""}`) : el("span", { class: "chip route" }, "general"); };
+    const whereBtn = tid => { const t = thread(tid); return t.path ? el("button", { type: "button", class: "mr-where", onclick: () => { view.tab = "files"; view.file = t.path; drawBody(); } }, `${t.path}:${t.line || ""}`) : el("span", { class: "chip route" }, "general"); };
     const picks = new Map();
     const label = n => n ? `Re-review ${n} addressed comment${n === 1 ? "" : "s"}` : "Nothing ticked";
     const go = el("button", { type: "button", class: "primary", id: "mrs-again", disabled: running || !cands.length,
@@ -546,7 +546,7 @@ async function mrsDetail(box, key, tab0) {
       box.checked = !view.ticked || view.ticked.has(p.cid);
       box.addEventListener("change", () => { view.ticked = new Set([...checks].filter(([, b]) => b.checked).map(([c]) => c)); sendBtn.disabled = !view.ticked.size; sendBtn.textContent = label(view.ticked.size); });
       checks.set(p.cid, box);
-      const where = p.path ? el("button", { type: "button", class: "mr-where", onclick: () => { view.tab = "files"; view.file = p.path; draw(); } }, `${p.path}:${p.side === "old" ? p.oldLine : p.line || ""}`) : el("span", { class: "chip route" }, "general");
+      const where = p.path ? el("button", { type: "button", class: "mr-where", onclick: () => { view.tab = "files"; view.file = p.path; drawBody(); } }, `${p.path}:${p.side === "old" ? p.oldLine : p.line || ""}`) : el("span", { class: "chip route" }, "general");
       const c = pendingCard(p);
       c.querySelector(".mrs-pending-head").prepend(box, where);
       return c;
@@ -592,16 +592,28 @@ async function mrsDetail(box, key, tab0) {
       el("div", { class: "mr-signals", id: "mrs-signals" }, mrSignals(mr, true)));
     const nPend = pending().length;
     const tabs = [["overview", "Overview"], ["files", `Files · ${mr.files.length}`], ["discussion", `Discussion · ${mr.threads.filter(mrOpen).length}`], ["review", `Review${nPend ? " · " + nPend + " draft" + (nPend === 1 ? "" : "s") : ""}${(d.again || []).length ? " · " + d.again.length + " to re-check" : ""}`]];
-    const body = view.tab === "files" ? filesTab() : view.tab === "discussion" ? discussion() : view.tab === "review" ? reviewTab()
-      : el("div", {}, el("div", { class: "card" }, mrPeopleBlock(mr)), mrOverviewTab(mr));
     const main = el("div", { class: "mrs-main-col" }, el("a", { href: "#mrs", class: "small" }, "← Merge requests"), hero,
       d.why ? el("p", { class: "st missing", id: "mrs-why" }, d.why) : "",
       el("div", { class: "mr-tabs", role: "tablist" }, tabs.map(([k, label]) => el("button", { type: "button", role: "tab", "data-tab": k, class: view.tab === k ? "on" : "", "aria-selected": String(view.tab === k),
-        onclick: () => { view.tab = k; history.replaceState(null, "", mrsHref(key, k)); draw(); } }, label))),
-      el("div", { class: "mr-body" }, body));
+        onclick: () => { view.tab = k; history.replaceState(null, "", mrsHref(key, k)); drawBody(); } }, label))),
+      el("div", { class: "mr-body" }, bodyOf(mr)));
     const askCol = el("aside", { class: "mrs-ask card", hidden: true });
     root.replaceChildren(main, askCol);
     drawAsk();
+  }
+
+  const bodyOf = mr => (view.tab === "files" ? filesTab() : view.tab === "discussion" ? discussion() : view.tab === "review" ? reviewTab()
+    : el("div", {}, el("div", { class: "card" }, mrPeopleBlock(mr)), mrOverviewTab(mr)));
+
+  // A tab, or anything else that only changes what is under the tabs: that is drawn again, and the hero, the pills and the side
+  // column (its chat, with its scroll and what is typed in it) are left as they are.
+  function drawBody() {
+    const mr = view.data && view.data.mr;
+    if (!mr || !root.querySelector(".mr-body")) return draw();
+    mrPopHide();
+    root.classList.toggle("still", !mrMotion());
+    for (const b of root.querySelectorAll(".mr-tabs button")) { const on = b.dataset.tab === view.tab; b.classList.toggle("on", on); b.setAttribute("aria-selected", String(on)); }
+    root.querySelector(".mr-body").replaceChildren(bodyOf(mr));
   }
 
   async function reload(force) {
@@ -609,8 +621,14 @@ async function mrsDetail(box, key, tab0) {
     try { d = await api("/api/mrs/one?key=" + enc(key) + (force ? "&force=1" : "")); }
     catch (e) { if (!view.data) root.replaceChildren(el("p", { class: "st missing pad" }, mrsErr(e))); return; }
     if (view !== mrsView || !box.isConnected) return;
+    // A read that comes back the same as what is drawn changes nothing, so nothing is drawn: the forced read on opening and the
+    // events that end in a read mostly find nothing new, and a redraw in the middle of a click or a session helps no one.
+    root.classList.toggle("still", !mrMotion()); // (the Motion switch, even when the read changes nothing to draw)
+    const sig = mrSig(d);
+    if (view.data && sig === view.drawnSig) return;
     view.data = d;
     if (mrsTyping(root)) return;
+    view.drawnSig = sig;
     draw();
   }
 

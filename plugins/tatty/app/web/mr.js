@@ -28,6 +28,11 @@ document.addEventListener("tt-event", e => {
   mrSoon = setTimeout(() => { if (view === mrView && view.main.isConnected) view.light(); }, 120);
 });
 
+// What a read of the page's data says apart from when it was made, to tell a read that found something new from one that did not.
+const mrSig = d => JSON.stringify(d, (k, v) => (k === "fetched" ? undefined : v));
+
+const MR_NEAR = 4; // the comment cards drawn whole; later ones are skipped by the browser while they are off the screen (mr.css, .far)
+
 const MR_STATE_CHIP = { opened: "now", merged: "done", closed: "todo" };
 const MR_ACTION = {
   act: { word: "Act on it", icon: "✎", tip: "The comment is right: a change is needed." },
@@ -306,12 +311,21 @@ async function mrPage(f, main) {
     const brief = [`${rv.length} reviewer${rv.length === 1 ? "" : "s"}`, (mr.assignees || []).length ? `${mr.assignees.length} assigned` : "", (mr.labels || []).length ? `${mr.labels.length} label${mr.labels.length === 1 ? "" : "s"}` : ""].filter(Boolean).join(" · ");
     const head = el("button", { type: "button", class: "mr-over-head", id: "mr-over-toggle", "aria-expanded": String(view.over) },
       el("span", { class: "mr-chev", "aria-hidden": "true" }, "▸"), el("strong", {}, "Overview"), el("span", { class: "dim small" }, view.over ? "" : brief));
-    head.addEventListener("click", () => { view.over = !view.over; localStorage.setItem(MR_OVER_KEY, view.over ? "open" : "closed"); draw(); });
+    head.addEventListener("click", () => { view.over = !view.over; localStorage.setItem(MR_OVER_KEY, view.over ? "open" : "closed"); redrawOver(); });
     const desc = el("div", { class: "mr-desc" + (view.more ? " more" : "") }, mr.description ? mdNode(mr.description) : el("p", { class: "dim" }, "No description."));
     const body = view.over ? el("div", { class: "mr-over-body" }, el("div", { class: "mr-over-desc" }, desc,
-      mr.description && mr.description.length > 280 ? el("button", { type: "button", class: "linkish", id: "mr-more", onclick: () => { view.more = !view.more; draw(); } }, view.more ? "Show less" : "Read more") : ""),
+      mr.description && mr.description.length > 280 ? el("button", { type: "button", class: "linkish", id: "mr-more", onclick: () => { view.more = !view.more; redrawOver(); } }, view.more ? "Show less" : "Read more") : ""),
       mrPeopleBlock(mr)) : "";
     return el("section", { class: "mr-over card" + (view.over ? " open" : ""), id: "mr-over" }, head, body);
+  };
+
+  // the panel alone: folding it or reading more never draws the hero, the pills or the comments again
+  const redrawOver = () => {
+    const old = root.querySelector("#mr-over");
+    if (!old || !view.data || !view.data.mr) return draw();
+    mrPopHide();
+    const nu = overviewPanel(view.data.mr);
+    old.replaceWith(nu);
   };
 
   // ---- one comment thread
@@ -321,7 +335,7 @@ async function mrPage(f, main) {
     const draft = st.draft || { text: "", edited: false, commit: "" };
     const working = busyNow().has(t.id);
     const stale = rec.action && rec.seen != null && rec.seen < t.notes.length;
-    const head = mrThreadHead(t, () => { view.tab = "diff"; view.file = t.path; draw(); });
+    const head = mrThreadHead(t, () => { view.tab = "diff"; view.file = t.path; drawBody(); });
     const notes = mrNotes(t);
     // Recommend action: the button turns to a spinner at once; the agent's steps appear as one line that changes in place
     const recommend = el("button", { type: "button", class: (rec.action ? "" : "primary") + (working ? " busy" : ""), id: "mr-recommend", disabled: working },
@@ -356,7 +370,7 @@ async function mrPage(f, main) {
     const spin = (() => { const m = spinnerMark("mr-spin mr-tick-spin"); m.hidden = true; return m; })();
     const reply = el("textarea", { class: "mr-draft", rows: 3, "aria-label": "Draft reply", spellcheck: "true", placeholder: "A reply to this comment, for you to post on the host" });
     reply.value = draft.text || "";
-    const card = el("div", { class: ["card", "mr-thread", enter ? "enter" : "", t.resolved ? "resolved" : "", t.outdated ? "outdated" : "", working ? "working" : "", st.selected ? "chosen" : "",
+    const card = el("div", { class: ["card", "mr-thread", i >= MR_NEAR ? "far" : "", enter ? "enter" : "", t.resolved ? "resolved" : "", t.outdated ? "outdated" : "", working ? "working" : "", st.selected ? "chosen" : "",
       !t.resolved && t.resolvable !== false && (!rec.action || stale) ? "needs" : "", rec.action === "act" && !st.selected && !t.resolved ? "ready" : ""].filter(Boolean).join(" "), "data-id": t.id });
     tick.addEventListener("change", () => {
       const on = tick.checked, s = tstate(t.id), r = s.recommendation || {};
@@ -415,6 +429,7 @@ async function mrPage(f, main) {
         draft.posted ? mrTip(el("span", { class: "chip done" }, "posted " + ago(draft.posted)), "Your reply was posted to the merge request: it is in the thread above.") : ""),
         reply, postErr, el("div", { class: "start-actions" }, post, copy)));
     card.style.setProperty("--i", String(Math.min(i, 12)));
+    card.dataset.pos = String(i);
     return card;
   };
 
@@ -424,7 +439,7 @@ async function mrPage(f, main) {
     const t = view.data && view.data.mr && view.data.mr.threads.find(x => x.id === tid);
     if (!old || !t) return;
     if (old.contains(document.activeElement) && document.activeElement.classList.contains("mr-draft")) { view.stale.add(tid); return; }  // not under someone typing
-    mrReplaceKeepingView(root, old, threadCard(t, 0, false));
+    mrReplaceKeepingView(root, old, threadCard(t, Number(old.dataset.pos) || 0, false));
   }
   function updateBar() {
     const old = root.querySelector(".mr-bar");
@@ -441,7 +456,7 @@ async function mrPage(f, main) {
     const open = mr.threads.filter(mrOpen).length, resolved = mr.threads.filter(t => t.resolved).length;
     const toggle = el("label", { class: "small" }, el("input", { type: "checkbox", id: "mr-all" }), ` Show the ${resolved} resolved`);
     toggle.querySelector("input").checked = view.all;
-    toggle.querySelector("input").addEventListener("change", e => { view.all = e.target.checked; draw(); });
+    toggle.querySelector("input").addEventListener("change", e => { view.all = e.target.checked; drawBody(); });
     let n = 0;
     return el("div", {}, view.cheer ? el("div", { class: "mr-cheer", id: "mr-cheer" }, el("span", {}, "✓"), " Every comment is resolved. Nicely done.") : "",
       el("div", { class: "mr-bar-top" }, el("strong", {}, `${open} open comment${open === 1 ? "" : "s"}`), resolved ? toggle : ""),
@@ -475,7 +490,7 @@ async function mrPage(f, main) {
         d.cut ? el("p", { class: "diff-note" }, "Only the first part of this file's change is shown.") : "",
         here.length ? el("div", { class: "mr-onfile" }, el("h4", {}, `${here.length} comment${here.length === 1 ? "" : "s"} on this file`), here.map(t => el("div", { class: "mr-onfile-row" },
           el("span", { class: "chip route" }, t.line ? "line " + t.line : "file"), el("span", {}, (t.notes[0].body || "").split("\n")[0].slice(0, 140)),
-          el("button", { type: "button", class: "linkish", onclick: () => { view.tab = "discussion"; draw(); const c = root.querySelector(`.mr-thread[data-id="${CSS.escape(t.id)}"]`); if (c) c.scrollIntoView({ block: "center" }); } }, "open")))) : "");
+          el("button", { type: "button", class: "linkish", onclick: () => { view.tab = "discussion"; drawBody(); const c = root.querySelector(`.mr-thread[data-id="${CSS.escape(t.id)}"]`); if (c) c.scrollIntoView({ block: "center" }); } }, "open")))) : "");
     };
     if (view.file && mr.files.some(x => x.path === view.file)) showFile(view.file);
     return el("div", { class: "mr-diff" }, list, pane);
@@ -492,11 +507,11 @@ async function mrPage(f, main) {
   };
 
   const startChange = async () => {
-    view.pending = true; view.said = ""; draw();
+    view.pending = true; view.said = ""; updateBar();
     try {
       tell("allow-foreground");
       const r = await api("/api/mr/change", { name: f.name });
-      if (r.waiting) { view.said = `Looking into ${r.waiting.length} comment${r.waiting.length === 1 ? "" : "s"} first; the session starts when they are done.`; draw(); return; }
+      if (r.waiting) { view.said = `Looking into ${r.waiting.length} comment${r.waiting.length === 1 ? "" : "s"} first; the session starts when they are done.`; updateBar(); return; }
       view.pending = false;
       featureCache.delete(f.name);
       if (r.ok) {
@@ -506,7 +521,7 @@ async function mrPage(f, main) {
       }
       view.said = "Couldn't open a terminal here. Run this yourself: " + (r.said || "");
     } catch (e) { view.pending = false; view.said = String(e.message || e); }
-    draw();
+    updateBar();
   };
 
   function draw() {
@@ -537,11 +552,27 @@ async function mrPage(f, main) {
       d.onSource === false ? el("p", { class: "small st missing", id: "mr-branch" }, `The repository is on ${d.branch || "a detached HEAD"}, not the merge request's branch ${mr.source}: a recommendation reads the code as it is checked out.`) : ""];
     const openN = mr.threads.filter(mrOpen).length;
     const tabs = [["overview", "Overview"], ["discussion", `Discussion · ${openN}`], ["diff", `Diff · ${mr.files.length}`]];
-    const body = view.tab === "diff" ? diffTab() : view.tab === "discussion" ? discussion() : mrOverviewTab(mr);
     root.replaceChildren(hero, ...notes, overviewPanel(mr), el("div", { class: "mr-tabs", role: "tablist" }, tabs.map(([k, label]) => el("button", { type: "button", role: "tab", "data-tab": k,
-      class: view.tab === k ? "on" : "", "aria-selected": String(view.tab === k), onclick: () => { view.tab = k; draw(); } }, label,
-      k === "discussion" && openN ? el("span", { class: "mr-dot", "aria-hidden": "true" }) : ""))), el("div", { class: "mr-body" }, body), view.tab === "discussion" && !mr.local ? changeBar() : "");
+      class: view.tab === k ? "on" : "", "aria-selected": String(view.tab === k), onclick: () => { view.tab = k; drawBody(); } }, label,
+      k === "discussion" && openN ? el("span", { class: "mr-dot", "aria-hidden": "true" }) : ""))), el("div", { class: "mr-body" }, bodyOf(mr)), view.tab === "discussion" && !mr.local ? changeBar() : "");
     view.counted = true;
+    // the hero and the panel fade in once, when the page first arrives, not again on every redraw
+    if (!root.classList.contains("settled")) setTimeout(() => root.classList.add("settled"), 700);
+  }
+
+  const bodyOf = mr => (view.tab === "diff" ? diffTab() : view.tab === "discussion" ? discussion() : mrOverviewTab(mr));
+
+  // A tab, or anything that only changes what is under the tabs: that and the change bar are drawn again, and the hero, the
+  // pills and the overview panel (and the scroll position of the page above them) are left as they are.
+  function drawBody() {
+    const mr = view.data && view.data.mr;
+    if (!mr || !root.querySelector(".mr-body")) return draw();
+    mrPopHide();
+    root.classList.toggle("still", !mrMotion());
+    for (const b of root.querySelectorAll(".mr-tabs button")) { const on = b.dataset.tab === view.tab; b.classList.toggle("on", on); b.setAttribute("aria-selected", String(on)); }
+    root.querySelector(".mr-body").replaceChildren(bodyOf(mr));
+    const bar = root.querySelector(".mr-bar"), want = view.tab === "discussion" && !mr.local;
+    if (want && !bar) root.append(changeBar()); else if (want) bar.replaceWith(changeBar()); else if (bar) bar.remove();
   }
 
   // A full read of the request (and the host, when its copy is old): on opening and on Refresh.
@@ -550,6 +581,11 @@ async function mrPage(f, main) {
     try { d = await api("/api/mr?name=" + enc(f.name) + (force ? "&force=1" : "")); }
     catch (e) { if (!view.data) root.replaceChildren(el("p", { class: "st missing pad" }, String(e.message || e))); return; }
     if (view !== mrView || !main.isConnected) return;
+    // A read that comes back the same as what is drawn changes nothing: the page, its scroll and what is being typed stay.
+    // (The forced read on opening, and every event that ends in a read, mostly find nothing new.)
+    root.classList.toggle("still", !mrMotion()); // (the Motion switch, even when the read changes nothing to draw)
+    const sig = mrSig(d);
+    if (view.data && sig === view.drawnSig && !(view.pending && d.mr && !d.busy.length)) return;
     view.data = d;
     const openNow = d.mr ? d.mr.threads.filter(mrOpen).length : null;
     const celebrate = view.prevOpen != null && view.prevOpen > 0 && openNow === 0 && d.mr && d.mr.threads.length > 0;
@@ -558,6 +594,7 @@ async function mrPage(f, main) {
     if (view.pending && d.mr && !d.busy.length) { view.pending = false; startChange(); return; }
     if (typing) return;
     if (celebrate) view.cheer = true;
+    view.drawnSig = sig;
     draw();
     if (celebrate && mrMotion() && window.TattyWallet && TattyWallet.burst) {
       const pill = root.querySelector(".mr-sig.comments");

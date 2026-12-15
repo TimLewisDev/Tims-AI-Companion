@@ -56,6 +56,7 @@ import time
 import urllib.error
 import urllib.parse
 import urllib.request
+from concurrent.futures import ThreadPoolExecutor
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 
@@ -7011,15 +7012,19 @@ def mrs_work_info(mr, roles):
     if mr.get("state") in ("merged", "closed"):
         out["why"] = f"The request is {mr['state']}."
         return out
-    out["current"] = current_branch(repo)
-    holder = worktree_holding(repo, src)
+    with ThreadPoolExecutor(max_workers=2) as pool:   # (each is a git process: asked together, not one after the other)
+        asked = pool.submit(current_branch, repo)
+        holder = worktree_holding(repo, src)
+        out["current"] = asked.result()
     if not holder:
         out["why"] = f"The repository is on {out['current'] or 'a detached HEAD'}, not on {src}."
         out["switch"] = True
         return out
     out["dir"] = holder
-    out["state"] = mrs_work_state(holder)
-    out["unpushed"], out["behind"], out["onRemote"] = mrs_work_commits(holder, src)
+    with ThreadPoolExecutor(max_workers=2) as pool:
+        asked = pool.submit(mrs_work_commits, holder, src)
+        out["state"] = mrs_work_state(holder)
+        out["unpushed"], out["behind"], out["onRemote"] = asked.result()
     if out["state"]["rebasing"]:
         out["why"] = "A rebase is in progress in that checkout: finish or abort it first."
     out["can"] = not out["why"]

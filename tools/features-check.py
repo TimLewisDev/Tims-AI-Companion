@@ -2397,7 +2397,7 @@ def check_mr(p):
     res["reviewerCard"] = p.js("document.querySelector('.mr-pop').innerText.replace(/\\s+/g, ' ').trim()")
     p.js("document.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape' })); 1")
     res["escCloses"] = p.js("!document.querySelector('.mr-pop')")
-    res["motion"] = p.js("""({ bad: getComputedStyle(document.querySelector('#mr-host .mr-sig.checks')).animationName, still: document.querySelector('#mr-host .mr-page').classList.contains('still') })""")
+    res["motion"] = p.js("""({ bad: getComputedStyle(document.querySelector('#mr-host .mr-sig.checks'), '::before').animationName, still: document.querySelector('#mr-host .mr-page').classList.contains('still') })""")
     res["overviewTab"] = p.js("""({ desc: document.querySelector('#mr-host .mr-fulldesc').innerText.slice(0, 40), dl: [...document.querySelectorAll('#mr-host .mr-dl dt')].map(d => d.textContent),
                                   folders: [...document.querySelectorAll('#mr-host .mr-folder code')].map(c => c.textContent), talk: document.querySelectorAll('#mr-host .mr-side .mr-who').length })""")
     # discussion
@@ -2492,7 +2492,7 @@ def check_mr(p):
                             added: [...document.querySelectorAll('#mr-host td.code.add')].map(td => td.textContent), onFile: document.querySelector('#mr-host .mr-onfile h4').textContent })""")
     # the Motion switch
     p.js("localStorage.setItem('tt-juice', 'off'); document.querySelector('#mr-host .mr-tabs button[data-tab=overview]').click(); 1")
-    res["still"] = p.js("""({ still: document.querySelector('#mr-host .mr-page').classList.contains('still'), anim: getComputedStyle(document.querySelector('#mr-host .mr-sig.checks')).animationName })""")
+    res["still"] = p.js("""({ still: document.querySelector('#mr-host .mr-page').classList.contains('still'), anim: getComputedStyle(document.querySelector('#mr-host .mr-sig.checks'), '::before').animationName })""")
     p.js("localStorage.removeItem('tt-juice'); 1")
     p.js("window.__f.merge.mr = { open: 1, total: 2, failed: 1, changes: 0, merge: 'blocked' }; 1")
     res["gateButton"] = p.js("""(() => { const g = mrGateButton(window.__f); const a = g.querySelector('a'); return { text: a.textContent, href: a.getAttribute('href'), pulse: a.classList.contains('gate-pulse'),
