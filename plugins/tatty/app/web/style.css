@@ -460,6 +460,7 @@ button.action-main:not(.primary) { background: var(--panel); }
 @keyframes pulse { 0% { box-shadow: 0 0 0 0 rgba(46,125,50,.5); } 70% { box-shadow: 0 0 0 8px rgba(46,125,50,0); } 100% { box-shadow: 0 0 0 0 rgba(46,125,50,0); } }
 .ended-session .pulse, .ended-session .live-say { display: none; }
 .live-meta { word-break: break-word; }
+.live-recover { display: flex; flex-wrap: wrap; gap: .5rem; align-items: center; margin: .4rem 0; }
 .live-questions:empty { display: none; }
 .live-questions .card.ask { border-width: 2px; }
 /* The questions already answered: small boxes titled by the question, opened by a click.

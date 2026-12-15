@@ -308,6 +308,7 @@ class State:
         self.cwd = cwd
         self.bash = bash
         self.cond = threading.Condition()
+        self.sessions_save_due = False  # a write of the sessions to disk is waiting (see save_sessions)
         self.events = []  # [{seq, type, ...}], replayed to every page
         self.questions = {}  # id -> {questions, answers, declined}
         self.inbox = collections.defaultdict(collections.deque)  # tag -> typed messages ("" the main session)
@@ -368,6 +369,25 @@ class State:
 
     def session_event(self, tag):
         self.emit("session", **self.session_view(self.sessions[tag]))
+        self.sessions_changed()
+
+    def sessions_changed(self):
+        """Write the sessions to disk soon (one write for a burst of changes)."""
+        with self.cond:
+            if self.sessions_save_due:
+                return
+            self.sessions_save_due = True
+        timer = threading.Timer(SESSIONS_SAVE_AFTER, self._save_sessions)
+        timer.daemon = True
+        timer.start()
+
+    def _save_sessions(self):
+        with self.cond:
+            self.sessions_save_due = False
+        try:
+            save_sessions(self)
+        except (OSError, ValueError, TypeError):
+            pass
 
     def wait_for(self, check, wait):
         """Wait up to `wait` seconds for check() to return something not None."""
@@ -669,6 +689,54 @@ def cache_sessions(state):
     tmp.write_text(json.dumps({"cachedAt": time.time(), "sessions": keep, "events": rows}, default=str), encoding="utf-8")
     os.replace(tmp, sessions_cache_file())
     return len(keep)
+
+
+SESSIONS_SAVE_AFTER = 2.0  # seconds a change waits, so a burst is one write
+SESSIONS_KEEP = 40  # sessions kept on disk, newest first
+SESSIONS_KEEP_DAYS = 14
+
+
+def sessions_store_file():
+    return home() / (f"sessions-{instance_id()}.json" if instance_id() else "sessions.json")
+
+
+def save_sessions(state):
+    """Keep the sessions Start opened that can still be opened again (they have reported their Claude
+    conversation, not ended, and their tab isn't closed) on disk, for a Tatty that was closed or restarted: how many.
+    Unlike the cache above this is not for one restart: it lets a session lost for any reason be resumed."""
+    cutoff = time.time() - SESSIONS_KEEP_DAYS * 86400
+    with state.cond:
+        keep = [dict(s) for s in state.sessions.values()
+                if s.get("feature") and s.get("claude") and not s.get("closed") and s.get("started", 0) > cutoff
+                and state.session_view(s)["status"] != "ended"]  # (one that said goodbye finished by itself)
+    keep = sorted(keep, key=lambda s: -s.get("started", 0))[:SESSIONS_KEEP]
+    f = sessions_store_file()
+    if not keep:
+        f.unlink(missing_ok=True)
+        return 0
+    f.parent.mkdir(parents=True, exist_ok=True)
+    tmp = f.with_suffix(".tmp")
+    tmp.write_text(json.dumps({"savedAt": time.time(), "sessions": keep}, default=str), encoding="utf-8")
+    os.replace(tmp, f)
+    return len(keep)
+
+
+def load_sessions(state):
+    """Take back the sessions kept on disk that this server doesn't know: how many. They are as they were
+    last seen, so a session whose claude is gone shows as lost (or ended), and can be resumed."""
+    try:
+        data = json.loads(sessions_store_file().read_text(encoding="utf-8"))
+        saved = [s for s in data.get("sessions") or [] if isinstance(s, dict) and isinstance(s.get("tag"), str)
+                 and isinstance(s.get("started"), (int, float)) and s.get("claude")]
+    except (OSError, ValueError, TypeError, AttributeError):
+        return 0
+    n = 0
+    with state.cond:
+        for s in saved:
+            if s["tag"] not in state.sessions:
+                state.sessions[s["tag"]] = {**s, "seen": float(s.get("seen") or 0), "loaded": True}
+                n += 1
+    return n
 
 
 def restore_sessions(state):
@@ -7298,7 +7366,7 @@ def session_name(base):
     return name
 
 
-def launch(state, project, name, prompt, tag, workdir="", flags=(), section="", run=""):
+def launch(state, project, name, prompt, tag, workdir="", flags=(), section="", run="", resume=""):
     """Open a new terminal running claude in the project, named, started with the
     prompt, carrying TATTY_SESSION so Tatty's mod there reports to this window.
     A workdir (the folder the work is done in, when that isn't the project) is
@@ -7308,6 +7376,8 @@ def launch(state, project, name, prompt, tag, workdir="", flags=(), section="", 
     A section (and its run id, the tag when none is given) is exported as TT_SECTION and
     TT_SECTION_RUN: the toolbox's skills stop at their own end and record that they finished
     under that run id, and the section's idle state comes from that record.
+    resume (a Claude session id) opens that conversation again (`claude --resume <id>`) instead of
+    starting one with a prompt; the tag, section and run are the lost session's own, so it carries on as itself.
     From a checkout (not an install) the session loads this plugin with
     --plugin-dir. Windows Terminal, else a cmd window; elsewhere Terminal.app;
     else the command to run is given. TATTY_DRYRUN=1 opens nothing.
@@ -7336,7 +7406,8 @@ def launch(state, project, name, prompt, tag, workdir="", flags=(), section="", 
         exports["TATTY_ROOT"] = Path(mine["root"]).as_posix()
     if os.environ.get("TATTY_HOME"):
         exports["TATTY_HOME"] = Path(os.environ["TATTY_HOME"]).as_posix()
-    run = " ".join(shlex.quote(a) for a in [Path(claude).as_posix(), *args, "-n", name, prompt])
+    tail = ["--resume", resume] if resume else ["-n", name, prompt]
+    run = " ".join(shlex.quote(a) for a in [Path(claude).as_posix(), *args, *tail])
     script = "\n".join([
         "#!/usr/bin/env bash",
         "export MSYS2_ARG_CONV_EXCL='*'",  # no path conversion of /tt-workflow and friends
@@ -7367,6 +7438,10 @@ def launch(state, project, name, prompt, tag, workdir="", flags=(), section="", 
     except OSError:
         pass
     return False, f"Open a new terminal and run:\n  {manual}"
+
+
+CONTINUE_NOTE = ("(An earlier session on this was lost part-way. Do not start over: read this feature's documents and "
+                 "carry on from where they say it stood, and say what you found before you change anything.)")
 
 
 def start_session(state, folder, body):
@@ -7412,6 +7487,9 @@ def _start_session(state, folder, body):
     cmd = command(row)
     if not cmd:
         return 400, {"error": "nothing left to run"}
+    if body.get("continues"):  # a new session carrying on what a lost one left: its documents say where it stood
+        fresh = False
+        cmd += " " + CONTINUE_NOTE
     review_repo, why = "", ""
     skill = row.get("skill")
     review = skill in (REVIEW_SKILL, SKILL_REVIEW, SKILL_APPLY, SKILL_MRCHANGE)  # these only read, or edit the reviewed branch as it is
@@ -7497,7 +7575,8 @@ def _start_session(state, folder, body):
             clear_start_choices(folder)  # the first Start that launches uses them; they are not applied again
         with state.cond:
             state.sessions[tag] = {"tag": tag, "feature": folder.name, "folder": folder.as_posix(), "name": name,
-                                   "command": cmd, "project": project, "workdir": workdir, "branch": branch.get("branch", ""),
+                                   "command": cmd, "project": project, "workdir": workdir, "addDir": workdir or add,
+                                   "branch": branch.get("branch", ""),
                                    "section": section, "started": time.time(), "status": "starting",
                                    "seen": 0.0, "claude": "", "doing": "", "usage": None, "model": model, "effort": effort}
         state.session_event(tag)
@@ -7668,7 +7747,7 @@ def section_refusal(state, folder, key, items=None):
     if not running:
         return None
     label = sections.SECTION_LABELS[key]
-    return {"error": f"{label} is already running: {running.get('name')}. Finish or close that session first.",
+    return {"error": f"{label} is already running: {running.get('name')}. Resume or continue it, or close it, first.",
             "session": {"tag": running.get("tag"), "name": running.get("name")}}
 
 
@@ -8002,6 +8081,59 @@ def claude_pid(s):
         if same and isinstance(d.get("pid"), int):
             return d["pid"]
     return 0
+
+
+def resume_session(state, tag):
+    """Open a lost or ended session's Claude conversation again (`claude --resume`) in a new terminal, as
+    the same session: same tag, folder, section and run, so the feature page carries on with it.
+    A claude of the old one still going is ended first, so two never share a conversation.
+    (http code, answer {ok, said})."""
+    with state.cond:
+        s = state.sessions.get(tag)
+        if not s or not s.get("feature"):
+            return 404, {"error": "no such session"}
+        view = state.session_view(s)
+        record = dict(s)
+    if view["status"] in ("starting", "running"):
+        return 409, {"error": "This session is still running."}
+    cid = str(record.get("claude") or "")
+    if not cid:
+        return 409, {"error": "It never reported its Claude conversation, so there is nothing to open again. Continue in a new session instead."}
+    if not conversation_exists(cid):
+        return 409, {"error": "Claude Code kept no conversation for it. Continue in a new session instead."}
+    if not os.path.isdir(record.get("project") or ""):
+        return 409, {"error": f"Its folder is gone: {record.get('project')}"}
+    pid = claude_pid(record) if view["status"] != "ended" else 0
+    if pid:
+        kill_pid(pid)
+    section = record.get("section") if record.get("section") in sections.SECTION_KEYS else ""
+    ok, said = launch(state, record["project"], record.get("name") or tag, "", tag, record.get("addDir") or record.get("workdir") or "",
+                      (), section, tag, resume=cid)
+    if not ok:
+        return 500, {"error": said}
+    with state.cond:
+        s.update(status="starting", seen=0.0, started=time.time(), closed=False, stopped=False, resumed=int(s.get("resumed") or 0) + 1)
+        s.pop("restored", None)
+    state.session_event(tag)
+    return 200, {"ok": True, "said": said}
+
+
+def continue_session(state, tag):
+    """Close a lost session and start its section again as a new session that carries on from the feature's
+    documents (see CONTINUE_NOTE). Only a section's session can be: (http code, answer as start_session's)."""
+    with state.cond:
+        s = state.sessions.get(tag)
+        record = dict(s) if s and s.get("feature") else None
+    folder = feature_dir(record["feature"]) if record else None
+    if not folder:
+        return 404, {"error": "no such session"}
+    key = session_section(record)
+    if key not in sections.SECTION_KEYS:
+        return 409, {"error": "Only a session started for one of the feature's sections can be continued. Open it again instead."}
+    if state.session_view(record)["status"] in ("starting", "running"):
+        return 409, {"error": "This session is still running."}
+    stop_session(state, tag)
+    return start_session(state, folder, {"name": folder.name, "section": key, "continues": True})
 
 
 def stop_session(state, tag):
@@ -17021,6 +17153,12 @@ class Handler(BaseHTTPRequestHandler):
         if path == "/api/session/stop":
             code, answer = stop_session(st, tag)
             return self.send(code, answer)
+        if path == "/api/session/resume":
+            code, answer = resume_session(st, str(b.get("tag", "")))
+            return self.send(code, answer)
+        if path == "/api/session/continue":
+            code, answer = continue_session(st, str(b.get("tag", "")))
+            return self.send(code, answer)
         if path == "/api/workflow/cancel":
             try:
                 code, answer = workflow_cancel(st, str(b.get("name", "")), str(b.get("client", ""))[:40])
@@ -17394,6 +17532,7 @@ def serve(cwd, bash):
     Handler.state, Handler.token, Handler.port = state, token, port
     state.httpd = httpd
     restore_sessions(state)  # the sessions a restart was told to keep (see "restarting")
+    load_sessions(state)  # and the ones kept on disk, to resume
     url = f"http://127.0.0.1:{port}/#token={token}"
     mine = instance_project()
     if mine:  # what this server runs answers for this project (see tatty-root.sh)

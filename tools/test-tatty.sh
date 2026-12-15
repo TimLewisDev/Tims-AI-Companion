@@ -2830,6 +2830,31 @@ has "an ended session is only dismissed" "$T/j" '"killed": false'
 alive "$PA" && ok "and nothing is killed" || bad "and nothing is killed"
 get /api/sessions >"$T/j"
 hasnt "and its tab goes" "$T/j" "\"tag\": \"$TA\""
+# A lost or ended session can be opened again (claude --resume) as itself, or its section started again beside it.
+post /api/start '{"name":"Demo","section":"plan"}' >"$T/j"
+TR=$(pick "$T/j" "d['tag']")
+post /api/hello "{\"session\":\"conv-r\",\"tag\":\"$TR\"}" >/dev/null
+[ "$(code -H "X-TT-Token: $K" -H 'Content-Type: application/json' -d "{\"tag\":\"$TR\"}" "$U/api/session/resume")" = 409 ] &&
+	ok "a running session is not resumed" || bad "a running session is not resumed"
+post /api/bye "{\"tag\":\"$TR\"}" >/dev/null
+post /api/session/resume "{\"tag\":\"$TR\"}" >"$T/j" 2>&1
+has "no kept conversation: nothing to resume" "$T/j" "kept no conversation"
+mkdir -p "$CLAUDE_CONFIG_DIR/projects/p" && echo '{}' >"$CLAUDE_CONFIG_DIR/projects/p/conv-r.jsonl"
+post /api/session/resume "{\"tag\":\"$TR\"}" >"$T/j"
+has "resume opens that conversation" "$T/j" "--resume conv-r"
+has "as the same session" "$T/j" "TATTY_SESSION=$TR"
+get /api/sessions >"$T/j"
+pick "$T/j" "[s['status'] for s in d if s['tag'] == '$TR'][0]" >"$T/f"
+has "it shows as starting again" "$T/f" "starting"
+[ "$(code -H "X-TT-Token: $K" -H 'Content-Type: application/json' -d '{"tag":"s-nope"}' "$U/api/session/resume")" = 404 ] &&
+	ok "resuming an unknown session refused" || bad "resuming an unknown session refused"
+post /api/bye "{\"tag\":\"$TR\"}" >/dev/null
+post /api/session/continue "{\"tag\":\"$TR\"}" >"$T/j"
+has "continue starts the section again" "$T/j" '"ok": true'
+has "and tells it to carry on, not start over" "$T/j" "carry on from where"
+get /api/sessions >"$T/j"
+pick "$T/j" "[s['status'] for s in d if s['tag'] == '$TR']" >"$T/f"
+hasnt "the lost session leaves the tabs" "$T/f" "ended"
 kill "$PA" 2>/dev/null; rm -f "$CLAUDE_CONFIG_DIR"/sessions/tab-*.json
 
 fi
@@ -6248,6 +6273,18 @@ has "and its feature" "$TATTY_HOME/sessions-cache.json" '"feature": "Demo"'
 [ "$(pick "$T/set" "d['update']['restart']['cached']")" = True ] && ok "the page is told they are cached" || bad "the page is told they are cached"
 get /api/events >"$T/ev"
 has "the page hears of what needs restarting" "$T/ev" '"restart"'
+# the sessions are also kept on disk (for a session lost long after, or a Tatty closed and opened again)
+for _ in $(seq 1 30); do [ -f "$TATTY_HOME/sessions.json" ] && break; sleep 0.2; done
+[ -f "$TATTY_HOME/sessions.json" ] && ok "the sessions are kept on disk" || bad "the sessions are kept on disk"
+has "with its Claude conversation" "$TATTY_HOME/sessions.json" '"claude": "claude-keep"'
+$PY - "$TATTY_HOME/sessions.json" <<'PYEOF'
+import json, sys, time
+f = sys.argv[1]
+d = json.load(open(f, encoding="utf-8"))
+d["sessions"].append({"tag": "s-disk", "feature": "Demo", "folder": "", "name": "From disk", "command": "", "project": "", "started": time.time() - 3600,
+                      "status": "running", "seen": time.time() - 3000, "claude": "conv-disk", "section": "plan"})
+json.dump(d, open(f, "w", encoding="utf-8"))
+PYEOF
 # restart
 OLDPID=$(json x 'd["pid"]'); OLDPORT=$P
 post /api/restart '{}' >"$T/j"
@@ -6266,6 +6303,7 @@ get /api/sessions >"$T/j"
 [ "$(pick "$T/j" "[s['feature'] for s in d if s['tag'] == '$RT']")" = "['Demo']" ] && ok "and its feature" || bad "and its feature"
 [ "$(pick "$T/j" "[s['status'] for s in d if s['tag'] == '$RT']")" = "['running']" ] && ok "running until it says otherwise" || bad "running until it says otherwise"
 [ ! -f "$TATTY_HOME/sessions-cache.json" ] && ok "the cache is used once" || bad "the cache is used once"
+[ "$(pick "$T/j" "[s['status'] for s in d if s['tag'] == 's-disk']")" = "['lost']" ] && ok "a session kept on disk comes back, lost, to be resumed" || bad "a session kept on disk comes back, lost" "$(head -c 600 "$T/j")"
 post /api/hello "{\"tag\":\"$RT\",\"session\":\"claude-keep\"}" >/dev/null
 get /api/sessions >"$T/j"
 [ "$(pick "$T/j" "[s['name'] for s in d if s['tag'] == '$RT']")" = "['$RN']" ] && ok "its mod saying hello again keeps what was restored" || bad "hello again keeps what was restored"

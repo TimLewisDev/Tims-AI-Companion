@@ -211,7 +211,7 @@ installed), and `update_managed_toolbox` fetches and fast-forwards it when no Cl
 installs exist. `update_standalone` updates Tatty itself: the newest GitHub release's
 `Tatty-Setup-<version>.exe` is downloaded, checked, and run with `/VERYSILENT` (hiding
 bootstrap's console); the server writes down its sessions (`cache_sessions`) and stops, and the
-installer's bootstrap starts Tatty again. LLM tools are set up in the Hub (`llm_setup_view` / `llm_setup_change`,
+installer's bootstrap starts Tatty again. **Getting a lost session back:** the sessions Start opened that have reported their Claude conversation (and aren't ended or closed) are also kept in `<home>/sessions.json` (`save_sessions`, `load_sessions`; 14 days, 40 newest), so one lost to a crash, a closed terminal or a Tatty restart is still listed, as lost. Its panel offers **Resume** (`/api/session/resume`: `claude --resume <id>` in a new terminal as the same tag, section and run) and **Continue in a new session** (`/api/session/continue`: closes it and starts its section again with `CONTINUE_NOTE`, which tells the new session to read the feature's documents and carry on). LLM tools are set up in the Hub (`llm_setup_view` / `llm_setup_change`,
 `/api/llm-setup`): winget install on a thread, sign-in in a terminal window through the tool's
 own login, then `llms.sh connect`. The exes are self-contained single-file `win-x64` publishes
 (`tools/build-installer.ps1`), so the machine needs no .NET. `server.py` takes them

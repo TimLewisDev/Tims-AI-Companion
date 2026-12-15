@@ -1867,8 +1867,28 @@ function sessionPanel(f, s, showWhere, quiet, whereLabel = "Where it stands") {
   const edge = () => list.classList.toggle("more", list.scrollHeight - list.scrollTop - list.clientHeight > 4);
   list.addEventListener("scroll", edge, { passive: true });
   if (typeof ResizeObserver === "function") new ResizeObserver(edge).observe(list);
+  // A session that was lost, never seen or has ended: open its conversation again (Resume), or, when there is none to
+  // open, or it won't, start its section again as a new session that carries on from the feature's documents.
+  const recover = el("div", { class: "live-recover small", hidden: true });
+  const recoverNote = el("span", { class: "dim" });
+  const recoverCall = async (path, button) => {
+    button.disabled = true; recoverNote.textContent = "";
+    try {
+      await api(path, { tag });
+      featureCache.delete(f.name || s.feature);
+      loadTabsSoon();
+      route();
+    } catch (e) { recoverNote.textContent = String(e.message || e); button.disabled = false; }
+  };
+  const resumeBtn = el("button", { type: "button", class: "primary", id: "session-resume", title: "Open this session's Claude conversation again, where it stopped" }, "Resume");
+  const continueBtn = el("button", { type: "button", id: "session-continue", title: "Start this step again in a new session, which reads the feature's documents and carries on from there" }, "Continue in a new session");
+  resumeBtn.addEventListener("click", () => recoverCall("/api/session/resume", resumeBtn));
+  continueBtn.addEventListener("click", () => recoverCall("/api/session/continue", continueBtn));
+  recover.append(resumeBtn, continueBtn, recoverNote);
   const refresh = () => {
     const info = sessionInfo.get(tag) || s;
+    recover.hidden = !(info.feature && ["lost", "unseen", "ended"].includes(info.status));
+    resumeBtn.hidden = !info.claude;
     paintStatus(status, bar, sessionStatus(info, events()));
     paintAgents(agents, info);
     doing.textContent = `started ${ago(info.started)} · in ${info.project} · ${info.command}`;
@@ -1881,7 +1901,7 @@ function sessionPanel(f, s, showWhere, quiet, whereLabel = "Where it stands") {
   const panel = el("section", { class: "card live" }, bar,
     el("div", { class: "live-head" }, el("span", { class: "pulse" }), el("h4", {}, s.name), status,
       el("button", { type: "button", class: "right", title: "The feature's steps, to start another", onclick: showWhere }, whereLabel)),
-    agents, doing, ended() ? "" : decide, questions,
+    agents, doing, recover, ended() ? "" : decide, questions,
     // the message box under the current question, then the history, newest first
     ended() ? "" : el("div", { class: "live-say" }, say, el("button", { type: "button", onclick: send }, "Send"), sent),
     list.childElementCount || !ended() ? list : el("p", { class: "dim small" }, "Nothing was reported."),
