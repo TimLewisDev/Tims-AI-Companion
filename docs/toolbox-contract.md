@@ -645,6 +645,14 @@ a person's message, never on its own:
   The skill never writes a file: its replies end with a `tatty-brainstorm` block
   (and a section's new text in a `~~~~tatty-text` fence), which Tatty applies
   through its own `app/brainstorm.py`. Nothing of the toolbox is used for it.
+- **The one chat that may change files is Tatty's too** (`/tatty:mr-work`, kind
+  `mrwork`): the Merge requests page's Work with Claude session on a request the
+  person opened. Unlike every other chat it may edit files and run a short list of
+  git commands, in the checkout that has the request's branch (checked before
+  every turn); it can never push, reset, clean, rebase, amend or switch branch.
+  Only `/api/mrs/work/chat` makes one (`/api/chat/new` refuses the kind), and the
+  page's Push button, behind a confirm sheet, does the one plain push. Nothing of
+  the toolbox is used for it.
 
 ## Models and LLM connections
 

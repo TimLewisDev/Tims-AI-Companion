@@ -82,7 +82,7 @@ function chatView(id, opts = {}) {
     }
     if (mine !== loading) return;
     chat = c;
-    if (c.kind !== "intake" && c.kind !== "brainstorm") { // (an intake chat, and a brainstorm's session, have no tab)
+    if (!["intake", "brainstorm", "mr", "mrwork"].includes(c.kind)) { // (an intake chat, a brainstorm's session and a merge request's have no tab)
       const was = chatList.get(id);
       chatList.set(id, { ...was, ...c, messages: undefined, context: undefined });
     }

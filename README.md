@@ -120,6 +120,18 @@ Tatty is for when you'd rather see it laid out, and be told when it needs you.
   from a confirm sheet that shows the exact text and where it lands, and the
   server checks that sheet's hash again before it sends. The comments go as one
   review, so the author gets one notification.
+- On a request **you opened**, the side column also has **Work with Claude**
+  (the "Work on it" button): a chat that can edit the branch's files and run a
+  short list of git commands (status, diff, log, show, fetch, merge, add,
+  commit, rm, checkout --ours/--theirs), to merge another branch in, resolve
+  conflicts and commit. It works only in the checkout that has the request's
+  branch: if the repository is on another branch the strip over the session
+  offers **Switch to <branch>** (plain `git switch`, which git refuses when your
+  changes would be overwritten), and a message is refused if the checkout has
+  moved off the branch since. It never pushes, resets, cleans, rebases or
+  amends. The strip shows conflicts, an unfinished merge and the commits not
+  pushed, and **Push** shows those commits first, then does a plain push of the
+  branch (never forced) only for the hash it showed.
 
 ### Think and plan, not just build
 

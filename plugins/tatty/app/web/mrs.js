@@ -5,6 +5,8 @@
 // a reply or a resolve goes only from the confirm sheet, which shows the exact text and where it lands (the server
 // checks that sheet's hash again before it sends). Uses mr.js's parts (mrSignals, mrOverviewTab, mrThreadHead, ...),
 // diff.js's diffTable and chat.js's chatView. Everything from the host is set as text, never as markup.
+// On a request you opened, the side column also has a Work with Claude session (server.py's "working on your own request"):
+// it edits the branch's files and runs a short git list in the checkout that has the branch, and never pushes: Push is a button.
 
 const mrsHref = (key, tab) => "#mrs" + (key ? "/" + encodeURIComponent(key) + (tab && tab !== "overview" ? "/" + tab : "") : "");
 const MRS_REASON = { "review-requested": "review requested", "new-commits": "new commits", "new-comments": "new comments", new: "new" };
@@ -117,7 +119,7 @@ async function mrsDetail(box, key, tab0) {
   root.append(el("div", { class: "sp-wait" }, makeSpinner({ size: "lg", label: "Opening merge request" }).node));   // until the first read draws over it
   box.replaceChildren(root);
   const enc = encodeURIComponent;
-  const view = mrsView = { box, key, tab: tab0, data: null, file: "", pickedFor: "", all: false, ask: null, steps: {}, said: "", ticked: null, stop() { clearTimeout(mrsSoon); } };
+  const view = mrsView = { box, key, tab: tab0, data: null, file: "", pickedFor: "", all: false, ask: null, side: "ask", work: null, steps: {}, said: "", ticked: null, stop() { clearTimeout(mrsSoon); } };
   const api1 = (route, body) => api("/api/mrs/" + route, { key, ...body });
   const pending = () => (view.data.state.pending || []).filter(p => p.status !== "posted");
   const busy = id => view.data.busy.includes(id);
@@ -131,6 +133,7 @@ async function mrsDetail(box, key, tab0) {
 
   view.onEvent = ev => {
     if (ev.key !== key && !ev.list) return;
+    if (ev.work && ev.key === key) { refreshWork(); return; }            // the branch moved: only the strip over the session is read again
     if (ev.busy && ev.step && !ev.done) { view.steps[ev.tid] = ev.step; const s = root.querySelector(`[data-step="${CSS.escape(ev.tid)}"]`); if (s) s.textContent = ev.step; return; }
     if (ev.key === key) mrsLater(() => reload(false));
   };
@@ -295,6 +298,7 @@ async function mrsDetail(box, key, tab0) {
   const ask = async (p, prefill) => {
     view.ask = view.ask || { open: true };
     view.ask.open = true;
+    view.side = "ask";
     try {
       const r = await api1("chat", { context: p ? { path: p.path, lines: p.lines, hunk: p.hunk } : {} });
       const cv = chatView(r.chat.id, { bare: true, placeholder: "Ask about this change…  (Enter sends)", empty: "Ask about the change. Tatty reads the changed files as the request has them, and can't change anything." });
@@ -306,14 +310,127 @@ async function mrsDetail(box, key, tab0) {
     } catch (e) { alert(mrsErr(e)); }
   };
 
+  // The side column holds two sessions: Ask Tatty (reads only) and, on a request the person opened, Work with Claude
+  // (edits the branch's files and runs a short git list). Each keeps its chat node, which is moved, never rebuilt.
   const drawAsk = () => {
     const slot = root.querySelector(".mrs-ask");
     if (!slot) return;
     slot.hidden = !(view.ask && view.ask.open);
     root.classList.toggle("asking", !slot.hidden);
-    if (slot.hidden || !view.ask.chat) return;
-    if (!slot.contains(view.ask.chat.node)) slot.replaceChildren(el("div", { class: "mrs-ask-head" }, el("strong", {}, "Ask Tatty"),
-      el("button", { type: "button", class: "linkish", id: "mrs-ask-close", onclick: () => { view.ask.open = false; drawAsk(); } }, "hide")), view.ask.chat.node);
+    if (slot.hidden) return;
+    const w = view.data && view.data.work;
+    const which = view.side === "work" && w ? "work" : "ask";
+    if (which === "ask" && !(view.ask && view.ask.chat)) return;
+    const tab = (k, label) => el("button", { type: "button", role: "tab", id: "mrs-side-" + k, class: which === k ? "on" : "", "aria-selected": String(which === k),
+      onclick: () => { if (k === "ask" && !view.ask.chat) { ask(null); return; } view.side = k; drawAsk(); if (k === "work") ensureWork(); } }, label);
+    slot.replaceChildren(el("div", { class: "mrs-ask-head" }, el("span", { class: "mrs-side-tabs", role: "tablist" }, tab("ask", "Ask Tatty"), w ? tab("work", "Work with Claude") : ""),
+      el("button", { type: "button", class: "linkish", id: "mrs-ask-close", onclick: () => { view.ask.open = false; drawAsk(); } }, "hide")),
+      which === "work" ? workBody(w) : view.ask.chat.node);
+  };
+
+  // ---- the session that works on your own request
+  const openWork = () => {
+    view.ask = view.ask || { open: true };
+    view.ask.open = true;
+    view.side = "work";
+    drawAsk();
+    ensureWork();
+  };
+
+  const ensureWork = async () => {
+    const w = view.data && view.data.work;
+    if (!w || !w.can || (view.work && view.work.chat)) return;
+    try {
+      const r = await api1("work/chat", {});
+      const cv = chatView(r.chat.id, { bare: true, placeholder: `Tell Claude what to do on ${w.branch}…  (Enter sends)`,
+        empty: `Claude works on ${w.branch} in ${w.dir}. It can edit files and run git (merge, commit), and never pushes: pushing is the button above, after you have seen the commits.` });
+      view.work = { chat: cv, id: r.chat.id, error: "" };
+    } catch (e) { view.work = { chat: null, id: "", error: mrsErr(e) }; }
+    drawAsk();
+  };
+
+  const refreshWork = async () => {
+    let d;
+    try { d = await api("/api/mrs/one?key=" + enc(key)); } catch { return; }
+    if (view !== mrsView || !box.isConnected || !view.data) return;
+    view.data.work = d.work;
+    if (view.ask && view.ask.open && view.side === "work") { drawAsk(); ensureWork(); }
+    const hero = root.querySelector("#mrs-work-open");
+    if (hero) hero.hidden = !d.work;
+  };
+
+  // what the person is shown before a push: the commits, and the hash the server checks again
+  const pushSheet = async () => {
+    let p;
+    try { p = await api1("work/push-preview", {}); } catch (e) { alert(mrsErr(e)); return false; }
+    return new Promise(resolve => {
+      const close = ok => { document.removeEventListener("keydown", onKey); back.remove(); resolve(ok); };
+      const onKey = e => { if (e.key === "Escape") close(false); };
+      const said = el("p", { class: "st missing", id: "mrs-push-said" });
+      const go = el("button", { type: "button", class: "primary", id: "mrs-push-go" }, `Push ${p.commits.length || "the"} commit${p.commits.length === 1 ? "" : "s"}`);
+      go.addEventListener("click", async () => {
+        go.disabled = true; said.textContent = ""; go.replaceChildren(...spun("Pushing…"));
+        try { await api1("work/push", { confirm: p.digest }); close(true); }
+        catch (e) { said.textContent = mrsErr(e); go.disabled = false; go.textContent = "Push again"; }
+      });
+      const back = el("div", { class: "mrs-sheet-back", role: "dialog", "aria-modal": "true", "aria-label": "Push this branch" },
+        el("div", { class: "mrs-sheet card" }, el("h3", {}, "Push this branch"),
+          el("p", { class: "dim small" }, "A plain push of ", el("code", {}, p.branch), " to ", el("code", {}, p.remote),
+            ": it is never forced, and nothing else is sent. If the remote has moved on it is refused."),
+          p.onRemote ? "" : el("p", { class: "small" }, "This branch isn't on the remote as far as Tatty has fetched, so every commit on it goes."),
+          el("div", { class: "mrs-sheet-list" }, p.commits.length ? p.commits.map(c => el("div", { class: "mrs-send-item" }, el("code", {}, c.sha), " ", c.subject)) : el("p", { class: "dim small" }, "No commits are listed.")),
+          said, el("div", { class: "start-actions" }, go, el("button", { type: "button", id: "mrs-push-cancel", onclick: () => close(false) }, "Cancel"))));
+      document.addEventListener("keydown", onKey);
+      document.body.append(back);
+      go.focus();
+    });
+  };
+
+  // the strip over the session: where the branch is, what state it is in, and what could be said next
+  const workBody = w => {
+    const say = text => { if (view.work && view.work.chat) { view.work.chat.setText(text); view.work.chat.focus(); } };
+    const note = el("p", { class: "dim small", id: "mrs-work-said" });
+    const err = e => { note.textContent = mrsErr(e); };
+    const st = w.state || { dirty: 0, conflicts: [], merging: false, rebasing: false };
+    const chips = [];
+    if (w.dir) {
+      chips.push(el("span", { class: "chip done" }, "on " + w.branch));
+      if (st.conflicts.length) chips.push(el("span", { class: "chip bad" }, `${st.conflicts.length} conflict${st.conflicts.length === 1 ? "" : "s"}`));
+      else if (st.merging) chips.push(el("span", { class: "chip now" }, "merge not committed"));
+      if (st.dirty) chips.push(el("span", { class: "chip todo" }, `${st.dirty} uncommitted`));
+      chips.push(!w.onRemote ? el("span", { class: "chip todo" }, "not on " + w.remote)
+        : w.unpushed.length ? el("span", { class: "chip now" }, `${w.unpushed.length} not pushed`) : el("span", { class: "chip done" }, "pushed"));
+      if (w.behind) chips.push(el("span", { class: "chip route" }, `${w.behind} behind ${w.remote}`));
+    }
+    const actions = [];
+    if (!w.dir && w.switch) {
+      actions.push(el("button", { type: "button", class: "primary", id: "mrs-work-switch", onclick: async e => {
+        if (!confirm(`Switch the repository from ${w.current || "a detached HEAD"} to ${w.branch}?\n\nThis changes the files in ${w.repo}. Git refuses if your uncommitted changes would be overwritten.`)) return;
+        const b = e.currentTarget; b.disabled = true; b.replaceChildren(...spun("Switching…"));
+        try { await api1("work/switch", {}); await refreshWork(); ensureWork(); } catch (x) { b.disabled = false; b.textContent = `Switch to ${w.branch}`; err(x); }
+      } }, `Switch to ${w.branch}`));
+    }
+    if (w.dir) {
+      const ready = !!(view.work && view.work.chat) && w.can;
+      const quick = (id, label, text) => el("button", { type: "button", id, disabled: !ready, onclick: () => say(text) }, label);
+      if (st.conflicts.length) actions.push(quick("mrs-work-resolve", "Resolve the conflicts", "Resolve the conflicts. For each file tell me what each side was doing before you choose, and ask me when they truly clash. Don't commit until I've seen what you did."));
+      else if (!st.merging) actions.push(quick("mrs-work-merge-target", `Merge ${w.target} in`, `Fetch ${w.remote} and merge ${w.remote}/${w.target} into this branch. If it stops on conflicts, resolve them and tell me what each side was doing in each file before you choose.`));
+      actions.push(el("button", { type: "button", id: "mrs-work-merge-other", disabled: !ready, onclick: () => {
+        const name = prompt("Which branch should be merged in? (a branch name, as it is on " + w.remote + ")", "");
+        if (name && name.trim()) say(`Fetch ${w.remote} and merge ${w.remote}/${name.trim()} into this branch. If it stops on conflicts, resolve them and tell me what each side was doing in each file before you choose.`);
+      } }, "Merge another branch…"));
+      const pushable = (w.unpushed.length || !w.onRemote) && !st.conflicts.length && !st.merging && !w.behind;
+      actions.push(el("button", { type: "button", class: pushable ? "primary" : "", id: "mrs-work-push", disabled: !pushable,
+        title: pushable ? "Show the commits, then push this branch" : st.conflicts.length || st.merging ? "Finish the merge first" : w.behind ? `${w.remote}/${w.branch} has commits this branch doesn't: merge them in first` : "Nothing to push",
+        onclick: async () => { note.textContent = ""; try { if (await pushSheet()) refreshWork(); } catch (x) { err(x); } } }, w.unpushed.length ? `Push ${w.unpushed.length} commit${w.unpushed.length === 1 ? "" : "s"}…` : "Push…"));
+    }
+    const files = st.conflicts.length ? el("p", { class: "small mrs-work-files" }, "Conflicts in: ", st.conflicts.slice(0, 6).map(f => el("code", {}, f.split("/").pop())).flatMap((n, i) => i ? [", ", n] : [n]),
+      st.conflicts.length > 6 ? ` and ${st.conflicts.length - 6} more` : "") : "";
+    const why = !w.can && w.why ? el("p", { class: "st missing", id: "mrs-work-why" }, w.why) : view.work && view.work.error ? el("p", { class: "st missing", id: "mrs-work-why" }, view.work.error) : "";
+    const strip = el("div", { class: "mrs-work-strip card", id: "mrs-work-strip" }, el("div", { class: "mrs-work-chips" }, chips),
+      el("div", { class: "dim small" }, w.dir ? `Works in ${w.dir}` : `${w.repo}`), why, files, el("div", { class: "start-actions" }, actions), note);
+    return el("div", { class: "mrs-work", id: "mrs-work" }, strip, view.work && view.work.chat ? view.work.chat.node
+      : w.can ? el("p", { class: "dim small" }, "Starting the session…") : "");
   };
 
   // ---- the discussion
@@ -465,6 +582,7 @@ async function mrsDetail(box, key, tab0) {
       el("div", { class: "mr-hero-top" }, el("h2", {}, mr.title || "Merge request", el("span", { class: "dim mr-id" }, ` ${MARK()}${mr.id}`)),
         el("span", { class: "mr-links" }, mr.url ? el("a", { class: "go-btn", id: "mrs-go", href: mr.url, target: "_blank", rel: "noopener" }, "Go to MR") : "",
           el("button", { type: "button", id: "mrs-refresh", onclick: () => reload(true) }, "Refresh"),
+          d.work ? el("button", { type: "button", class: "primary", id: "mrs-work-open", title: "Open a session beside this page that works on your branch with you", onclick: openWork }, "Work on it") : "",
           el("button", { type: "button", id: "mrs-ask-open", onclick: () => ask(null) }, "Ask Tatty"))),
       el("div", { class: "mr-meta" }, mr.state ? el("span", { class: "chip " + (MR_STATE_CHIP[mr.state] || "todo") }, mr.state) : "", mr.draft ? el("span", { class: "chip todo" }, "draft") : "",
         mr.author ? mrWho(mr.author) : "", mr.source ? el("span", { class: "mr-branches" }, el("code", {}, mr.source), " → ", el("code", {}, mr.target)) : "",

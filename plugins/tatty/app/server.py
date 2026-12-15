@@ -6120,7 +6120,7 @@ def mrs_seen(state, key):
 
 def mrs_state_load(key):
     got = read_json(mrs_file(key, "state"), {})
-    for k, empty in (("replies", {}), ("pending", []), ("chats", [])):
+    for k, empty in (("replies", {}), ("pending", []), ("chats", []), ("workChats", [])):
         if not isinstance(got.get(k), type(empty)):
             got[k] = empty
     for k in ("review", "rereview"):
@@ -6178,7 +6178,7 @@ def mrs_one(state, key, force=False):
     data = mrs_state_load(key)
     me = inbox.get("me", "") if inbox.get("path") and mr and inbox.get("kind") == mr.get("kind") else ""
     return {"mr": mr, "why": why, "state": {k: data[k] for k in ("replies", "pending", "review", "rereview", "chats")}, "busy": list(runs), "step": runs,
-            "again": mrs_again(mr, data, me) if mr else [],
+            "again": mrs_again(mr, data, me) if mr else [], "work": mrs_work_info(mr, it.get("roles", [])) if mr else None,
             "repo": mrs_repo(), "kind": (mr or {}).get("kind", ""), "roles": it.get("roles", []), "asked": bool(it.get("asked")),
             "snapshot": mrs_file(key, "files").is_dir(), "link": (mr or {}).get("url", "") or it.get("url", "")}
 
@@ -6939,6 +6939,224 @@ def mrs_facts(c):
     if sel.get("path"):
         rows += [f"The engineer has selected {sel['path']}" + (f" lines {sel['lines']}" if sel.get("lines") else "") + ":", sel.get("hunk", "")]
     return "<mr>\n" + "\n".join(rows) + "\n</mr>"
+
+
+# ---- working on your own request
+# On a request the person opened, a session beside the page (a headless chat of kind "mrwork") may edit the branch's
+# files and run a short list of git commands, so it can merge another branch in, resolve conflicts and commit. It
+# works only in a checkout that has the request's branch, and Tatty checks that before every turn. It never pushes
+# and never switches branch: the page's Push button (a plain push of that branch, after a confirm sheet that names
+# the commits and covers them by hash) and Switch button do those two things.
+
+MRWORK_BUDGET = os.environ.get("TATTY_MRWORK_BUDGET", "5")  # US dollars, at most, per turn
+MRWORK_TOOLS = ["Read", "Glob", "Grep", "Skill", "Edit", "Write", "Bash"]
+MRWORK_GIT = ("status", "diff", "log", "show", "fetch", "merge", "add", "commit", "rm", "rev-parse", "rev-list", "ls-files",
+              "branch --list", "branch --show-current", "branch -r", "branch -a", "checkout --ours", "checkout --theirs")
+MRWORK_ALLOW = ["Read", "Glob", "Grep", "Skill", "Edit", "Write", *[f"Bash(git {g}*)" for g in MRWORK_GIT]]
+MRWORK_DENY = ["Bash(git push*)", "Bash(git commit --amend*)", "Bash(git commit * --amend*)", "Bash(git reset*)", "Bash(git clean*)",
+               "Bash(git rebase*)", "Bash(git switch*)"]
+MRWORK_CONFLICT = ("DD", "AU", "UD", "UA", "DU", "AA", "UU")
+
+
+def mrs_remote():
+    return os.environ.get("TATTY_MRS_REMOTE") or "origin"
+
+
+def mrs_roles(key):
+    inbox = read_json(mrs_dir() / "inbox.json", {})
+    return next((i.get("roles", []) for i in inbox.get("items") or [] if i.get("key") == key), [])
+
+
+def mrs_work_state(path):
+    """The checkout's state from git alone: {dirty, conflicts, merging, rebasing, error}. Tracked files only,
+    so a big repository's untracked files are never scanned."""
+    code, out, err = git_run(path, ["status", "--porcelain=v1", "-z", "-uno", "--no-renames"], timeout=60)
+    if code != 0:
+        return {"dirty": 0, "conflicts": [], "merging": False, "rebasing": False, "error": (err.strip() or "git status failed")[-300:]}
+    entries = [e for e in out.split("\0") if len(e) > 3]
+    conflicts = [e[3:] for e in entries if e[:2] in MRWORK_CONFLICT]
+    dirs = git_dir_of(path)
+    gitdir = dirs[0] if dirs else ""
+    return {"dirty": len(entries) - len(conflicts), "conflicts": conflicts[:50],
+            "merging": bool(gitdir) and os.path.exists(os.path.join(gitdir, "MERGE_HEAD")),
+            "rebasing": bool(gitdir) and any(os.path.isdir(os.path.join(gitdir, d)) for d in ("rebase-merge", "rebase-apply")), "error": ""}
+
+
+def mrs_work_commits(path, branch):
+    """(the commits on the branch that its remote copy doesn't have as [{sha, subject}], how many the remote has that
+    it doesn't, whether the remote copy is known at all), from what is fetched; the host isn't asked."""
+    ref = f"refs/remotes/{mrs_remote()}/{branch}"
+    code, _ = git(path, "rev-parse", "--verify", "-q", ref)
+    if code != 0:
+        return [], 0, False
+    code, out = git(path, "log", "-n", "30", "--format=%h%x09%s", f"{ref}..refs/heads/{branch}")
+    mine = [{"sha": p[0], "subject": p[1]} for p in (ln.split("\t", 1) for ln in out.splitlines() if "\t" in ln)] if code == 0 else []
+    code, out = git(path, "rev-list", "--count", f"refs/heads/{branch}..{ref}")
+    return mine, int(out) if code == 0 and out.isdigit() else 0, True
+
+
+def mrs_work_info(mr, roles):
+    """Where a session could work on the person's own request, and what state the branch is in: None unless the
+    person opened it. {branch, target, repo, dir (the checkout that has the branch, or ""), current (what the repo
+    is on), can, why, switch (the repo could be switched to the branch), state, unpushed, behind, onRemote, remote}."""
+    if "author" not in roles or not isinstance(mr, dict):
+        return None
+    repo = mrs_repo()
+    src, tgt = str(mr.get("source") or ""), str(mr.get("target") or "")
+    out = {"branch": src, "target": tgt, "repo": repo or "", "dir": "", "current": "", "can": False, "why": "", "switch": False,
+           "state": None, "unpushed": [], "behind": 0, "onRemote": False, "remote": mrs_remote()}
+    if not repo or not src:
+        out["why"] = "No repository is known yet." if not repo else "The request names no source branch."
+        return out
+    if mr.get("state") in ("merged", "closed"):
+        out["why"] = f"The request is {mr['state']}."
+        return out
+    out["current"] = current_branch(repo)
+    holder = worktree_holding(repo, src)
+    if not holder:
+        out["why"] = f"The repository is on {out['current'] or 'a detached HEAD'}, not on {src}."
+        out["switch"] = True
+        return out
+    out["dir"] = holder
+    out["state"] = mrs_work_state(holder)
+    out["unpushed"], out["behind"], out["onRemote"] = mrs_work_commits(holder, src)
+    if out["state"]["rebasing"]:
+        out["why"] = "A rebase is in progress in that checkout: finish or abort it first."
+    out["can"] = not out["why"]
+    return out
+
+
+def mrs_work_facts(c):
+    """The facts that go in front of the first message of a request's working session."""
+    key = c.get("mr", "")
+    mr = read_json(mrs_file(key), {}) if MRS_KEY.match(str(key)) else {}
+    info = mrs_work_info(mr, ["author"]) or {}
+    st = info.get("state") or {}
+    rows = [f"Merge request: {mr.get('title', '')} ({mr.get('url', '')})",
+            f"Your branch: {c.get('branch', '')}, checked out in {c.get('project', '')}; the request merges it into {mr.get('target', '')}",
+            f"The remote is called {info.get('remote', 'origin')}; the remote branch is {'known' if info.get('onRemote') else 'not fetched yet'}"]
+    if st.get("conflicts"):
+        rows.append("A merge is stopped on conflicts in: " + ", ".join(st["conflicts"][:20]))
+    elif st.get("merging"):
+        rows.append("A merge is in progress, with its conflicts resolved but not committed yet")
+    if st.get("dirty"):
+        rows.append(f"{st['dirty']} tracked file(s) have uncommitted changes")
+    if info.get("unpushed"):
+        rows.append(f"{len(info['unpushed'])} commit(s) on the branch are not pushed yet")
+    rows += ["Changed files:"] + [f"  {f['path']} ({f.get('status', '')}, +{f.get('add', 0)} -{f.get('del', 0)})" for f in (mr.get("files") or [])[:60]]
+    return "<mr>\n" + "\n".join(rows) + "\n</mr>"
+
+
+def mrs_work_chat(state, key, b):
+    """Open (or reopen) the working session on a request the person opened. (http code, {chat, reused})"""
+    mr, why = mrs_load(state, key)
+    if not mr:
+        return 404, {"error": why or "The merge request couldn't be read."}
+    info = mrs_work_info(mr, mrs_roles(key))
+    if not info:
+        return 403, {"error": "A working session is only for a request you opened."}
+    if not info["dir"] or not info["can"]:
+        return 409, {"error": info["why"], "switch": info["switch"]}
+    if not b.get("new"):
+        for cid in reversed(mrs_state_load(key)["workChats"]):
+            c = read_chat(cid)
+            if c and not c.get("closed") and c.get("branch") == info["branch"] and same_folder(c.get("project", ""), info["dir"]):
+                return 200, {"chat": chat_view(state, c), "reused": True}
+    code, view = chat_new(state, {"kind": "mrwork", "project": info["dir"], "mr": key, "branch": info["branch"],
+                                  "title": f"Working on !{mrs_number(key)}: {mr.get('title', '')}"[:80]})
+    if code != 200:
+        return code, view
+    mrs_change(key, lambda d: d["workChats"].append(view["id"]))
+    return 200, {"chat": view, "reused": False}
+
+
+def mrs_work_busy(state, key):
+    """True while a working session of this request is answering."""
+    return any(cid in state.chat_runs for cid in mrs_state_load(key)["workChats"])
+
+
+def mrs_work_switch(state, key, b):
+    """Put the repository on the request's branch (plain `git switch`; git refuses when it would overwrite changes). (http code, answer)"""
+    mr = read_json(mrs_file(key), {})
+    info = mrs_work_info(mr, mrs_roles(key)) if mr else None
+    if not info:
+        return 403, {"error": "Only for a request you opened."}
+    if info["dir"]:
+        return 200, {"ok": True, "dir": info["dir"], "branch": info["branch"]}
+    if not info["switch"]:
+        return 409, {"error": info["why"]}
+    if mrs_work_busy(state, key):
+        return 409, {"error": "The session is still working."}
+    repo, branch, remote = info["repo"], info["branch"], mrs_remote()
+    with COMMIT_LOCK:
+        if not branch_exists(repo, branch):
+            code, _, err = git_run(repo, ["fetch", "--quiet", remote, branch], timeout=180)
+            if code != 0:
+                return 409, {"error": f"{branch} isn't on this computer and couldn't be fetched from {remote}: " + (err.strip() or "git fetch failed")[-300:]}
+            code, out, err = git_run(repo, ["switch", "--track", "-c", branch, f"{remote}/{branch}"])
+        else:
+            code, out, err = git_run(repo, ["switch", branch])
+    if code != 0:
+        return 409, {"error": "git couldn't switch branch (your changes would be overwritten?): " + (err or out).strip()[-600:]}
+    state.emit("mrs", key=key, work=True)
+    return 200, {"ok": True, "dir": repo, "branch": branch}
+
+
+def mrs_push_plan(state, key):
+    """(the plan for a push of the request's branch, or an error): {branch, remote, head, commits, digest, dir}. The digest
+    covers what is pushed, so a branch that moved after the person looked is not pushed under it."""
+    mr = read_json(mrs_file(key), {})
+    info = mrs_work_info(mr, mrs_roles(key)) if mr else None
+    if not info:
+        return None, (403, "Only for a request you opened.")
+    if not info["dir"]:
+        return None, (409, info["why"])
+    st = info["state"] or {}
+    if st.get("conflicts") or st.get("merging"):
+        return None, (409, "A merge is not finished: resolve the conflicts and commit it first.")
+    if st.get("rebasing"):
+        return None, (409, info["why"])
+    if info["onRemote"] and not info["unpushed"]:
+        return None, (409, "Nothing to push: the branch is up to date with " + f"{info['remote']}/{info['branch']}.")
+    if info["onRemote"] and info["behind"]:
+        return None, (409, f"{info['remote']}/{info['branch']} has {info['behind']} commit(s) this branch doesn't: merge it in first (a plain push would be refused).")
+    code, head = git(info["dir"], "rev-parse", f"refs/heads/{info['branch']}")
+    if code != 0:
+        return None, (409, "The branch couldn't be read.")
+    commits = info["unpushed"]
+    digest = hashlib.sha256(json.dumps([key, info["branch"], info["remote"], head, info["onRemote"]], sort_keys=True).encode()).hexdigest()[:24]
+    return {"branch": info["branch"], "remote": info["remote"], "head": head, "commits": commits, "digest": digest, "dir": info["dir"],
+            "onRemote": info["onRemote"]}, None
+
+
+def mrs_push_preview(state, key, b):
+    plan, err = mrs_push_plan(state, key)
+    if err:
+        return err[0], {"error": err[1]}
+    return 200, {k: plan[k] for k in ("branch", "remote", "head", "commits", "digest", "onRemote")}
+
+
+def mrs_push(state, key, b):
+    """Push the request's branch, plain (never forced), only for the digest the person was shown. (http code, answer)"""
+    plan, err = mrs_push_plan(state, key)
+    if err:
+        return err[0], {"error": err[1]}
+    if str(b.get("confirm", "")) != plan["digest"]:
+        return 409, {"error": "The branch has changed since you looked: check the commits again."}
+    if mrs_work_busy(state, key):
+        return 409, {"error": "The session is still working: let it finish first."}
+    env = {**os.environ, "GIT_TERMINAL_PROMPT": "0"}
+    try:
+        p = subprocess.run(["git", "-C", plan["dir"], "push", plan["remote"], f"refs/heads/{plan['branch']}:refs/heads/{plan['branch']}"],
+                           capture_output=True, stdin=subprocess.DEVNULL, encoding="utf-8", errors="replace", timeout=180, env=env, creationflags=NO_WINDOW)
+    except (OSError, subprocess.TimeoutExpired) as e:
+        return 409, {"error": f"git couldn't push: {e}"}
+    if p.returncode != 0:
+        return 409, {"error": "git refused the push: " + ((p.stderr or p.stdout).strip() or "no reason given")[-600:]}
+    state.emit("mrs", key=key, work=True, pushed=True)
+    mrs_load(state, key, force=True)
+    state.emit("mrs", key=key)
+    return 200, {"ok": True, "branch": plan["branch"], "commits": len(plan["commits"])}
 
 
 def mrs_set_repo(b):
@@ -13410,7 +13628,7 @@ def chats_open(state):
     out = []
     for f in sorted(chats_dir().glob("c-*.json")) if chats_dir().is_dir() else []:
         c = read_chat(f.stem)
-        if c and not c.get("closed") and c.get("kind") not in ("intake", "mr", "brainstorm"):
+        if c and not c.get("closed") and c.get("kind") not in ("intake", "mr", "mrwork", "brainstorm"):
             out.append(chat_view(state, c, full=False))
     return sorted(out, key=lambda c: c.get("created", 0))
 
@@ -13531,8 +13749,8 @@ def chat_new(state, b):
     workflow's, else its feature's; nothing runs until its first message."""
     import uuid
     kind = str(b.get("kind", ""))
-    if kind not in ("main", "side", "intake", "mr", "brainstorm"):
-        return 400, {"error": "kind: main, side, intake, mr or brainstorm"}
+    if kind not in ("main", "side", "intake", "mr", "mrwork", "brainstorm"):
+        return 400, {"error": "kind: main, side, intake, mr, mrwork or brainstorm"}
     tag = str(b.get("tag", ""))[:20]
     s = state.sessions.get(tag, {}) if tag else {}
     feature = text_of(b.get("feature"), 200) or s.get("feature", "")
@@ -13569,6 +13787,10 @@ def chat_new(state, b):
         c["mr"] = text_of(b.get("mr"), 200)
         c["mrContext"] = b.get("mrContext") if isinstance(b.get("mrContext"), dict) else {}
         c["title"] = text_of(b.get("title"), 80) or "Merge request"
+    if kind == "mrwork":  # a session that works on the person's own request, on its branch (see "working on your own request")
+        c["mr"] = text_of(b.get("mr"), 200)
+        c["branch"] = text_of(b.get("branch"), 200)
+        c["title"] = text_of(b.get("title"), 80) or "Working on a merge request"
     if kind == "brainstorm":  # a planning session on one part of a brainstorm (see "brainstorm"): no tab of its own
         on = b.get("brainstorm") if isinstance(b.get("brainstorm"), dict) else {}
         c["brainstorm"] = {"name": text_of(on.get("name"), 200), "section": text_of(on.get("section"), 40), "seenHash": None}
@@ -13601,12 +13823,15 @@ def conversation_exists(session_id):
 def chat_argv(state, claude, c, model_flags=None):
     sid = c["claudeSession"]
     argv = [state.bash, claude] if claude.endswith(".sh") else [claude]
+    work = c.get("kind") == "mrwork"
     argv += ["-p", "--output-format", "stream-json", "--verbose",
-             "--resume" if conversation_exists(sid) else "--session-id", sid,
-             # only reading: nothing that writes or runs a command
-             "--tools", ",".join(CHAT_TOOLS), "--allowedTools", *CHAT_TOOLS,
-             "--permission-mode", "dontAsk", "--setting-sources", "user", "--strict-mcp-config",
-             "--max-budget-usd", CHAT_BUDGET]
+             "--resume" if conversation_exists(sid) else "--session-id", sid]
+    if work:  # edits files and runs the short git list in its folder; never pushes (see "working on your own request")
+        argv += ["--tools", ",".join(MRWORK_TOOLS), "--allowedTools", *MRWORK_ALLOW, "--disallowedTools", *MRWORK_DENY]
+    else:  # only reading: nothing that writes or runs a command
+        argv += ["--tools", ",".join(CHAT_TOOLS), "--allowedTools", *CHAT_TOOLS]
+    argv += ["--permission-mode", "dontAsk", "--setting-sources", "user", "--strict-mcp-config",
+             "--max-budget-usd", MRWORK_BUDGET if work else CHAT_BUDGET]
     # The model and effort the feature's workflow was started on, else the chat model setting.
     started = feature_model(c.get("feature", ""))
     if model_flags is not None:
@@ -13619,7 +13844,7 @@ def chat_argv(state, claude, c, model_flags=None):
         model, _ = surface_model(state, "chatModel")
         if model:
             argv += ["--model", model]
-    if c.get("mr") and MRS_KEY.match(str(c["mr"])) and mrs_file(c["mr"], "files").is_dir():  # the request's files, and only those
+    if c.get("kind") == "mr" and c.get("mr") and MRS_KEY.match(str(c["mr"])) and mrs_file(c["mr"], "files").is_dir():  # the request's files, and only those
         argv += ["--add-dir", mrs_file(c["mr"], "files").as_posix()]
     if not installed():
         argv += ["--plugin-dir", PLUGIN.as_posix()]  # for /tatty:side-chat
@@ -13648,6 +13873,10 @@ def chat_say(state, b):
         return 409, {"error": why}
     if not os.path.isdir(c["project"]):
         return 400, {"error": f"The chat's project isn't there any more: {c['project']}"}
+    if c["kind"] == "mrwork":  # edits files: only ever on the request's own branch, so check it before every turn
+        here = current_branch(c["project"])
+        if not c.get("branch") or here != c["branch"]:
+            return 409, {"error": f"That checkout is on {here or 'a detached HEAD'}, not on {c.get('branch') or 'the request branch'}: put it back on the branch first."}
     bs_prompt = bs_seen = None
     if c["kind"] == "brainstorm":  # the skill and the facts, or what changed since the session last looked
         bs_prompt, bs_seen, why = brainstorm_prompt(state, c, text)
@@ -13671,6 +13900,8 @@ def chat_say(state, b):
     prompt = f"/tatty:side-chat\n{context_block(c['context'])}\n\n{text}\n" if lead else text + "\n"
     if c["kind"] == "mr" and first:  # the skill, and the facts about the request
         prompt = f"/tatty:mr-review\n{mrs_facts(c)}\n\n{text}\n"
+    if c["kind"] == "mrwork" and first:  # the skill, and the facts about the request and its branch
+        prompt = f"/tatty:mr-work\n{mrs_work_facts(c)}\n\n{text}\n"
     if c["kind"] == "intake" and first:  # the skill, and the facts it can't see from the repo
         prompt = f"/tatty:intake\n{intake_facts(c)}\n\n{text}\n"
     if bs_prompt is not None:
@@ -13700,6 +13931,10 @@ def chat_step(block):
         return f"Looking for {text_of(inp.get('pattern'), 60) or 'files'}"
     if name == "Skill":
         return f"Running {text_of(inp.get('skill') or inp.get('command'), 60) or 'a skill'}"
+    if name in ("Edit", "Write"):
+        return f"{'Editing' if name == 'Edit' else 'Writing'} {Path(str(inp.get('file_path', ''))).name or 'a file'}"
+    if name == "Bash":
+        return f"Running {text_of(inp.get('command'), 70) or 'a command'}"
     return name or "Working"
 
 
@@ -13793,6 +14028,8 @@ def chat_turn_work(state, c, argv, prompt):
     with state.cond:
         state.chat_runs.pop(cid, None)
     state.emit("chat", id=cid, busy=False, done=True, ok=not error, error=error)
+    if c.get("kind") == "mrwork":  # the branch has probably moved: the page reads its state again
+        state.emit("mrs", key=c.get("mr", ""), work=True, done=True)
     if bs_on:
         state.emit("brainstorm", name=bs_on.get("name", ""), what="turn", section=bs_on.get("section", ""),
                    done=True, applied=bool(bs_keep.get("applied")))
@@ -16043,7 +16280,9 @@ class Handler(BaseHTTPRequestHandler):
                     "/api/mrs/comment": lambda: mrs_comment(key, b), "/api/mrs/review": lambda: mrs_review_start(st, key, b),
                     "/api/mrs/again": lambda: mrs_again_start(st, key, b),
                     "/api/mrs/preview": lambda: mrs_preview(st, key, b), "/api/mrs/post": lambda: mrs_post(st, key, b),
-                    "/api/mrs/chat": lambda: mrs_chat(st, key, b)}.get(path)
+                    "/api/mrs/chat": lambda: mrs_chat(st, key, b), "/api/mrs/work/chat": lambda: mrs_work_chat(st, key, b),
+                    "/api/mrs/work/switch": lambda: mrs_work_switch(st, key, b), "/api/mrs/work/push-preview": lambda: mrs_push_preview(st, key, b),
+                    "/api/mrs/work/push": lambda: mrs_push(st, key, b)}.get(path)
             if not todo:
                 return self.send(404, {"error": "no such route"})
             code, answer = todo()
@@ -16108,6 +16347,8 @@ class Handler(BaseHTTPRequestHandler):
                 code, answer = 500, {"error": f"couldn't do that: {e}"}
             return self.send(code, answer)
         if path == "/api/chat/new":
+            if isinstance(b, dict) and b.get("kind") == "mrwork":  # the one chat that may edit is made only by /api/mrs/work/chat
+                return self.send(400, {"error": "A working session is opened from the request's page."})
             code, answer = chat_new(st, b if isinstance(b, dict) else {})
             return self.send(code, answer)
         if path == "/api/chat/say":

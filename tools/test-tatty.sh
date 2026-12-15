@@ -2083,9 +2083,11 @@ case "$*" in
 */changes*) cat "$d/mrs-changes.json" ;;
 */approvals*) echo '{"approvals_required":1,"approved_by":[]}' ;;
 *"api projects/"*merge_requests/7) cat "$d/mrs-mr.json" ;;
+*"api projects/"*merge_requests/5) cat "$d/mrs-mr5.json" ;;
 *) echo '{}' ;;
 esac
 EOS
+printf '%s' '{"iid":5,"title":"My own change","description":"","state":"opened","draft":false,"web_url":"https://gitlab.example.com/group/proj/-/merge_requests/5","source_branch":"mine","target_branch":"main","sha":"s5","diff_refs":{"base_sha":"b1","start_sha":"s1","head_sha":"s5"},"author":{"username":"me"},"created_at":"2026-10-30T10:00:00Z","updated_at":"2026-11-01T10:00:00Z","detailed_merge_status":"mergeable"}' >"$T/mrs-mr5.json"
 U5='"web_url":"https://gitlab.example.com/group/proj/-/merge_requests/5"'
 printf '%s' '[{"iid":5,"title":"My own change",'"$U5"',"author":{"username":"me"},"source_branch":"mine","target_branch":"main","updated_at":"2026-11-01T10:00:00Z","sha":"s5","user_notes_count":1,"state":"opened"}]' >"$T/mrs-author.json"
 printf '%s' '[{"iid":7,"title":"Add the widget","web_url":"https://gitlab.example.com/group/proj/-/merge_requests/7","author":{"username":"bob"},"source_branch":"colleague","target_branch":"main","updated_at":"2026-11-02T10:00:00Z","sha":"abc123","user_notes_count":2,"state":"opened","reviewers":[{"username":"me"}]}]' >"$T/mrs-reviewer.json"
@@ -2272,6 +2274,107 @@ mrsp chat "{\"key\":\"$K7\",\"new\":true}" >/dev/null
 [ "$(pick "$T/mj" "d['chat']['id'] != '$CH'")" = True ] && ok "or starts another when asked" || bad "another chat"
 get "/api/mrs/one?key=$K7" >"$T/j"
 [ "$(pick "$T/j" "len(d['state']['chats'])")" = 2 ] && ok "the chats are kept with the request" || bad "chats kept"
+# working on your own request: a session that edits the branch, a Switch, and a confirmed Push
+K5="gitlab-group_proj-5"
+git -C "$MS" switch -q -c mine main; printf 'one\n' >"$MS/src/mine.txt"; git -C "$MS" add -A; git -C "$MS" commit -q -m "feat: mine [KEY-5]"
+git -C "$MS" push -q tattyfx mine 2>/dev/null; git -C "$MS" switch -q main
+get "/api/mrs/one?key=$K5" >"$T/j"
+pick "$T/j" "(d['work']['branch'], d['work']['target'], d['work']['dir'], d['work']['current'], d['work']['can'], d['work']['switch'])" >"$T/f"
+has "my own request offers a session, but the repository is on another branch" "$T/f" "('mine', 'main', '', 'main', False, True)"
+get "/api/mrs/one?key=$K7" >"$T/j"
+[ "$(pick "$T/j" "d['work']")" = None ] && ok "a colleague's request offers no working session" || bad "no session on a colleague's request"
+[ "$(mrsp work/chat "{\"key\":\"$K5\"}")" = 409 ] && ok "no session while the repository is on another branch" || bad "not on the branch" "$(cat "$T/mj")"
+has "and the answer says it could be switched" "$T/mj" '"switch": true'
+[ "$(mrsp work/chat "{\"key\":\"$K7\"}")" = 403 ] && ok "a session on a colleague's request is refused" || bad "a colleague's request" "$(cat "$T/mj")"
+[ "$(mrsp work/switch "{\"key\":\"$K7\"}")" = 403 ] && ok "so is switching to a colleague's branch" || bad "switch for a colleague's request"
+[ "$(mrsp work/switch "{\"key\":\"$K5\"}")" = 200 ] && ok "Switch puts the repository on the request's branch" || bad "switch" "$(cat "$T/mj")"
+[ "$(git -C "$MS" branch --show-current)" = mine ] && ok "(it is on mine now)" || bad "on mine"
+get "/api/mrs/one?key=$K5" >"$T/j"
+pick "$T/j" "(d['work']['can'], d['work']['onRemote'], d['work']['unpushed'], d['work']['behind'], d['work']['state']['conflicts'], d['work']['state']['merging'])" >"$T/f"
+has "the branch is clean and level with the remote" "$T/f" "(True, True, [], 0, [], False)"
+# the session
+cat >"$T/claude-chat.sh" <<'EOS'
+#!/usr/bin/env bash
+d=$(dirname "$0")
+printf '%s\n' "$@" >"$d/chat.args"
+cat >"$d/chat.prompt"
+pwd >"$d/chat.cwd"
+sid=""; prev=""
+for a in "$@"; do [ "$prev" = --session-id ] && sid=$a; prev=$a; done
+[ -n "$sid" ] && mkdir -p "$CLAUDE_CONFIG_DIR/projects/chat" && : >"$CLAUDE_CONFIG_DIR/projects/chat/$sid.jsonl"
+echo '{"type":"system","subtype":"init"}'
+echo '{"type":"assistant","message":{"content":[{"type":"tool_use","name":"Bash","input":{"command":"git status"}}]}}'
+echo '{"type":"result","subtype":"success","is_error":false,"result":"Done.","total_cost_usd":0.03}'
+EOS
+wpost() { curl -s -o "$T/wj" -w '%{http_code}' -H "X-TT-Token: $K" -H 'Content-Type: application/json' -d "$2" "$U$1"; }
+wdone() { local i; for i in $(seq 1 50); do get /api/events >"$T/ev"; [ "$(pick "$T/ev" "len([e for e in d if e['type'] == 'chat' and e.get('id') == '$1' and e.get('done')])")" -ge "$2" ] && return 0; sleep 0.2; done; return 1; }
+[ "$(mrsp work/chat "{\"key\":\"$K5\"}")" = 200 ] && ok "a session opens on my own request" || bad "a session" "$(cat "$T/mj")"
+WC=$(pick "$T/mj" "d['chat']['id']")
+pick "$T/mj" "(d['chat']['kind'], d['chat']['mr'], d['chat']['branch'], d['reused'])" >"$T/f"
+has "it is a working session on that request and branch" "$T/f" "('mrwork', '$K5', 'mine', False)"
+get /api/chats >"$T/j"; hasnt "it has no tab of its own" "$T/j" "$WC"
+mrsp work/chat "{\"key\":\"$K5\"}" >/dev/null
+[ "$(pick "$T/mj" "(d['chat']['id'] == '$WC', d['reused'])")" = "(True, True)" ] && ok "opening it again reopens it" || bad "reopen the session"
+[ "$(wpost /api/chat/new "{\"kind\":\"mrwork\",\"project\":\"$MSW\",\"mr\":\"$K5\",\"branch\":\"mine\"}")" = 400 ] && ok "a working session can't be made by the plain chat route" || bad "the plain chat route" "$(cat "$T/wj")"
+[ "$(wpost /api/chat/say "{\"id\":\"$WC\",\"text\":\"Merge main in\"}")" = 202 ] && wdone "$WC" 1 && ok "a message starts a turn" || bad "a turn" "$(cat "$T/wj")"
+has "it may edit and write" "$T/chat.args" "Edit"
+has "and run git, merge among it" "$T/chat.args" "Bash(git merge*)"
+has "and commit" "$T/chat.args" "Bash(git commit*)"
+has "pushing is named as refused" "$T/chat.args" "--disallowedTools"
+has "(push first among the refused)" "$T/chat.args" "Bash(git push*)"
+hasnt "it is not given the request's files folder" "$T/chat.args" "--add-dir"
+hasnt "and no command is allowed outside the list" "$T/chat.args" "Bash(*)"
+has "it starts with the skill and the facts" "$T/chat.prompt" "/tatty:mr-work"
+has "naming its branch" "$T/chat.prompt" "Your branch: mine"
+has "and the message" "$T/chat.prompt" "Merge main in"
+has "it runs in the repository" "$T/chat.cwd" "mrsrepo"
+# a checkout that has moved off the branch takes no message
+git -C "$MS" switch -q main
+[ "$(wpost /api/chat/say "{\"id\":\"$WC\",\"text\":\"Carry on\"}")" = 409 ] && ok "off the branch, the session takes no message" || bad "off the branch" "$(cat "$T/wj")"
+has "and says why" "$T/wj" "not on mine"
+git -C "$MS" switch -q mine
+# a stopped merge
+git -C "$MS" switch -q main; printf 'a\nMAIN\nc\nd\n' >"$MS/src/widget.txt"; git -C "$MS" commit -q -am "main side"
+git -C "$MS" switch -q mine; printf 'a\nMINE\nc\n' >"$MS/src/widget.txt"; git -C "$MS" commit -q -am "mine side"
+git -C "$MS" merge -q main >/dev/null 2>&1
+get "/api/mrs/one?key=$K5" >"$T/j"
+pick "$T/j" "(d['work']['state']['conflicts'], d['work']['state']['merging'], d['work']['state']['dirty'], len(d['work']['unpushed']))" >"$T/f"
+has "a merge stopped on conflicts shows which file" "$T/f" "(['src/widget.txt'], True, 0, 1)"
+[ "$(mrsp work/push-preview "{\"key\":\"$K5\"}")" = 409 ] && ok "a branch in the middle of a merge isn't pushed" || bad "push in a merge" "$(cat "$T/mj")"
+git -C "$MS" merge --abort
+# the push
+get "/api/mrs/one?key=$K5" >"$T/j"
+[ "$(pick "$T/j" "(len(d['work']['unpushed']), d['work']['state']['merging'])")" = "(1, False)" ] && ok "one commit isn't pushed yet" || bad "one unpushed" "$(pick "$T/j" "d['work']")"
+[ "$(mrsp work/push-preview "{\"key\":\"$K5\"}")" = 200 ] && ok "the push is shown first" || bad "push preview" "$(cat "$T/mj")"
+pick "$T/mj" "(d['branch'], d['remote'], [c['subject'] for c in d['commits']])" >"$T/f"
+has "with the branch, the remote and the commit" "$T/f" "('mine', 'tattyfx', ['mine side'])"
+PD=$(pick "$T/mj" "d['digest']")
+REMOTE_BEFORE=$(git -C "$T/mrsremote.git" rev-parse mine)
+[ "$(mrsp work/push "{\"key\":\"$K5\"}")" = 409 ] && ok "no confirm: nothing is pushed" || bad "no confirm" "$(cat "$T/mj")"
+[ "$(mrsp work/push "{\"key\":\"$K5\",\"confirm\":\"0123456789abcdef01234567\"}")" = 409 ] && ok "a hash that isn't the one shown: nothing is pushed" || bad "a wrong hash"
+printf 'two\n' >>"$MS/src/mine.txt"; git -C "$MS" commit -q -am "after the preview"
+[ "$(mrsp work/push "{\"key\":\"$K5\",\"confirm\":\"$PD\"}")" = 409 ] && ok "a branch that moved after the preview isn't pushed under its hash" || bad "moved after the preview" "$(cat "$T/mj")"
+[ "$(git -C "$T/mrsremote.git" rev-parse mine)" = "$REMOTE_BEFORE" ] && ok "(the remote is untouched)" || bad "the remote is untouched"
+mrsp work/push-preview "{\"key\":\"$K5\"}" >/dev/null; PD=$(pick "$T/mj" "d['digest']")
+[ "$(pick "$T/mj" "len(d['commits'])")" = 2 ] && ok "the new preview lists both commits" || bad "both commits"
+[ "$(mrsp work/push "{\"key\":\"$K5\",\"confirm\":\"$PD\"}")" = 200 ] && ok "the confirmed branch is pushed" || bad "the push" "$(cat "$T/mj")"
+[ "$(git -C "$T/mrsremote.git" rev-parse mine)" = "$(git -C "$MS" rev-parse mine)" ] && ok "the remote has the branch's head" || bad "the remote has the head"
+get "/api/mrs/one?key=$K5" >"$T/j"
+[ "$(pick "$T/j" "d['work']['unpushed']")" = "[]" ] && ok "nothing is left to push" || bad "nothing left" "$(pick "$T/j" "d['work']")"
+[ "$(mrsp work/push-preview "{\"key\":\"$K5\"}")" = 409 ] && ok "and a second push is refused" || bad "a second push"
+# the remote moves on: a plain push would be refused, so none is offered
+git clone -q "$T/mrsremote.git" "$T/mrsclone" && git -C "$T/mrsclone" config user.email t@example.com && git -C "$T/mrsclone" config user.name T
+git -C "$T/mrsclone" switch -q mine; printf 'x\n' >"$T/mrsclone/other.txt"; git -C "$T/mrsclone" add -A; git -C "$T/mrsclone" commit -q -m "from elsewhere"; git -C "$T/mrsclone" push -q origin mine
+printf 'three\n' >>"$MS/src/mine.txt"; git -C "$MS" commit -q -am "local again"; git -C "$MS" fetch -q tattyfx
+get "/api/mrs/one?key=$K5" >"$T/j"
+[ "$(pick "$T/j" "(d['work']['behind'], len(d['work']['unpushed']))")" = "(1, 1)" ] && ok "a branch behind its remote says so" || bad "behind" "$(pick "$T/j" "d['work']")"
+[ "$(mrsp work/push-preview "{\"key\":\"$K5\"}")" = 409 ] && ok "and isn't pushed until the remote's commits are merged in" || bad "behind: no push"
+has "(the reason names them)" "$T/mj" "has 1 commit"
+# a branch that isn't on this computer is fetched and tracked when asked for
+git -C "$MS" switch -q main; git -C "$MS" reset -q --hard HEAD~1; git -C "$MS" branch -q -D mine
+[ "$(mrsp work/switch "{\"key\":\"$K5\"}")" = 200 ] && [ "$(git -C "$MS" branch --show-current)" = mine ] && ok "Switch fetches and tracks a branch that isn't here yet" || bad "switch from the remote" "$(cat "$T/mj")"
+[ "$(git -C "$MS" rev-parse mine)" = "$(git -C "$T/mrsremote.git" rev-parse mine)" ] && ok "(it is the remote's head)" || bad "the remote's head"
+git -C "$MS" switch -q main; git -C "$MS" branch -q -D mine
 # a host that isn't GitLab or GitHub
 W2=$(wc -l <"$T/glab.log")
 post /api/mr/host '{"host":"bitbucket"}' >/dev/null

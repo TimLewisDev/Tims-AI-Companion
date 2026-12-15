@@ -71,3 +71,14 @@ tr.mrs-inline > td { padding: 6px 10px; background: var(--bg); white-space: norm
 .mrs-again-row { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; margin: 4px 0; }
 .mrs-again-card { margin: 8px 0; }
 .mrs-again-card textarea { width: 100%; box-sizing: border-box; }
+
+/* ---- the session that works on your own request, in the side column */
+.mrs-side-tabs { display: flex; gap: 2px; }
+.mrs-side-tabs button { border: none; background: none; padding: 6px 12px; color: var(--dim); cursor: pointer; font: inherit; border-bottom: 2px solid transparent; border-radius: 6px 6px 0 0; }
+.mrs-side-tabs button:hover { color: var(--ink); background: var(--accent-soft); }
+.mrs-side-tabs button.on { color: var(--ink); border-bottom-color: var(--accent); font-weight: 600; }
+.mrs-work { display: flex; flex-direction: column; gap: 8px; min-width: 0; }
+.mrs-work-strip { display: flex; flex-direction: column; gap: 6px; padding: 10px 12px; }
+.mrs-work-chips { display: flex; flex-wrap: wrap; gap: 6px; }
+.mrs-work-files code { margin-right: 2px; }
+.mrs-work-strip .start-actions { flex-wrap: wrap; }

@@ -2172,6 +2172,64 @@ def check_mrs(p):
     p.js("document.querySelector('.mrs-again-resolve').click(); 1")
     wait(p, "!!document.querySelector('.mrs-sheet')")
     p.js("document.querySelector('#mrs-cancel').click(); 1")
+    # a request you opened: Work on it opens a session in the side column, with the branch's state over it
+    def snap(name):  # TATTY_SHOTS=<folder>: a picture of the host, to look at
+        folder = os.environ.get("TATTY_SHOTS")
+        if not folder:
+            return
+        import base64
+        os.makedirs(folder, exist_ok=True)
+        p.call("Emulation.setDeviceMetricsOverride", width=1400, height=900, deviceScaleFactor=1, mobile=False)
+        p.js("document.querySelector('#mrs-host').scrollIntoView(); 1")
+        time.sleep(0.8)
+        with open(os.path.join(folder, name), "wb") as fh:
+            fh.write(base64.b64decode(p.call("Page.captureScreenshot", format="png").get("result", {}).get("data", "")))
+    p.js("""(() => { window.confirm = () => true;
+            const base = { branch: 'mine', target: 'main', repo: 'C:/work/repo', dir: 'C:/work/repo', current: 'mine', can: true, why: '', switch: false, behind: 0, onRemote: true, remote: 'origin' };
+            window.__work = (extra) => Object.assign({}, base, extra);
+            const api0 = window.api;
+            window.api = async (path, body) => {
+              if (path === '/api/mrs/work/chat') { window.__sent.push([path, body]); return { chat: { id: 'c-work', kind: 'mrwork', mr: body.key, branch: 'mine', messages: [], busy: false }, reused: false }; }
+              if (path === '/api/mrs/work/push-preview') { window.__sent.push([path, body]); return { branch: 'mine', remote: 'origin', head: 'h1', digest: 'pd1', onRemote: true, commits: [{ sha: 'abc1234', subject: 'mine side' }] }; }
+              if (path === '/api/mrs/work/push' || path === '/api/mrs/work/switch') { window.__sent.push([path, body]); return { ok: true }; }
+              return api0(path, body); };
+            window.__one.roles = ['author'];
+            window.__one.work = window.__work({ state: { dirty: 1, conflicts: ['src/a.cs', 'src/b.cs'], merging: true, rebasing: false, error: '' }, unpushed: [{ sha: 'abc1234', subject: 'mine side' }] });
+            document.querySelector('#mrs-refresh').click(); return 1; })()""")
+    wait(p, "!!document.querySelector('#mrs-work-open')")
+    res["workOpen"] = p.js("document.querySelector('#mrs-work-open').textContent")
+    p.js("document.querySelector('#mrs-work-open').click(); 1")
+    wait(p, "!!document.querySelector('#mrs-work-strip') && !!document.querySelector('#mrs-work .chat')")
+    res["work"] = p.js("""({ tabs: [...document.querySelectorAll('.mrs-side-tabs button')].map(b => b.textContent + (b.classList.contains('on') ? '*' : '')),
+                            chips: [...document.querySelectorAll('.mrs-work-chips .chip')].map(c => c.textContent), files: document.querySelector('.mrs-work-files').textContent,
+                            buttons: [...document.querySelectorAll('#mrs-work-strip button')].map(b => b.textContent + (b.disabled ? ' (off)' : '')),
+                            asking: document.querySelector('#mrs-host .mrs-detail').classList.contains('asking'), chat: window.__sent.filter(x => x[0] === '/api/mrs/work/chat').length,
+                            placeholder: document.querySelector('#mrs-work textarea').placeholder })""")
+    p.js("document.querySelector('#mrs-work-resolve').click(); 1")
+    res["workSaid"] = p.js("document.querySelector('#mrs-work textarea').value")
+    snap("mrs-work-conflicts.png")
+    p.js("""(() => { window.__one.work = window.__work({ state: { dirty: 0, conflicts: [], merging: false, rebasing: false, error: '' }, unpushed: [{ sha: 'abc1234', subject: 'mine side' }] });
+            document.dispatchEvent(new CustomEvent('tt-event', { detail: { type: 'mrs', key: mrsView.key, work: true, done: true } })); return 1; })()""")
+    wait(p, "!!document.querySelector('#mrs-work-push') && !document.querySelector('#mrs-work-push').disabled")
+    res["workClean"] = p.js("""({ chips: [...document.querySelectorAll('.mrs-work-chips .chip')].map(c => c.textContent), push: document.querySelector('#mrs-work-push').textContent,
+                              kept: document.querySelector('#mrs-work textarea').value.slice(0, 20), merge: !!document.querySelector('#mrs-work-merge-target') })""")
+    p.js("document.querySelector('#mrs-work-push').click(); 1")
+    wait(p, "!!document.querySelector('#mrs-push-go')")
+    snap("mrs-work-push.png")
+    res["pushSheet"] = p.js("document.querySelector('.mrs-sheet').innerText.replace(/\\s+/g, ' ').trim()")
+    p.js("document.querySelector('#mrs-push-go').click(); 1")
+    wait(p, "window.__sent.some(x => x[0] === '/api/mrs/work/push')")
+    res["pushSent"] = p.js("window.__sent.filter(x => x[0] === '/api/mrs/work/push').map(x => x[1].confirm)")
+    p.js("""(() => { window.__one.work = window.__work({ dir: '', current: 'main', can: false, why: 'The repository is on main, not on mine.', switch: true, state: null, unpushed: [] });
+            document.dispatchEvent(new CustomEvent('tt-event', { detail: { type: 'mrs', key: mrsView.key, work: true } })); return 1; })()""")
+    wait(p, "!!document.querySelector('#mrs-work-switch')")
+    res["workSwitch"] = p.js("({ button: document.querySelector('#mrs-work-switch').textContent, why: document.querySelector('#mrs-work-why').textContent, push: !!document.querySelector('#mrs-work-push') })")
+    snap("mrs-work-switch.png")
+    p.js("document.querySelector('#mrs-work-switch').click(); 1")
+    wait(p, "window.__sent.some(x => x[0] === '/api/mrs/work/switch')")
+    p.js("""(() => { window.__one.roles = ['reviewer']; window.__one.work = null; document.querySelector('#mrs-refresh').click(); return 1; })()""")
+    wait(p, "!document.querySelector('#mrs-work-open') && !!document.querySelector('#mrs-ask-open')")
+    res["workGone"] = p.js("({ open: !!document.querySelector('#mrs-work-open'), tab: !!document.querySelector('#mrs-side-work') })")
     shots = os.environ.get("TATTY_SHOTS")
     if shots:  # pictures through the real route, with the stand-in api still in place: TATTY_SHOTS=<folder>
         import base64
@@ -2232,6 +2290,23 @@ def check_mrs(p):
         bad.append("the Re-review button turns to a spinner the moment it is pressed")
     if res["againSent"] != [["d3"]]:
         bad.append("Re-review sends only the ticked threads")
+    if res["workOpen"] != "Work on it" or res["workGone"] != {"open": False, "tab": False}:
+        bad.append("Work on it is offered on a request you opened and on none of a colleague's")
+    w = res["work"]
+    if w["tabs"] != ["Ask Tatty", "Work with Claude*"] or not w["asking"] or w["chat"] != 1 or "mine" not in w["placeholder"]:
+        bad.append("the side column opens on the working session, beside the Ask Tatty tab, and starts it once")
+    if w["chips"] != ["on mine", "2 conflicts", "1 uncommitted", "1 not pushed"] or "a.cs" not in w["files"] or "b.cs" not in w["files"]:
+        bad.append("the strip over the session names the branch, the conflicts and what is not pushed")
+    if "Resolve the conflicts" not in w["buttons"] or "Push 1 commit… (off)" not in w["buttons"]:
+        bad.append("with conflicts, Resolve is offered and Push is off")
+    if "Resolve the conflicts." not in res["workSaid"]:
+        bad.append("a quick action fills the message box and sends nothing")
+    if res["workClean"]["chips"] != ["on mine", "1 not pushed"] or res["workClean"]["push"] != "Push 1 commit…" or not res["workClean"]["merge"] or "Resolve the conflict" not in res["workClean"]["kept"]:
+        bad.append("once the merge is done the strip is read again, Push is on, and what was typed is kept")
+    if "mine side" not in res["pushSheet"] or "never forced" not in res["pushSheet"] or res["pushSent"] != ["pd1"]:
+        bad.append("Push shows the commits first and sends only the hash it was shown")
+    if res["workSwitch"] != {"button": "Switch to mine", "why": "The repository is on main, not on mine.", "push": False}:
+        bad.append("off the branch the strip says so and offers Switch, and no Push")
     res["problems"] = bad
     return res
 
