@@ -714,6 +714,26 @@ folders and Claude Code's own install records; see
   homes are as they were.
 - **A feature's page** reads its documents, the toolbox ledger's events for it,
   and the tables in its Task Status and draft plan.
+- **One Tech Plan.** The plan is `<Prefix> - Tech Plan.md`. The toolbox used to
+  write two: the Comprehensive Tech Plan, which was the authority, and, once it
+  was signed off, a short summary of it named Tech Plan for a person to read. It
+  renamed the first to Tech Plan and stopped writing the second, because a plan
+  read through a viewer needs no summary beside it. Tatty reads both kinds of
+  folder, and does it in one place, where a document gets its kind (`doc_kind`,
+  called by `docs_of`): a "Comprehensive Tech Plan" has the kind Tech Plan, and
+  a "Tech Plan" that is the old summary has the kind "Tech Plan summary". The
+  summary is the one with a `**Mirrors revision:**` line in its first 40 lines,
+  which a plan never has (`is_plan_summary`, kept while the file's modified time
+  is unchanged). Every reader then asks for the kind Tech Plan: the section
+  states and their stale checks, the Stages table, Revise (which now passes
+  `tt-tech-plan-review` the plan alone), Start fresh's prefix, the Plan
+  diagram and what the Overview says the breakdown reads. The summary is still
+  listed, after the plan, with the Plan section's documents, and shows as plain
+  markdown; it is never the plan, so no diagram is drawn from it. With a plan
+  under both names the new name is the plan, as the toolbox's `plan-doc.sh`
+  picks it. Tatty writes no plan file, so nothing it writes changed name.
+  `SECTION_MIN` is not raised: a toolbox from before the rename writes only the
+  older names, and Tatty reads those as it did.
 - **A document** has a View | Edit toggle above it (`showDoc` in `features.js`),
   remembered for the session. View picks a viewer by the document's kind from
   the `VIEWS` registry in `views.js` (today `Challenges`, as cards, and
@@ -1868,7 +1888,8 @@ A class diagram of C# code, drawn on the whiteboard (read-only), in three places
   back). The types it adds, changes ("changed": base list or members differ; "edited": only bodies) and removes,
   with the unchanged types they link to, greyed: at most 8 a changed type (`NEIGHBOURS`, the strongest links first).
 - **A feature's Plan diagram** (`#feature/<name>/diagram/plan`, and "View as a diagram" on a plan document): drawn
-  by a model from the Comprehensive Tech Plan (else the Tech Plan or Lite Brief) and joined to the code.
+  by a model from the Tech Plan (under either name, never an older folder's Tech Plan summary; else the Lite
+  Brief) and joined to the code.
 
 **Reading the code (no LLM).** `app/diagram.py`, standard library only. `parse_cs` blanks comments, strings, char
 literals and preprocessor lines, then walks the `{ } ;` segments: namespaces (block and file-scoped), types

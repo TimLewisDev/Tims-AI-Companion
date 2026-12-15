@@ -833,7 +833,7 @@ async function featureDiagram(f, main, which) {
   const tab = (k, label, can) => el("a", { href: featureDiagramHref(f.name, k), class: k === kind ? "on" : "", title: can ? "" : "Not available yet" }, label);
   const intro = kind === "review"
     ? "The types this feature's branch adds, changes and removes, against the commit it left its base at, with the unchanged types they link to greyed. Turn work units on and off to see what each did."
-    : "The classes and data flow the feature's plan will add, drawn by a model from the Comprehensive Tech Plan and joined to the code it names.";
+    : "The classes and data flow the feature's plan will add, drawn by a model from the Tech Plan and joined to the code it names.";
   main.replaceChildren(el("div", { class: "dgtabs" }, tab("review", "Review: the branch", kinds.review), tab("plan", "Plan", kinds.plan)),
     diagramPanel({ scope: "feature", feature: f.name, kind, title: kind === "review" ? "What the branch changes" : "What the plan adds", intro }));
 }

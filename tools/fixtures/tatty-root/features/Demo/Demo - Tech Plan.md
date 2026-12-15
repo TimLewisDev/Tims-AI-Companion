@@ -1,4 +1,4 @@
-# Demo: Comprehensive Tech Plan
+# Demo: Tech Plan
 
 - Status: Signed off
 - Revision: 2

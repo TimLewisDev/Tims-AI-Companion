@@ -1,6 +1,6 @@
 # Draft: Challenges
 
-- **Comprehensive Tech Plan:** [[Draft - Comprehensive Tech Plan]]
+- **Tech Plan:** [[Draft - Tech Plan]]
 - Each planning stage was challenged by an adversary that saw only the written
   documents and the code, not the conversation. Every challenge was put to the engineer.
 
@@ -16,14 +16,14 @@
 **Target:** Requirements R1–R2 · **Lens:** challenge-lens.md · **Found:** 1 blocking, 0 significant, 1 minor
 
 ### CH1 — What happens when the disk is full?
-- **Severity:** blocking · **Target:** [[Draft - Comprehensive Tech Plan#^r1|R1]]
+- **Severity:** blocking · **Target:** [[Draft - Tech Plan#^r1|R1]]
 - **Assumption attacked:** the save always succeeds
 - **Why it may be wrong:** the writer never checks the free space, so a full disk
   loses the document without a word.
 - **Evidence:** `src/save.sh:12` @ `a1b2c3d`
 - **Question for the engineer:** Should a failed save be reported or retried?
 - **Outcome:** Accepted
-- **Resolution:** 2026-10-12: [[Draft - Comprehensive Tech Plan#^r1|R1]] says it reports the error.
+- **Resolution:** 2026-10-12: [[Draft - Tech Plan#^r1|R1]] says it reports the error.
 
 ### CH2 — Is the file name unique?
 - **Severity:** minor · **Target:** R2

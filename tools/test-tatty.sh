@@ -1006,7 +1006,7 @@ get "/api/feature?name=Demo" >"$T/j"
 [ "$(pick "$T/j" "sorted(set(d) & {'phase', 'route', 'stage', 'text', 'next', 'rows', 'action', 'liteFirst'})")" = "[]" ] && ok "a feature's data has none of the retired fields" || bad "a feature's data has none of the retired fields" "$(head -c 300 "$T/j")"
 [ "$(pick "$T/j" "('sections' in d, 'suggested' in d, 'route' in (d['profile'] or {}))")" = "(True, True, False)" ] && ok "it has sections and the suggested one, and its profile has no route" || bad "it has sections and the suggested one, and its profile has no route"
 pick "$T/j" "' | '.join(x['doc'] for x in d['docList'])" >"$T/f"
-has "documents in workflow order" "$T/f" "Comprehensive Tech Plan | Task Breakdown | Task Status"
+has "documents in workflow order" "$T/f" "Tech Plan | Task Breakdown | Task Status"
 pick "$T/j" "' '.join(u['id'] + ':' + u['status'] for u in d['unitList'])" >"$T/f"
 has "work units" "$T/f" "WU1:Done WU2:In Progress"
 pick "$T/j" "' '.join(n['file'] for n in d['notes'])" >"$T/f"
@@ -1048,6 +1048,24 @@ has "a link with a path and .md" "$T/j" '"file": "Demo - Task Breakdown.md"'
 get "/api/resolve?name=Demo&target=step-log" >"$T/j"
 has "a link to a working note" "$T/j" '"file": ".tt/Demo - Task Status/step-log.md"'
 [ "$(code -H "X-TT-Token: $K" "$U/api/resolve?name=Draft&target=No%20Such%20Doc")" = 404 ] && ok "a link to nothing: 404" || bad "a link to nothing: 404"
+# an older folder: the plan under its older name and, once it was signed off, the short summary the toolbox used to
+# write beside it under the plan's new name. The plan is still the plan; the summary is listed after it, under a kind of its own.
+OLDF="$FX/features/Older"; OLDO="$FX/features/Oldest"; mkdir -p "$OLDF" "$OLDO"
+sed 's/Demo/Older/g' "$FX/features/Demo/Demo - Tech Plan.md" >"$OLDF/Older - Comprehensive Tech Plan.md"
+printf '# Older: Tech Plan\n\n> A short summary of the comprehensive plan for review.\n\n- **Mirrors revision:** 2 of the comprehensive plan \302\267 synced 2026-10-01\n\n## In one paragraph\nSettings are kept between runs. (R1)\n' >"$OLDF/Older - Tech Plan.md"
+sed 's/Demo/Oldest/g' "$FX/features/Demo/Demo - Tech Plan.md" >"$OLDO/Oldest - Comprehensive Tech Plan.md"
+get "/api/feature?name=Older" >"$T/j"
+pick "$T/j" "' | '.join(x['file'] + '=' + x['doc'] for x in d['docList'])" >"$T/f"
+has "an older folder's plan is its Tech Plan, and the summary beside it comes after it as a Tech Plan summary" "$T/f" "Older - Comprehensive Tech Plan.md=Tech Plan | Older - Tech Plan.md=Tech Plan summary"
+[ "$(sect "$T/j" plan state) $(sect "$T/j" breakdown state)" = "done todo" ] && ok "its signed-off plan: Plan done, the breakdown to do, not blocked" || bad "its signed-off plan: Plan done, the breakdown to do, not blocked" "$(sect "$T/j" plan state) $(sect "$T/j" breakdown state)"
+[ "$(pick "$T/j" "[(x['doc'], x.get('revision')) for x in [i for i in d['sections'] if i['key'] == 'plan'][0]['docs']]")" = "[('Tech Plan', 2), ('Tech Plan summary', None)]" ] && ok "the Plan section lists the plan with its revision, then the summary" || bad "the Plan section lists the plan with its revision, then the summary" "$(sect "$T/j" plan docs)"
+get "/api/doc?name=Older&file=Older%20-%20Tech%20Plan.md" >"$T/f"
+has "the summary still reads as a document" "$T/f" "Mirrors revision"
+get "/api/feature?name=Oldest" >"$T/j"
+pick "$T/j" "' | '.join(x['file'] + '=' + x['doc'] for x in d['docList'])" >"$T/f"
+has "a folder with only the older name: its plan is the Tech Plan" "$T/f" "Oldest - Comprehensive Tech Plan.md=Tech Plan"
+[ "$(sect "$T/j" plan state) $(sect "$T/j" breakdown state)" = "done todo" ] && ok "and it works as before: Plan done, the breakdown to do" || bad "and it works as before: Plan done, the breakdown to do" "$(sect "$T/j" plan state) $(sect "$T/j" breakdown state)"
+rm -rf "$OLDF" "$OLDO"
 
 fi
 fi
@@ -1473,7 +1491,7 @@ echo "# the merge step"
 # A finished build: the Demo feature's documents with the status Complete, as the toolbox writes it.
 SH="$FX/features/Shipped"
 mkdir -p "$SH"
-for f in "Comprehensive Tech Plan" "Task Breakdown" "Task Status"; do
+for f in "Tech Plan" "Task Breakdown" "Task Status"; do
 	sed 's/Demo/Shipped/g; s/^- State: .*/- State: Complete/' "$FX/features/Demo/Demo - $f.md" >"$SH/Shipped - $f.md"
 done
 git -C "$GR" switch -q main
@@ -1529,7 +1547,7 @@ has "never back from merged" "$T/j" '"state": "merged"'
 # leaving the review out: straight to the merge step (two features that finished their build and have no review yet)
 for n in Skippy Lefty; do
 	mkdir -p "$FX/features/$n"
-	for f in "Comprehensive Tech Plan" "Task Breakdown" "Task Status"; do
+	for f in "Tech Plan" "Task Breakdown" "Task Status"; do
 		sed "s/Demo/$n/g; s/^- State: .*/- State: Complete/" "$FX/features/Demo/Demo - $f.md" >"$FX/features/$n/$n - $f.md"
 	done
 	post /api/project "{\"name\":\"$n\",\"path\":\"$GRW\"}" >/dev/null
@@ -1587,7 +1605,7 @@ if section reviewrepo; then
 echo "# reviewing a branch, in the repo it is in"
 [ "$(code "$U/static/review.js")" = 200 ] && ok "review.js served" || bad "review.js served"
 RVD="$FX/features/Reviewing"; mkdir -p "$RVD"
-for f in "Comprehensive Tech Plan" "Task Breakdown" "Task Status"; do
+for f in "Tech Plan" "Task Breakdown" "Task Status"; do
 	sed 's/Demo/Reviewing/g; s/^- State: .*/- State: Complete/' "$FX/features/Demo/Demo - $f.md" >"$RVD/Reviewing - $f.md"
 done
 post /api/project "{\"name\":\"Reviewing\",\"path\":\"$GRW\"}" >/dev/null
@@ -2482,7 +2500,7 @@ ls "$RD/.tt/Review Suggestions history/"*"None - Review Suggestions.md" >/dev/nu
 
 # the Review step on a feature whose build is complete: Commit Demo (its branch is in $CR)
 CD="$FX/features/Commit Demo"; DOC="$CD/Commit Demo - Review Suggestions.md"
-for f in "Comprehensive Tech Plan" "Task Breakdown" "Task Status"; do
+for f in "Tech Plan" "Task Breakdown" "Task Status"; do
 	sed 's/Demo/Commit Demo/g; s/^- State: .*/- State: Complete/' "$FX/features/Demo/Demo - $f.md" >"$CD/Commit Demo - $f.md"
 done
 rpost() { curl -s -o "$T/rv" -w '%{http_code}' -H "X-TT-Token: $K" -H 'Content-Type: application/json' -d "$2" "$U/api/review/$1"; }
@@ -2552,7 +2570,7 @@ for s in review apply-review; do
 done
 # a document that isn't in its layout stops the step with a warning
 BF="$FX/features/Broken"; mkdir -p "$BF"
-for f in "Comprehensive Tech Plan" "Task Breakdown" "Task Status"; do sed 's/Demo/Broken/g; s/^- State: .*/- State: Complete/' "$FX/features/Demo/Demo - $f.md" >"$BF/Broken - $f.md"; done
+for f in "Tech Plan" "Task Breakdown" "Task Status"; do sed 's/Demo/Broken/g; s/^- State: .*/- State: Complete/' "$FX/features/Demo/Demo - $f.md" >"$BF/Broken - $f.md"; done
 printf 'not a review document' >"$BF/Broken - Review Suggestions.md"
 get "/api/feature?name=Broken" >"$T/j"
 [ "$(pick "$T/j" "d['review']['phase']")" = broken ] && ok "a broken document is said to be broken" || bad "a broken document is said to be broken" "$(pick "$T/j" "d['review']")"
@@ -2868,8 +2886,8 @@ if grep -q '"ids": {}' "$T/j"; then
 else
 	pick "$T/j" "' '.join(k + ':' + v['form'] + ':' + v['file'] for k, v in sorted(d['ids'].items()))" >"$T/f"
 	has "a challenge is its heading in the Challenges" "$T/f" "CH1:heading:Draft - Challenges.md"
-	has "a requirement is a plan item" "$T/f" "R1:item:Draft - Comprehensive Tech Plan.md"
-	has "a decision is a plan row" "$T/f" "CD1:row:Draft - Comprehensive Tech Plan.md"
+	has "a requirement is a plan item" "$T/f" "R1:item:Draft - Tech Plan.md"
+	has "a decision is a plan row" "$T/f" "CD1:row:Draft - Tech Plan.md"
 	has "a proposal is its heading in the Tech Proposals" "$T/f" "P1:heading:Draft - Tech Proposals.md"
 	hasnt "an ID only cited isn't an item" "$T/f" "S1:"
 	get "/api/item?name=Draft&id=CH1" >"$T/j"
@@ -6364,7 +6382,7 @@ if [ -f "$BREAKS_SH" ]; then
 	gpost() { curl -s -o "$T/gj" -w '%{http_code}' -H "X-TT-Token: $K" -H 'Content-Type: application/json' -d "$1" "$U/api/gate"; }
 	gate_feature() {  # a feature with a draft plan whose Requirements challenge is pending, in a project
 		mkdir -p "$FX/features/$1"
-		printf -- '- **Status:** Draft (not signed off) · **Stage:** Requirements\r\n\r\n**Stages**\r\n\r\n| Stage | Status | Output | Challenges |\r\n|---|---|---|---|\r\n| Familiarisation | Skipped | n/a | |\r\n| Requirements | Challenge pending | R | |\r\n| Scope & Constraints | Not started | S | |\r\n| Approach | Not started | A | |\r\n| Technical Design | Not started | T | |\r\n| Whole plan | Not started | w | |\r\n' >"$FX/features/$1/$1 - Comprehensive Tech Plan.md"
+		printf -- '- **Status:** Draft (not signed off) · **Stage:** Requirements\r\n\r\n**Stages**\r\n\r\n| Stage | Status | Output | Challenges |\r\n|---|---|---|---|\r\n| Familiarisation | Skipped | n/a | |\r\n| Requirements | Challenge pending | R | |\r\n| Scope & Constraints | Not started | S | |\r\n| Approach | Not started | A | |\r\n| Technical Design | Not started | T | |\r\n| Whole plan | Not started | w | |\r\n' >"$FX/features/$1/$1 - Tech Plan.md"
 		post /api/project "{\"name\":\"$1\",\"path\":\"$HERE\"}" >/dev/null
 	}
 	gate_feature "Gate One"; GD="$FX/features/Gate One"
@@ -6379,7 +6397,7 @@ if [ -f "$BREAKS_SH" ]; then
 	[ "$(gpost '{"name":"Gate One","choice":"maybe"}')" = 400 ] && ok "an answer is continue, skip or stop" || bad "an answer is continue, skip or stop"
 	[ "$(gpost '{"name":"No Such","choice":"continue"}')" = 404 ] && ok "a break of no such feature" || bad "a break of no such feature"
 	[ "$(gpost '{"name":"Gate One","choice":"skip"}')" = 200 ] && ok "Skip is carried out" || bad "Skip is carried out" "$(cat "$T/gj")"
-	has "the challenge was skipped, by the toolbox's script" "$GD/Gate One - Comprehensive Tech Plan.md" "| Requirements | Closed (challenge skipped: skipped by the engineer) | R | |"
+	has "the challenge was skipped, by the toolbox's script" "$GD/Gate One - Tech Plan.md" "| Requirements | Closed (challenge skipped: skipped by the engineer) | R | |"
 	has "with no session open, the answer asks which section to start" "$T/gj" '"ask": true'
 	hasnt "and starts none" "$T/gj" '"started"'
 	[ "$(pick "$T/gj" "(d['sections'][0]['suggested'], len(d['sections']))")" = "(True, 7)" ] && ok "the suggested section comes first of the seven" || bad "the suggested section comes first of the seven" "$(head -c 300 "$T/gj")"
@@ -6704,7 +6722,7 @@ has "no plan, no Plan diagram" "$T/j" '"plan": false'
 post /api/diagram/generate '{"scope":"feature","feature":"Diagrammed","kind":"plan","runId":"dgplan1"}' >"$T/j"
 has "and none is started" "$T/j" "no plan to draw"
 DGF=$(get "/api/feature?name=Diagrammed" | $PY -c "import json,sys; print(json.load(sys.stdin)['folder'])")
-printf '# Plan\n\n## Implementation Plan\n\n### \302\2471. Change the core\n\nIt changes Core.\n\n**Files:**\n- change `Assets/Game/Core.cs`\n\n### \302\2472. Add the planner\n\nA planner.\n\n**Files:**\n- new `Assets/Game/Planner.cs`\n\n```csharp\npublic sealed class Planner : IPlanner\n{\n}\n```\n\n## Affected Files\n| File | Status |\n|---|---|\n| `Assets/Game/Core.cs` | changed |\n' >"$DGF/Diagrammed - Comprehensive Tech Plan.md"
+printf '# Plan\n\n## Implementation Plan\n\n### \302\2471. Change the core\n\nIt changes Core.\n\n**Files:**\n- change `Assets/Game/Core.cs`\n\n### \302\2472. Add the planner\n\nA planner.\n\n**Files:**\n- new `Assets/Game/Planner.cs`\n\n```csharp\npublic sealed class Planner : IPlanner\n{\n}\n```\n\n## Affected Files\n| File | Status |\n|---|---|\n| `Assets/Game/Core.cs` | changed |\n' >"$DGF/Diagrammed - Tech Plan.md"
 post /api/diagram/generate '{"scope":"feature","feature":"Diagrammed","kind":"plan","runId":"dgplan2"}' >/dev/null
 dg_wait dgplan2 && has "the Plan diagram is made" "$T/j" '"ok": true' || bad "the Plan diagram is made" "$(cat "$T/j" 2>/dev/null)"
 grep -q 'Declarations shown' "$T/dg.args" && grep -q 'sealed class Planner' "$T/dg.args" && ok "the model is shown the plan's declarations" || bad "the model is shown the plan's declarations"
@@ -6714,8 +6732,8 @@ get "/api/diagram?scope=feature&feature=Diagrammed&kind=plan" >"$T/j"
 has "an existing one takes the code's members" "$T/j" '"sig": "public Lib L"'
 has "the plan's steps are its units" "$T/j" '"label": "Add the planner"'
 has "data flow, with what flows" "$T/j" '"label": "the plan"'
-printf '\nmore\n' >>"$DGF/Diagrammed - Comprehensive Tech Plan.md"
-touch -d '+5 seconds' "$DGF/Diagrammed - Comprehensive Tech Plan.md" 2>/dev/null
+printf '\nmore\n' >>"$DGF/Diagrammed - Tech Plan.md"
+touch -d '+5 seconds' "$DGF/Diagrammed - Tech Plan.md" 2>/dev/null
 get "/api/diagram?scope=feature&feature=Diagrammed&kind=plan" >"$T/j"
 has "a changed plan makes it stale" "$T/j" '"stale": "The plan has changed'
 # a run can be stopped

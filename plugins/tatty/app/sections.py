@@ -144,7 +144,8 @@ SECTION_LABELS = {"explore": "Explore", "debug": "Debug", "plan": "Plan",
                   "breakdown": "Task Breakdown", "build": "Build", "review": "Review", "merge": "Merge"}
 LIVE = ("starting", "running", "lost")
 
-PLAN_DOCS = ("Comprehensive Tech Plan", "Tech Plan", "Tech Proposals", "Challenges",
+# "Tech Plan summary": an older folder's short summary of its plan (server.py, OLD_PLAN_KIND)
+PLAN_DOCS = ("Tech Plan", "Tech Plan summary", "Tech Proposals", "Challenges",
              "Future Iterations", "Lite Brief")
 SECTION_DOCS = {"explore": ("Familiarisation",), "debug": ("Debug Report",), "plan": PLAN_DOCS,
                 "breakdown": ("Task Breakdown",), "build": ("Task Status",)}
@@ -225,7 +226,7 @@ def bug_stack(inp):
 
 def quick_allowed(inp):
     """True when the feature has no plan, breakdown or familiarisation document and no debug log."""
-    for kind in ("Comprehensive Tech Plan", "Task Breakdown", "Familiarisation"):
+    for kind in ("Tech Plan", "Task Breakdown", "Familiarisation"):
         if doc_row(inp, kind):
             return False
     return not has_note(inp, "debug-log.md")
@@ -246,7 +247,7 @@ def _base_state(inp, key):
     if key == "plan":
         if plan_signed_off(texts.get("plan") or "") or doc_row(inp, "Lite Brief"):
             return "done"
-        return "doing" if doc_row(inp, "Comprehensive Tech Plan") else "todo"
+        return "doing" if doc_row(inp, "Tech Plan") else "todo"
     if key == "breakdown":
         if doc_row(inp, "Task Breakdown") or doc_row(inp, "Lite Brief"):
             return "done"
@@ -321,7 +322,7 @@ def _docs_of_section(inp, key):
     for r in rows:
         item = {"file": r.get("file"), "doc": r.get("doc"), "updated": r.get("updated")}
         rev = None
-        if r.get("doc") == "Comprehensive Tech Plan":
+        if r.get("doc") == "Tech Plan":
             rev = plan_revision(texts.get("plan") or "")
         elif r.get("doc") == "Lite Brief":
             rev = plan_revision(texts.get("brief") or "")
@@ -386,7 +387,7 @@ def _stale(inp, key):
         if head is not None and reviewed and head and reviewed != head:
             out.append({"pair": 2, "reason": "The branch has changed since it was reviewed.", "units": []})
     elif key == "plan":
-        plan_row = doc_row(inp, "Comprehensive Tech Plan")
+        plan_row = doc_row(inp, "Tech Plan")
         if plan_row and plan_signed_off(texts.get("plan") or ""):
             for kind, label in (("Familiarisation", "Familiarisation document"),
                                 ("Debug Report", "Debug Report")):

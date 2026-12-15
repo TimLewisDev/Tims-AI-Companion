@@ -173,7 +173,7 @@ def check_modes(p, feature):
     res["reverted"] = p.js("document.querySelector('.ed-bar button').disabled")
     # a document of another kind has no viewer: its plain markdown, in either mode
     p.js("sessionStorage.setItem('tt-doc-mode', 'view'); 1")
-    other = next((k for k in ("Comprehensive Tech Plan", "Task Status") if open_doc(p, feature, k)), None)
+    other = next((k for k in ("Tech Plan", "Task Status") if open_doc(p, feature, k)), None)
     res["other"] = other and p.js("""({ kind: document.querySelector('.doc-head h2').textContent, md: !!document.querySelector('.doc-body > .md'),
                                        cards: document.querySelectorAll('.chcard').length })""")
     # the legacy hand-written shape and a document that isn't Challenges at all
@@ -1653,7 +1653,7 @@ def check_actions(p):
       window.__cancel = () => { document.querySelectorAll('.start-panel').forEach(pn => [...pn.querySelectorAll('button')].filter(b => b.textContent === 'Cancel').forEach(b => b.click())); };
       window.__pick = b => (({ path, name, section, step, variant }) => ({ path, name, section, step, variant }))(b);
       return 1; })()""")
-    DOC = "{ file: 'Demo - Comprehensive Tech Plan.md', doc: 'Comprehensive Tech Plan', updated: Date.now() / 1000 - 3600, revision: 3 }"
+    DOC = "{ file: 'Demo - Tech Plan.md', doc: 'Tech Plan', updated: Date.now() / 1000 - 3600, revision: 3 }"
     BD = "{ file: 'Demo - Task Breakdown.md', doc: 'Task Breakdown', updated: Date.now() / 1000 - 1800, revision: 2 }"
     STALE = "{ pair: 1, reason: 'The plan was revised after the breakdown was made', units: ['WU1', 'WU2'] }"
     panel = """(() => { const q = s => document.querySelector(s);
@@ -1762,7 +1762,7 @@ def check_actions(p):
 
     # the list grouped by what can be done now, the card shown for a row, the card turned over to its documents,
     # a document's menu (and Start from it, which shows that section's card first), and the Needs-you count
-    PLAN = "{ file: 'Demo - Comprehensive Tech Plan.md', doc: 'Comprehensive Tech Plan', updated: Date.now() / 1000 - 3600, revision: 3 }"
+    PLAN = "{ file: 'Demo - Tech Plan.md', doc: 'Tech Plan', updated: Date.now() / 1000 - 3600, revision: 3 }"
     p.js("overviewPick.clear(); overviewFlip.clear(); window.__sent = []; window.__draw({ suggested: 'build', decide: { open: 2, apply: 0, kinds: ['challenge'] }, docList: [" + PLAN + ", " + BD + "], "
          "sections: window.__secs({ explore: 'done', plan: 'done', breakdown: 'done', build: 'doing', review: 'blocked' }, "
          "{ plan: { docs: [" + PLAN + "] }, breakdown: { docs: [" + BD + "], stale: [" + STALE + "] }, review: { missing: 'Needs commits', supplies: 'build' } }) }); 1")
@@ -2672,12 +2672,12 @@ def check_decide(p):
               { doc: 'Demo - Tech Proposals.md', kind: 'proposal', id: 'P2', state: 'open', group: 'Blocking decision', severity: 'blocking', title: 'Where does a failed save go?' },
               { doc: '.tt/Demo - Questions/validation-WU3.md', kind: 'question', id: 'Q1', state: 'open', group: 'Demo: WU3 engineer checks', severity: 'WU3 check 2', title: 'The panel shows a toast' }];
             window.__show = {
-              CH1: { doc: 'Demo - Challenges.md', fields: { id: 'CH1', target: '[R2](<Demo - Comprehensive Tech Plan.md#requirements>)', assumption: 'Once per change.', why: 'Registered twice.', evidence: '`a.sh:2`',
+              CH1: { doc: 'Demo - Challenges.md', fields: { id: 'CH1', target: '[R2](<Demo - Tech Plan.md#requirements>)', assumption: 'Once per change.', why: 'Registered twice.', evidence: '`a.sh:2`',
                      question: 'Does R2 allow a second save to be a no-op?', take: 'The handler is registered on every open.', recommended: 'accept', state: 'open' },
                      options: [{ key: 'accept', title: 'Accept & change', detail: 'The plan changes.', recommended: true, needsNote: false },
                                { key: 'rebut', title: 'Rebut', detail: 'The plan stands.', recommended: false, needsNote: true },
                                { key: 'defer', title: 'Defer', detail: 'Not now.', recommended: false, needsNote: false }] },
-              CH2: { doc: 'Demo - Challenges.md', fields: { id: 'CH2', target: '[[Demo - Comprehensive Tech Plan#^r1|R1]]', question: 'Is there a limit?', state: 'open' },
+              CH2: { doc: 'Demo - Challenges.md', fields: { id: 'CH2', target: '[[Demo - Tech Plan#^r1|R1]]', question: 'Is there a limit?', state: 'open' },
                      options: [{ key: 'accept', title: 'Accept & change', detail: '', recommended: false, needsNote: false },
                                { key: 'dismiss', title: 'Dismiss', detail: 'Minor.', recommended: false, needsNote: false }] },
               P2: { doc: 'Demo - Tech Proposals.md', fields: { id: 'P2', question: 'Where does a failed save go?', type: 'Blocking decision', status: 'Open', decides: 'CD1',
@@ -2690,7 +2690,7 @@ def check_decide(p):
                      options: [{ key: 'passed', title: 'Passed', detail: 'It showed', recommended: true, needsNote: false },
                                { key: 'failed', title: 'Failed', detail: 'Say what you saw', recommended: false, needsNote: true }] } };
             window.api = async (path, body) => {
-              if (path.startsWith('/api/items')) return { ids: { R1: { file: 'Demo - Comprehensive Tech Plan.md' }, R2: { file: 'Demo - Comprehensive Tech Plan.md' }, CD1: { file: 'Demo - Comprehensive Tech Plan.md' } } };
+              if (path.startsWith('/api/items')) return { ids: { R1: { file: 'Demo - Tech Plan.md' }, R2: { file: 'Demo - Tech Plan.md' }, CD1: { file: 'Demo - Tech Plan.md' } } };
               if (path.startsWith('/api/decide/item')) { const id = new URLSearchParams(path.split('?')[1]).get('id'); return window.__show[id]; }
               if (path.startsWith('/api/decide?')) return { items: window.__items, drafts: window.__serverDraft || {} };
               if (path === '/api/decide/draft') { window.__drafted.push(body); return { kept: Object.keys(body.entries).length }; }
@@ -2967,7 +2967,7 @@ def check_validate(p):
                           { key: 'waived', title: 'Waived', detail: 'Say why', recommended: false, needsNote: true }];
             window.__show = {}; window.__items.forEach(i => { window.__show[i.id] = { doc, fields: { id: i.id, title: i.title, ref: i.severity, context: 'Open the panel. / Press Save, then R1 applies. / You should see: a toast.', take: 'A toast shows', decision: '', state: 'open' }, options: opts }; });
             window.api = async (path, body) => {
-              if (path.startsWith('/api/items')) return { ids: { R1: { file: 'Demo - Comprehensive Tech Plan.md' } } };
+              if (path.startsWith('/api/items')) return { ids: { R1: { file: 'Demo - Tech Plan.md' } } };
               if (path.startsWith('/api/decide/item')) { const id = new URLSearchParams(path.split('?')[1]).get('id'); return window.__show[id]; }
               if (path.startsWith('/api/decide?')) return { items: window.__items.filter(i => i.state === 'open'), drafts: {} };
               if (path === '/api/decide/draft') { window.__drafted.push(body); return { kept: 0 }; }

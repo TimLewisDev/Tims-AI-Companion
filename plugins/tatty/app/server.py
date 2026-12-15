@@ -1968,8 +1968,51 @@ def model_config_change(state, b):
 # ---------------------------------------------------------------- features (Tatty's root)
 
 # The documents a feature can have, in the order the workflow writes them.
-DOC_ORDER = ["Ticket", "Familiarisation", "Comprehensive Tech Plan", "Tech Plan", "Tech Proposals", "Challenges",
+DOC_ORDER = ["Ticket", "Familiarisation", "Tech Plan", "Tech Plan summary", "Tech Proposals", "Challenges",
              "Future Iterations", "Task Breakdown", "Task Status", "Lite Brief", "Debug Report"]
+
+# The plan is "<Prefix> - Tech Plan.md". Before the toolbox renamed it, it was the Comprehensive Tech
+# Plan, and a signed-off folder also has a short summary of it under the new name. An older folder
+# reads the same as a new one: its plan has the kind "Tech Plan", and the summary (a
+# "**Mirrors revision:**" line in its first 40 lines, which a plan never has) the kind
+# "Tech Plan summary", so it is listed but is never taken for the plan.
+OLD_PLAN_KIND = "Comprehensive Tech Plan"
+PLAN_SUMMARY_KIND = "Tech Plan summary"
+_plan_summary_seen = {}  # path -> (modified time, is the summary)
+
+
+def is_plan_summary(path, mtime=None):
+    """True for the old short summary of a plan (see OLD_PLAN_KIND)."""
+    key = str(path)
+    if mtime is not None and key in _plan_summary_seen and _plan_summary_seen[key][0] == mtime:
+        return _plan_summary_seen[key][1]
+    found = False
+    try:
+        with open(lp(path), encoding="utf-8", errors="replace") as fh:
+            for i, line in enumerate(fh):
+                if i >= 40:
+                    break
+                if "**Mirrors revision:**" in line:
+                    found = True
+                    break
+    except OSError:
+        pass
+    if mtime is not None:
+        _plan_summary_seen[key] = (mtime, found)
+    return found
+
+
+def doc_kind(stem, path=None, mtime=None):
+    """The kind of a document from its name (the part after the last " - "), with an older folder's
+    plan and summary named as a new folder's are (see OLD_PLAN_KIND). "" when the name has no " - "."""
+    prefix, _, doc = stem.rpartition(" - ")
+    if not prefix:
+        return ""
+    if doc == OLD_PLAN_KIND:
+        return "Tech Plan"
+    if doc == "Tech Plan" and path is not None and is_plan_summary(path, mtime):
+        return PLAN_SUMMARY_KIND
+    return doc
 
 
 def tatty_root():
@@ -2633,12 +2676,14 @@ def docs_of(folder):
     out = []
     for f in lp(folder).iterdir():
         if f.is_file() and f.suffix.lower() == ".md" and f.name.lower() != NOTEPAD_FILE.lower():
-            prefix, _, doc = f.stem.rpartition(" - ")
-            out.append({"file": f.name, "prefix": prefix, "doc": doc if prefix else f.stem,
-                        "updated": f.stat().st_mtime})
+            prefix = f.stem.rpartition(" - ")[0]
+            when = f.stat().st_mtime
+            out.append({"file": f.name, "prefix": prefix, "doc": doc_kind(f.stem, f, when) if prefix else f.stem,
+                        "updated": when})
     rank = {d: i for i, d in enumerate(DOC_ORDER)}
+    # a plan under its own name comes before one under the older name, as the toolbox picks them
     return sorted(out, key=lambda d: (rank.get(d["doc"], len(DOC_ORDER)) if d["prefix"] else len(DOC_ORDER) + 1,
-                                      d["prefix"], d["file"]))
+                                      d["prefix"], d["file"].endswith(f" - {OLD_PLAN_KIND}.md"), d["file"]))
 
 
 def notes_of(folder):
@@ -3345,7 +3390,7 @@ def first_doc(docs, kind):
     return next((d["file"] for d in docs if d["doc"] == kind and d["prefix"]), None)
 
 
-BEGUN_DOCS = ("Familiarisation", "Comprehensive Tech Plan", "Task Breakdown", "Task Status", "Lite Brief", "Debug Report")
+BEGUN_DOCS = ("Familiarisation", "Tech Plan", "Task Breakdown", "Task Status", "Lite Brief", "Debug Report")
 
 
 def feature_is_new(docs, notes):
@@ -3375,7 +3420,7 @@ def feature_summary(state, folder, detail=False, chains=None):
                          if x["status"] in ("starting", "running", "lost")), None)}
     if detail:
         events = events_of(folder)
-        plan = first_doc(docs, "Comprehensive Tech Plan")
+        plan = first_doc(docs, "Tech Plan")
         project, project_from = feature_project(folder, docs)
         profile = stages_view(state, folder)
         left_out = {STAGE_ROWS[s["key"]] for s in profile["stages"] if not s["on"] and s["key"] in STAGE_ROWS} if profile else set()
@@ -5240,7 +5285,7 @@ def section_texts(folder, docs):
     """The documents the section readers need, and the finished lines, kept while the folder is unchanged."""
     def run():
         out = {}
-        for key, kind in (("plan", "Comprehensive Tech Plan"), ("brief", "Lite Brief"),
+        for key, kind in (("plan", "Tech Plan"), ("brief", "Lite Brief"),
                           ("breakdown", "Task Breakdown"), ("status", "Task Status"), ("ticket", "Ticket")):
             file = first_doc(docs, kind)
             out[key] = read_doc(folder, file) if file else ""
@@ -7801,15 +7846,12 @@ def section_start(state, folder, body):
         return None, (409, {"error": "This section is marked not needed. Turn it back on to start it."})
     if body.get("revise") and key == "plan":  # revising the existing plan: no chain pick, no brief log
         docs = docs_of(folder)
-        plan_file = first_doc(docs, "Comprehensive Tech Plan")
+        plan_file = first_doc(docs, "Tech Plan")
         brief = first_doc(docs, "Lite Brief")
         row = {"prefix": "", "kind": "primary", "phase": "section", "skill": "", "verb": "", "arg": "", "hint": "",
                "stage": sections.SECTION_LABELS[key], "section": key, "fresh": True}
         if plan_file:
             row["skill"], row["arg"] = "tt-tech-plan-review", (folder / plan_file).as_posix()
-            tech = first_doc(docs, "Tech Plan")
-            if tech:
-                row["hint"] = '"' + (folder / tech).as_posix() + '"'
         elif brief:
             row["skill"], row["verb"], row["arg"] = "tt-lite-brief", "revise", (folder / brief).as_posix()
         else:
@@ -7834,7 +7876,7 @@ def section_start(state, folder, body):
     if not skill:
         return None, (400, {"error": "This section has no skills to run."})
     fresh = chain.index(skill) == 0
-    plan_file = first_doc(docs, "Comprehensive Tech Plan")
+    plan_file = first_doc(docs, "Tech Plan")
     signed = bool(plan_file) and sections.plan_signed_off(read_doc(folder, plan_file))
     focus = next((n["file"] for n in notes_of(folder) if n["file"].endswith("focus-log.md")), "")
     alt = (variants.get("build") or {}).get("nobreakdown")
@@ -7959,7 +8001,7 @@ def section_fresh(state, folder, body):
     if refusal is not None:
         return 409, refusal
     docs = docs_of(folder)
-    doc = next((d for d in docs if d["prefix"] and d["doc"] in ("Comprehensive Tech Plan", "Lite Brief")), None)
+    doc = next((d for d in docs if d["prefix"] and d["doc"] in ("Tech Plan", "Lite Brief")), None)
     prefix = doc["prefix"] if doc else folder.name
     try:
         p = quiet_run(state, [state.bash, script.as_posix(), folder.as_posix(), prefix], cwd=str(folder))
@@ -7978,7 +8020,7 @@ def section_fresh(state, folder, body):
 def section_revise(state, folder, body):
     """Start the Plan section on the existing plan: its review, or the brief's revise. (http code, answer)."""
     docs = docs_of(folder)
-    if not first_doc(docs, "Comprehensive Tech Plan") and not first_doc(docs, "Lite Brief"):
+    if not first_doc(docs, "Tech Plan") and not first_doc(docs, "Lite Brief"):
         return 409, {"error": "There is no plan to revise."}
     return start_session(state, folder, {**body, "section": "plan", "revise": True})
 
@@ -9174,7 +9216,7 @@ def item_of(state, folder, id_):
     title = it["gloss"]
     if it["form"] == "heading":
         title = re.sub(r"^#+\s+\S+\s*[—–:.-]*\s*", "", lines[i]).strip() or title
-    out = {"id": id_, "file": it["file"], "doc": "Debug Log" if stem == "debug-log" else stem.rpartition(" - ")[2],
+    out = {"id": id_, "file": it["file"], "doc": "Debug Log" if stem == "debug-log" else doc_kind(stem, p) or stem,
            "form": it["form"], "title": title, "gloss": it["gloss"], "block": "\n".join(block)[:8000],
            "updated": p.stat().st_mtime}
     if it["form"] == "row" and len(block) == 3:
@@ -15843,7 +15885,7 @@ def compact_hooks(state):
 #   review   a feature's branch against the commit it left its base at: the types it added,
 #            changed and removed, each tagged with the work units whose files declare it, plus the
 #            unchanged types they link to (drawn greyed).
-#   plan     drawn by a model from the feature's Comprehensive Tech Plan, then joined to the code:
+#   plan     drawn by a model from the feature's Tech Plan, then joined to the code:
 #            a class the plan names that exists takes its real members and group.
 # Everything is kept in <project home>/diagrams/: the graphs, the per-blob parse cache of each
 # repository (index-<hash>.json), the hover summaries (summaries.json, keyed by a type's
@@ -15966,7 +16008,7 @@ def diagram_feature_refs(folder):
 
 def diagram_plan_doc(folder):
     docs = docs_of(folder)
-    return first_doc(docs, "Comprehensive Tech Plan") or first_doc(docs, "Tech Plan") or first_doc(docs, "Lite Brief")
+    return first_doc(docs, "Tech Plan") or first_doc(docs, "Lite Brief")
 
 
 def diagram_kinds(folder):

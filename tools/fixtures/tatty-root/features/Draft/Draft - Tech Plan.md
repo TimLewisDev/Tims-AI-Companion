@@ -1,4 +1,4 @@
-# Draft — Comprehensive Tech Plan
+# Draft — Tech Plan
 
 - **Status:** Draft (not signed off; not for breakdown) · **Stage:** Scope & Constraints · **Next:** agree what is out of scope
 - **Revision:** 0
@@ -13,7 +13,7 @@
 | Approach | Not started | Chosen Approach (`A`), Rejected Alternatives | |
 | Technical Design | Not started | Repo Facts, `CD`/`NB`, Implementation outline | |
 | Whole plan | Not started | the whole draft | |
-| Sign-off | Not started | signed-off plan, Tech Plan, Future Iterations | — |
+| Sign-off | Not started | signed-off plan (with In short), Future Iterations | — |
 
 ## Context
 A draft feature, part way through planning. See [[Draft - Challenges]].
@@ -33,7 +33,7 @@ Not yet.
 ## Links
 - This plan's own requirements: [[#Requirements]]
 - The R2 item, by its block id: [[#^r2|R2]]
-- A nested heading: [[Draft - Comprehensive Tech Plan#Scope#Out of scope]]
+- A nested heading: [[Draft - Tech Plan#Scope#Out of scope]]
 - Another feature's board: [[Demo - Task Status#Task Board|the Demo task board]]
 - A Markdown link: [the challenges](Draft%20-%20Challenges.md#requirements)
 - An embed: ![[Draft - Challenges]]

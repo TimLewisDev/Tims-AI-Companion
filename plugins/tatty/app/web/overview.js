@@ -17,7 +17,7 @@
 // What each section reads, and so which sections take a document on. The Ticket is where a feature starts.
 const SECTION_READS = {
   explore: ["Ticket"], debug: ["Ticket"], plan: ["Ticket", "Familiarisation", "Debug Report"],
-  breakdown: ["Comprehensive Tech Plan"], build: ["Task Breakdown", "Lite Brief"], review: ["Task Status"], merge: [],
+  breakdown: ["Tech Plan"], build: ["Task Breakdown", "Lite Brief"], review: ["Task Status"], merge: [],
 };
 const DOC_READERS = {};
 for (const [key, kinds] of Object.entries(SECTION_READS)) for (const kind of kinds) (DOC_READERS[kind] = DOC_READERS[kind] || []).push(key);

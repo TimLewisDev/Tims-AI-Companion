@@ -1,6 +1,6 @@
 # Demo: Task Breakdown
 
-- **Comprehensive tech plan:** [[Demo - Comprehensive Tech Plan]] (plan read: revision 1, 2026-10-01)
+- **Tech plan:** [[Demo - Tech Plan]] (plan read: revision 1, 2026-10-01)
 - **Task Status (resume here):** [[Demo - Task Status]]
 - **Repo:** `REPO` · base `main` · working branch `feature/demo`
 - **Build check:** `bash build.sh`

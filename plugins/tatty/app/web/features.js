@@ -1391,7 +1391,7 @@ function startPanel(f, key, close, opts = {}) {
 }
 
 const planDocs = f => (sectionByKey(f, "plan") || {}).docs || [];
-const hasPlanDoc = f => planDocs(f).some(d => d.doc === "Comprehensive Tech Plan" || d.doc === "Lite Brief");
+const hasPlanDoc = f => planDocs(f).some(d => d.doc === "Tech Plan" || d.doc === "Lite Brief");
 
 // Going back to Planning: revise the plan that is there, or start a fresh one (the old plan set is kept).
 function backDialog(f, close) {
@@ -2175,7 +2175,7 @@ async function showDoc(f, file, main, at) {
         el("h2", {}, meta ? (meta.doc || meta.name) : file),
         el("div", { class: "mode-toggle", role: "group", "aria-label": "Document mode" }, buttons.view, buttons.edit),
         changedAt,
-        // a plan can be seen as a diagram (diagram.js)
+        // a plan can be seen as a diagram (diagram.js; an older folder's "Tech Plan summary" is not one)
         meta && /Tech Plan$|Lite Brief$/.test(meta.doc || "") ? el("a", { class: "small", href: featureDiagramHref(f.name, "plan") }, "View as a diagram") : "",
         el("span", { class: "right" }, copyable(d.path))),
       body);

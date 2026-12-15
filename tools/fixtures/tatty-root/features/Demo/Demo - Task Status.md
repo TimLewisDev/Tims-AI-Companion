@@ -15,7 +15,7 @@
 3. Waiting on the engineer: nothing.
 4. Next action: Start WU1 — Save settings.
 
-**Documents:** Comprehensive tech plan [[Demo - Comprehensive Tech Plan]] · Task Breakdown [[Demo - Task Breakdown]] · Repo `REPO`
+**Documents:** Tech plan [[Demo - Tech Plan]] · Task Breakdown [[Demo - Task Breakdown]] · Repo `REPO`
 
 # Work Unit Board
 | ID | Outcome | Tasks | Validated by | Status | Notes |

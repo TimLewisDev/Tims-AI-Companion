@@ -162,13 +162,20 @@ def plan_text(revision, signed=True, log=()):
     """A plan whose header and Change Log say what the readers look for. log: (revision, "R1 R2") pairs."""
     rows = "".join(f"| {r} | 2026-01-0{r} | A change | {ids} | review |\n" for r, ids in log)
     status = "Signed off 2026-01-01" if signed else "Draft"
-    return (f"# Feature: Comprehensive Tech Plan\n\n- **Status:** {status} · **Revision:** {revision}\n\n"
+    return (f"# Feature: Tech Plan\n\n- **Status:** {status} · **Revision:** {revision}\n\n"
             "## Requirements\n- **R1:** A thing.\n\n## Change Log\n"
             "| Rev | Date | Change | IDs | Source |\n|---|---|---|---|---|\n" + rows)
 
 
+def old_summary_text(mirrors):
+    """The short summary of its plan an older folder keeps under the plan's new name (the toolbox stopped writing it)."""
+    return ("# Feature: Tech Plan\n\n> A short summary of the comprehensive plan for review.\n\n"
+            f"- **Mirrors revision:** {mirrors} of the comprehensive plan · synced 2026-01-01\n\n"
+            "## In one paragraph\nA thing. (R1)\n")
+
+
 def breakdown_text(read_revision):
-    return (f"# Feature: Task Breakdown\n\n- **Comprehensive tech plan:** [[Feature - Comprehensive Tech Plan]] "
+    return (f"# Feature: Task Breakdown\n\n- **Tech plan:** [[Feature - Tech Plan]] "
             f"(plan read: revision {read_revision}, 2026-10-01)\n\n## Task Map\n"
             "| ID | Task | Executor | Depends on | Work unit | Plan step | Traces to |\n"
             "|---|---|---|---|---|---|---|\n"
@@ -197,7 +204,7 @@ def summary(folder, detail=False):
 
 def building(name):
     """A feature with a signed plan, a breakdown that read it and a Task Status under way."""
-    return make_feature(name, {"Comprehensive Tech Plan": plan_text(2), "Task Breakdown": breakdown_text(2),
+    return make_feature(name, {"Tech Plan": plan_text(2), "Task Breakdown": breakdown_text(2),
                                "Task Status": status_text([("WU1", "Done"), ("WU2", "In Progress")])})
 
 
@@ -206,7 +213,7 @@ def building(name):
 def group_states():
     print("# states")
     demo = FIXTURES / "Demo"
-    plan = (demo / "Demo - Comprehensive Tech Plan.md").read_text(encoding="utf-8")
+    plan = (demo / "Demo - Tech Plan.md").read_text(encoding="utf-8")
     bd = (demo / "Demo - Task Breakdown.md").read_text(encoding="utf-8")
     st = (demo / "Demo - Task Status.md").read_text(encoding="utf-8")
     check("the plan's revision is read", sections.plan_revision(plan) == 2)
@@ -235,10 +242,38 @@ def group_states():
     check("a feature has all seven sections in order", list(empty) == list(sections.SECTION_KEYS))
     check("a drafting plan is under way", summary(features / "Draft")["plan"]["state"] == "doing")
 
-    only = make_feature("PlanOnly", {"Comprehensive Tech Plan": plan_text(1)})
+    only = make_feature("PlanOnly", {"Tech Plan": plan_text(1)})
     s = summary(only)
     check("a signed-off plan alone: plan done, breakdown to do", (s["plan"]["state"], s["breakdown"]["state"]) == ("done", "todo"), s["plan"])
     check("and the build is supplied by the breakdown", (s["build"]["state"], s["build"]["supplies"]) == ("blocked", "breakdown"), s["build"])
+
+    # an older folder: the plan under its older name and, once it was signed off, the short summary under the new one
+    old = make_feature("OldPair", {"Comprehensive Tech Plan": plan_text(2), "Tech Plan": old_summary_text(2)})
+    forget()
+    rows = [(d["file"], d["doc"]) for d in server.docs_of(old)]
+    check("an older plan has the kind Tech Plan, and the summary beside it comes after it as a Tech Plan summary",
+          rows == [("OldPair - Comprehensive Tech Plan.md", "Tech Plan"), ("OldPair - Tech Plan.md", "Tech Plan summary")], rows)
+    check("the plan is the older file, never the summary", server.first_doc(server.docs_of(old), "Tech Plan")
+          == "OldPair - Comprehensive Tech Plan.md")
+    s = summary(old, True)
+    check("an older signed-off plan: plan done, breakdown to do and not blocked",
+          (s["plan"]["state"], s["breakdown"]["state"], s["breakdown"]["missing"]) == ("done", "todo", ""),
+          (s["plan"]["state"], s["breakdown"]["state"], s["breakdown"]["missing"]))
+    check("the summary is listed with the plan's documents, the plan with its revision",
+          [(d["doc"], d.get("revision")) for d in s["plan"]["docs"]] == [("Tech Plan", 2), ("Tech Plan summary", None)], s["plan"]["docs"])
+    check("the plan diagram is drawn from the plan, not the summary", server.diagram_plan_doc(old) == "OldPair - Comprehensive Tech Plan.md")
+    only_old = make_feature("OldOnly", {"Comprehensive Tech Plan": plan_text(1)})
+    s = summary(only_old)
+    check("a folder with only the older name works as before: plan done, breakdown to do",
+          (s["plan"]["state"], s["breakdown"]["state"], [d["doc"] for d in s["plan"]["docs"]]) == ("done", "todo", ["Tech Plan"]),
+          (s["plan"]["state"], s["breakdown"]["state"], s["plan"]["docs"]))
+    draft_old = make_feature("OldDraft", {"Comprehensive Tech Plan": plan_text(1, signed=False)})
+    check("and an older draft is a plan under way", summary(draft_old)["plan"]["state"] == "doing")
+    both = make_feature("BothNames", {"Tech Plan": plan_text(2), "Comprehensive Tech Plan": plan_text(1)})
+    check("with a plan under both names, the new name is the plan, as the toolbox picks it",
+          server.first_doc(server.docs_of(both), "Tech Plan") == "BothNames - Tech Plan.md")
+    rows = [d["doc"] for d in server.docs_of(make_feature("NewPlan", {"Tech Plan": plan_text(1)}))]
+    check("a plan under the new name is the plan, with no summary", rows == ["Tech Plan"], rows)
 
     lite = summary(features / "Lite")
     check("a Lite Brief counts as plan and breakdown", (lite["plan"]["state"], lite["breakdown"]["state"]) == ("done", "done"), lite["plan"])
@@ -252,7 +287,7 @@ def group_states():
     check("a Familiarisation document alone: explore is done", summary(fam)["explore"]["state"] == "done")
 
     # the plan moved on since the breakdown read it
-    pair = make_feature("PairOne", {"Comprehensive Tech Plan": plan_text(2, log=[(2, "R1")]), "Task Breakdown": breakdown_text(1),
+    pair = make_feature("PairOne", {"Tech Plan": plan_text(2, log=[(2, "R1")]), "Task Breakdown": breakdown_text(1),
                                     "Task Status": status_text([("WU1", "Done"), ("WU2", "In Progress")], answers=[])})
     one = [e for e in summary(pair)["breakdown"]["stale"] if e["pair"] == 1]
     check("a plan revision ahead of the one read flags the breakdown, with the units it touches",
@@ -269,9 +304,9 @@ def group_states():
     plain = make_feature("BriefTwo", {"Lite Brief": "# Brief\n\n- Revision: 3\n", "Task Status": status_text([("WU1", "Done")])})
     check("no 'Brief read' line, no flag", summary(plain)["breakdown"]["stale"] == [])
 
-    newer = make_feature("PairThree", {"Comprehensive Tech Plan": plan_text(1), "Familiarisation": "# F\n"})
+    newer = make_feature("PairThree", {"Tech Plan": plan_text(1), "Familiarisation": "# F\n"})
     base = time.time()
-    os.utime(newer / "PairThree - Comprehensive Tech Plan.md", (base, base))
+    os.utime(newer / "PairThree - Tech Plan.md", (base, base))
     os.utime(newer / "PairThree - Familiarisation.md", (base + 100, base + 100))
     check("a Familiarisation document newer than the plan flags the plan",
           [e["pair"] for e in summary(newer)["plan"]["stale"]] == [3], summary(newer)["plan"]["stale"])
@@ -504,7 +539,7 @@ def group_refusals():
         code, answer = server.section_action(state, folder, kind, {"project": str(proj), **body})
         check(f"{kind} is refused once the feature is merged", code == 409 and "merged" in answer.get("error", ""), (code, answer))
     quick = {"section": "quick", "project": str(proj)}
-    cases = {"a plan": make_feature("QuickPlan", {"Comprehensive Tech Plan": plan_text(1)}),
+    cases = {"a plan": make_feature("QuickPlan", {"Tech Plan": plan_text(1)}),
              "a breakdown": make_feature("QuickBreakdown", {"Task Breakdown": breakdown_text(1)}),
              "a Familiarisation document": make_feature("QuickFam", {"Familiarisation": "# F\n"}),
              "a Debug Log": features / "Bugfix"}
@@ -556,7 +591,7 @@ def group_refusals():
     if not (server.toolbox_script("tt-common/scripts/status-set.sh") and server.toolbox_script("tt-common/scripts/status-record.sh")):
         skip("reopening a unit: the toolbox checkout has no status-set.sh or status-record.sh")
     else:
-        part = make_feature("ReopenNone", {"Comprehensive Tech Plan": plan_text(2), "Task Breakdown": breakdown_text(2),
+        part = make_feature("ReopenNone", {"Tech Plan": plan_text(2), "Task Breakdown": breakdown_text(2),
                                            "Task Status": status_text([("WU1", "Done"), ("WU2", "In Progress")], answers=[])})
         before = (part / "ReopenNone - Task Status.md").read_text(encoding="utf-8")
         code, answer = server.section_answer(state, part, {"unit": "WU9", "answer": "reopened", "revision": 2})
@@ -658,6 +693,18 @@ def group_start():
         check("the lite plan starts a brief from the ticket", code == 200 and answer["command"].startswith("/tt-lite-brief"), (code, answer))
         check("after writing a Focus Log", any(n["file"].endswith("focus-log.md") for n in server.notes_of(ticket)), server.notes_of(ticket))
 
+    # revising an older folder's plan reviews the plan under its older name and passes nothing else
+    if not installed_all("tt-tech-plan-review"):
+        skip("revising an older plan: tt-tech-plan-review is not installed here")
+    else:
+        old = make_feature("ReviseOld", {"Comprehensive Tech Plan": plan_text(1), "Tech Plan": old_summary_text(1)})
+        code, answer = start(old, {"section": "plan", "revise": True})
+        command = answer.get("command", "") if code == 200 else ""
+        check("revising an older plan reviews it, not the summary beside it",
+              command.startswith("/tt-tech-plan-review") and "ReviseOld - Comprehensive Tech Plan.md" in command
+              and "ReviseOld - Tech Plan.md" not in command, (code, answer))
+        clear_sessions()
+
     # the merge section's row is replaced by the guided merge, and still belongs to the merge section
     merge = make_feature("MergeStarts")
     server.feature_skip(state, merge, "review")
@@ -674,7 +721,7 @@ def group_minimum():
     old = dict(server.SECTION_MIN)
     check("a version is read as numbers", server.version_tuple("0.11.3") == (0, 11, 3))
     check("an empty version reads as nothing", server.version_tuple("") == ())
-    name = make_feature("MinGate", {"Comprehensive Tech Plan": plan_text(1)})
+    name = make_feature("MinGate", {"Tech Plan": plan_text(1)})
     server.feature_skip(state, name, "review")
     body = {"project": str(proj)}
     answer_body = {**body, "unit": "WU1", "answer": "accepted", "revision": 1}
