@@ -49,6 +49,7 @@
 .tlabel { font-size: 11px; padding: 0 6px; border-radius: 8px; background: var(--accent-soft); color: var(--accent); }
 .tdragging { display: none; }
 .tplace { flex: none; border: 2px dashed var(--accent); border-radius: 6px; background: var(--accent-soft); box-sizing: border-box; }
+.tplace.tplace-idle { visibility: hidden; }
 .tghost { position: fixed; left: 0; top: 0; z-index: 60; pointer-events: none; opacity: .92; cursor: grabbing;
   box-shadow: 0 8px 24px rgba(0,0,0,.22); rotate: 1.5deg; }
 body.tdrag-on, body.tdrag-on * { cursor: grabbing !important; user-select: none; }
@@ -62,6 +63,62 @@ body.tdrag-on, body.tdrag-on * { cursor: grabbing !important; user-select: none;
 .tpanel .jticket-head .spacer, .tactions .spacer { flex: 1; }
 .tpanel h3 { margin: 0; font-size: 16px; }
 .tpanel h4 { margin: 10px 0 4px; font-size: 13px; }
+
+/* ---------------------------------------------------------------- stacks
+   Cards stacked into one feature, drawn as a tray: the stack's face over a row for each of its cards. */
+.tcards > .tstack { contain: inline-size; } /* (its rows' long titles never widen the column) */
+.tstack { gap: 6px; padding: 8px 8px 8px 10px; border-radius: 8px; border-color: color-mix(in srgb, var(--accent) 40%, var(--line));
+  background: linear-gradient(180deg, var(--accent-soft), transparent 70%), var(--panel); }
+.tstack[data-kind="bug"] { border-color: color-mix(in srgb, var(--type-bug) 55%, var(--line));
+  background: linear-gradient(180deg, color-mix(in srgb, var(--type-bug) 12%, transparent), transparent 70%), var(--panel); }
+.tstack[data-started] { border-left: 3px solid var(--accent); }
+.ttype-stack { color: var(--accent); }
+.tstack-title { font-weight: 600; }
+.tstack-top { display: inline-flex; flex: none; align-items: center; gap: 6px; white-space: nowrap; }
+.tstack-fold { padding: 0 7px; font-size: 11px; line-height: 1.5; }
+.tstack-meta { display: flex; flex-wrap: wrap; align-items: center; gap: 4px 8px; }
+.tstack-mix { display: inline-flex; gap: 6px; }
+.tstack-mixn { display: inline-flex; align-items: center; gap: 1px; font-size: 11.5px; color: var(--dim); }
+.tstack-mixn .ttype svg, .tstack-row .ttype svg, .tstack-prow .ttype svg { width: 13px; height: 13px; }
+.tstack-rows { display: flex; flex-direction: column; gap: 3px; }
+.tstack-row { display: flex; align-items: center; gap: 5px; padding: 3px 7px; border-radius: 5px; font-size: 12px; cursor: grab;
+  background: var(--glass-soft); border: 1px solid transparent; touch-action: none; }
+.tstack-row:hover, .tstack-row:focus-visible { border-color: var(--accent); outline: none; }
+.tstack-row .jkey { font-size: 11px; }
+.tstack-t { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.tstack-qa, .tlabel.tqa { font-size: 10px; padding: 0 4px; border-radius: 4px; color: var(--accent-qa);
+  background: color-mix(in srgb, var(--accent-qa) 16%, transparent); }
+.tstack-more { align-self: flex-start; padding: 0 8px; font-size: 11.5px; border-style: dashed; }
+.tstack-empty { padding: 2px 4px; }
+.tstack.tghost .tstack-rows { display: none; } /* (a dragged stack is its face) */
+
+/* picking several (Ctrl/Shift+click), and the bar that stacks them */
+.tcard:not(.tghost) { position: relative; } /* (for the tick; a ghost stays fixed) */
+.tcard.tpicked { outline: 2px solid var(--accent); outline-offset: 1px; }
+.tcard.tpicked::after { content: "✓"; position: absolute; top: -7px; right: -7px; width: 18px; height: 18px; display: grid; place-items: center;
+  border-radius: 50%; font-size: 11px; font-weight: 700; color: var(--panel); background: var(--accent); }
+.tpickbar { position: fixed; z-index: 45; left: 50%; bottom: 18px; transform: translateX(-50%); display: flex; align-items: center; gap: 10px;
+  flex-wrap: wrap; max-width: calc(100vw - 40px); padding: 8px 14px; border-radius: 10px; background: var(--panel);
+  border: 1px solid var(--accent); box-shadow: 0 8px 24px rgba(0,0,0,.22); }
+.tpickbar[hidden] { display: none; }
+
+/* dropping onto a card stacks it; onto a stack adds it */
+.tdrop-on { outline: 2px dashed var(--accent) !important; outline-offset: 3px; }
+.tdrop-no { outline: 2px dashed var(--bad) !important; outline-offset: 3px; }
+.tdrop-hint { position: absolute; left: 50%; top: 100%; margin-top: 8px; transform: translateX(-50%); white-space: nowrap; padding: 3px 10px;
+  border-radius: 6px; font-size: 12px; color: var(--panel); background: var(--ink); rotate: -1.5deg; }
+.tdrop-hint[hidden] { display: none; }
+.trow-place { height: 4px !important; border-width: 1px; }
+
+/* a stack's panel */
+.tstack-panel { display: flex; flex-direction: column; gap: 6px; }
+.tstack-plist { margin: 0; padding-left: 22px; display: flex; flex-direction: column; gap: 3px; }
+.tstack-prow { display: flex; align-items: center; gap: 6px; font-size: 13px; }
+.tstack-prow .linkish { font-size: 12px; }
+.tstack-pacts { display: inline-flex; gap: 2px; flex: none; }
+.tstack-pacts button { padding: 0 6px; line-height: 1.4; }
+.tstack-preview summary { cursor: pointer; font-size: 13px; }
+.tstack-ticket { max-height: 360px; overflow: auto; padding: 6px 10px; margin-top: 4px; border: 1px solid var(--line); border-radius: 6px; font-size: 12.5px; }
 
 @media (prefers-reduced-motion: reduce) {
   .tghost { rotate: none; }

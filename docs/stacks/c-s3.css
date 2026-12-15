@@ -1,0 +1,18 @@
+/* S3 Tray: a tinted card with a row for each card in it. */
+.tstack.s3 { display: flex; flex-direction: column; gap: 6px; padding: 8px 8px 8px 10px; border-radius: 8px; cursor: grab;
+  border: 1px solid color-mix(in srgb, var(--accent) 40%, var(--line)); background: linear-gradient(180deg, var(--accent-soft), transparent 70%), var(--panel); }
+.tstack.s3:hover { border-color: var(--accent); }
+.tstack.s3[data-kind="bug"] { border-color: color-mix(in srgb, var(--type-bug) 55%, var(--line));
+  background: linear-gradient(180deg, color-mix(in srgb, var(--type-bug) 12%, transparent), transparent 70%), var(--panel); }
+.tstack.s3[data-started] { border-left: 3px solid var(--accent); }
+.s3-head { display: flex; flex-direction: column; gap: 4px; }
+.s3-chev { padding: 0 7px; font-size: 11px; line-height: 1.5; }
+.s3-rows { display: flex; flex-direction: column; gap: 3px; }
+.tstack.s3 .s3-row { flex-direction: row; align-items: center; gap: 5px; padding: 3px 7px; border-radius: 5px; font-size: 12px; background: var(--glass-soft); }
+.s3-row .ttype svg { width: 13px; height: 13px; }
+.s3-row .jkey { font-size: 11px; }
+.s3-t { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.s3-qa { font-size: 10px; padding: 0 4px; border-radius: 4px; color: var(--accent-qa); background: color-mix(in srgb, var(--accent-qa) 16%, transparent); }
+.s3-more { align-self: flex-start; padding: 0 8px; font-size: 11.5px; border-style: dashed; }
+[data-motion="on"] .sk-fresh .s3-rows .s3-row { animation: s3-in .22s ease-out backwards; }
+@keyframes s3-in { from { opacity: 0; transform: translateX(-6px); } }

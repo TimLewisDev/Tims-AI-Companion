@@ -214,6 +214,15 @@ def finished_rows(text):
     return out
 
 
+BUG_STACK = re.compile(r"^\s*[-*]\s+\*\*Type:\*\*\s*Bug stack\s*$", re.M | re.I)
+
+
+def bug_stack(inp):
+    """True when the feature's Ticket is a stack of bugs (Tatty writes "- **Type:** Bug stack" for one)."""
+    head = ((inp.get("texts") or {}).get("ticket") or "").split("\n## ", 1)[0]
+    return bool(BUG_STACK.search(head))
+
+
 def quick_allowed(inp):
     """True when the feature has no plan, breakdown or familiarisation document and no debug log."""
     for kind in ("Comprehensive Tech Plan", "Task Breakdown", "Familiarisation"):
@@ -397,7 +406,7 @@ def sections_of(inp):
     `inp` is a plain dict the server builds; every key is optional and a missing one reads as empty:
       docs      docs_of rows ({file, prefix, doc, updated})
       notes     notes_of rows ({file, group, name, updated})
-      texts     {"plan", "brief", "breakdown", "status"}: document text, "" when absent
+      texts     {"plan", "brief", "breakdown", "status", "ticket"}: document text, "" when absent
       profile   the stage profile view ({route, stages: [{key, label, level, on, locked, why}]}) or None
       review    the review view; merge: the merge view; skips: the skipped-sections record
       commits   commits on the branch ahead of its base, or None when not asked
@@ -449,6 +458,8 @@ def sections_of(inp):
         items.append(item)
     by = {i["key"]: i for i in items}
     pick = next((k for k in SECTION_KEYS if by[k]["state"] == "doing" and by[k]["running"] is None), None)
+    if pick is None and bug_stack(inp) and by["debug"]["state"] == "todo" and by["debug"]["canStart"]:
+        pick = "debug"  # a stack of bugs is debugged first, all together
     if pick is None:
         pick = next((k for k in SECTION_KEYS if k != "debug" and by[k]["state"] == "todo"
                      and by[k]["canStart"]), None)

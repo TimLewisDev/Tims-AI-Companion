@@ -1,0 +1,29 @@
+/* B3 Layered pile: the face over one striped layer per card, each a little narrower; exploded into rows. */
+.tstack.b3 { position: relative; display: flex; flex-direction: column; }
+.b3-face { position: relative; z-index: 2; cursor: grab;
+  box-shadow: 0 calc(2px + var(--n) * 1px) calc(6px + var(--n) * 2px) -4px rgba(0,0,0,.35); }
+.tstack.b3:hover .b3-face { border-color: var(--accent); }
+.tstack.b3[data-started] .b3-face { border-left: 3px solid var(--accent); }
+.b3-btn { padding: 0 7px; font-size: 11px; line-height: 1.5; }
+.b3-layers { display: flex; flex-direction: column; cursor: pointer; outline-offset: 2px; }
+.b3-layer { height: 5px; margin: 0 calc(4px + var(--i) * 3px); border: 1px solid var(--line); border-top: 0; border-radius: 0 0 4px 4px;
+  background: linear-gradient(90deg, var(--type-task) 0 22%, var(--panel) 22%); filter: brightness(calc(1 - var(--i) * .05)); }
+.b3-layer.b3-bug { background: linear-gradient(90deg, var(--type-bug) 0 22%, var(--panel) 22%); }
+.b3-layer.b3-story { background: linear-gradient(90deg, var(--type-story) 0 22%, var(--panel) 22%); }
+.b3-layer.b3-epic { background: linear-gradient(90deg, var(--type-epic) 0 22%, var(--panel) 22%); }
+.tstack.b3[data-kind="bug"] .b3-layer { border-color: color-mix(in srgb, var(--type-bug) 55%, var(--line)); }
+[data-motion="on"] .tstack.b3:not(.b3-open):hover .b3-layer { height: 7px; transition: height .18s ease; }
+
+/* exploded: each layer is a row, still striped */
+.b3-open .b3-layers { gap: 4px; margin-top: 4px; cursor: default; }
+.tstack.b3 .b3-layer.b3-row { height: auto; margin: 0 0 0 calc(6px + var(--i) * 2px); flex-direction: row; align-items: center; gap: 5px; padding: 3px 8px 3px 10px;
+  border: 1px solid var(--line); border-radius: 6px; font-size: 12px; filter: none; cursor: grab;
+  background: linear-gradient(90deg, var(--type-task) 0 4px, var(--panel) 4px); }
+.tstack.b3 .b3-row.b3-bug { background: linear-gradient(90deg, var(--type-bug) 0 4px, var(--panel) 4px); }
+.tstack.b3 .b3-row.b3-story { background: linear-gradient(90deg, var(--type-story) 0 4px, var(--panel) 4px); }
+.tstack.b3 .b3-row.b3-epic { background: linear-gradient(90deg, var(--type-epic) 0 4px, var(--panel) 4px); }
+.b3-row .ttype svg { width: 13px; height: 13px; }
+.b3-row .jkey { font-size: 11px; }
+.b3-t { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+[data-motion="on"] .b3-open .b3-row { animation: b3-pull .3s cubic-bezier(.2, .8, .2, 1.1) backwards; animation-delay: calc(var(--i) * 35ms); }
+@keyframes b3-pull { from { transform: translateY(calc(var(--i) * -6px - 8px)) scaleY(.4); opacity: .3; } }

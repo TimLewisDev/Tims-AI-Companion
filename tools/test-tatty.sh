@@ -3619,6 +3619,22 @@ printf '{ nope' >"$TATTY_HOME/jira/layout.json"
 get /api/jira >"$T/jb"
 [ "$(pick "$T/jb" "','.join(c['id'] for c in d['columns'])")" = "in progress,qa,closed,won't fix/../x <b>" ] && ok "the columns are then the tickets' own, by category" || bad "the tickets' own columns" "$(pick "$T/jb" "[c['id'] for c in d['columns']]")"
 rm -f "$TATTY_HOME/jira/layout.json"
+# stacks of tickets: kept in Tatty, and Jira isn't asked
+jst() { curl -s -o "$T/jl" -w '%{http_code}' -H "X-TT-Token: $K" -H 'Content-Type: application/json' -d "$1" "$U/api/jira/stack"; }
+jstacks() { pick "$T/jl" "[(t['id'], t['type'], [x['key'] for x in t['cards']]) for c in d['columns'] for t in c['tasks'] if t.get('stack')]"; }
+[ "$(jst '{"op":"make","ids":["ABC-4","ABC-3"]}')" = 200 ] && JS=$(pick "$T/jl" "d['stack']") && [ "$(jstacks)" = "[('$JS', 'Stack', ['ABC-4', 'ABC-3'])]" ] &&
+	ok "jira stack: two tickets make a stack, in its first ticket's place" || bad "jira stack: two tickets make a stack" "$(cat "$T/jl")"
+[ -f "$TATTY_HOME/jira/stacks.json" ] && ok "jira stack: kept in Tatty's home" || bad "jira stack: kept in Tatty's home"
+[ "$(pick "$T/jl" "[t['key'] for c in d['columns'] for t in c['tasks'] if not t.get('stack')].count('ABC-3')")" = 0 ] && ok "jira stack: its tickets aren't cards of their own" || bad "jira stack: its tickets aren't cards of their own" "$(jstacks)"
+[ "$(code -H "X-TT-Token: $K" -H 'Content-Type: application/json' -d "{\"key\":\"ABC-3\",\"project\":\"$HERE\"}" "$U/api/jira/start")" = 409 ] && ok "jira stack: a ticket in it isn't started by itself" || bad "jira stack: a ticket in it isn't started by itself"
+[ "$(jst "{\"op\":\"reorder\",\"stack\":\"$JS\",\"id\":\"ABC-3\",\"before\":\"ABC-4\"}")" = 200 ] && [ "$(jstacks)" = "[('$JS', 'Stack', ['ABC-3', 'ABC-4'])]" ] && ok "jira stack: reordered" || bad "jira stack: reordered" "$(jstacks)"
+[ "$(jst "{\"op\":\"rename\",\"stack\":\"$JS\",\"title\":\"Closing pair\"}")" = 200 ] && [ "$(pick "$T/jl" "[t['title'] for c in d['columns'] for t in c['tasks'] if t.get('stack')]")" = "['Closing pair']" ] && ok "jira stack: renamed" || bad "jira stack: renamed" "$(cat "$T/jl")"
+get "/api/jira/stack-ticket?stack=$JS" >"$T/j"
+[ "$(pick "$T/j" "d['missing']")" != "[]" ] && ok "jira stack: its Ticket says which tickets aren't loaded" || bad "jira stack: its Ticket says which aren't loaded" "$(head -c 300 "$T/j")"
+[ "$(jst '{"op":"make","ids":["ZZZ-9"]}')" = 409 ] && ok "jira stack: only tickets of the board" || bad "jira stack: only tickets of the board" "$(cat "$T/jl")"
+jst "{\"op\":\"remove\",\"stack\":\"$JS\",\"id\":\"ABC-3\"}" >/dev/null
+[ "$(jst "{\"op\":\"remove\",\"stack\":\"$JS\",\"id\":\"ABC-4\"}")" = 200 ] && [ "$(pick "$T/jl" "(d['stack'], d['dropped'])")" = "('', ['$JS'])" ] && ! grep -q "\"$JS\"" "$TATTY_HOME/jira/stacks.json" &&
+	ok "jira stack: one whose last ticket is taken out isn't kept" || bad "jira stack: an empty one isn't kept" "$(head -c 300 "$T/jl")"
 
 fi
 if section tasks; then
@@ -3849,6 +3865,86 @@ kget T-0051
 [ "$(pick "$T/j" "d['type']")" = Task ] && ok "type: a name that isn't one of the four reads as a task" || bad "type: a name that isn't one of the four reads as a task" "$(head -c 300 "$T/j")"
 [ "$(tk save "{\"name\":\"Kinds\",\"id\":\"T-0051\",\"rev\":\"$(pick "$T/j" "d['rev']")\",\"type\":\"Bug\"}")" = 200 ] &&
 	[ "$(grep -c -- '- \*\*Type:\*\*' "$(kfile T-0051)")" = 1 ] && has "type: saving a type over an unknown one leaves one Type line" "$(kfile T-0051)" "- **Type:** Bug" || bad "type: saving a type over an unknown one leaves one Type line" "$(cat "$(kfile T-0051)")"
+# stacks: cards stacked into one, so they become one feature (a board of their own, so the counts above stand)
+[ "$(tk new-board '{"name":"Stacks","prefix":"SK","columns":["To Do","Doing","Done"]}')" = 200 ] && ok "stack: a board to stack on" || bad "stack: a board to stack on" "$(cat "$T/tk")"
+SB="$FX/tasks/Stacks"
+sfile() { ls "$SB/items/$1"*.md 2>/dev/null | head -1; }
+sboard() { get "/api/tasks/board?name=Stacks" >"$T/sb"; }
+for x in "Hangar lights:Task" "Door sticks:Bug" "Door clips:Bug" "Pilot sheet:Story" "Hangar music:Task"; do
+	post /api/tasks/create "{\"name\":\"Stacks\",\"title\":\"${x%%:*}\",\"type\":\"${x##*:}\"}" >/dev/null
+done
+sboard; S1=$(pick "$T/sb" "d['columns'][0]['id']"); S2=$(pick "$T/sb" "d['columns'][1]['id']"); SD=$(pick "$T/sb" "d['done']")
+for i in 1 2 3; do post /api/tasks/move "{\"name\":\"Stacks\",\"id\":\"SK-000$i\",\"to\":\"$S1\"}" >/dev/null; done
+[ "$(tk create '{"name":"Stacks","title":"A stack","type":"Stack"}')" = 400 ] && ok "stack: Stack isn't a type a task is made with" || bad "stack: Stack isn't a type a task is made with" "$(cat "$T/tk")"
+[ "$(tk stack '{"name":"Stacks","op":"make","ids":["SK-0002","SK-0003"]}')" = 200 ] && [ "$(pick "$T/tk" "d['stack']")" = SK-0006 ] &&
+	ok "stack: two cards make a stack, numbered as a task is" || bad "stack: two cards make a stack" "$(cat "$T/tk")"
+has "stack: the stack is a task file of type Stack" "$(sfile SK-0006)" "- **Type:** Stack"
+has "stack: titled from its first card" "$(sfile SK-0006)" "# SK-0006: Door sticks and more"
+has "stack: each card says which stack it is in" "$(sfile SK-0002)" "- **Stack:** SK-0006"
+sboard
+[ "$(pick "$T/sb" "[t['id'] for t in d['columns'][0]['tasks']]")" = "['SK-0001', 'SK-0006']" ] && ok "stack: it is where its first card was, and its cards are in no list" || bad "stack: where its first card was" "$(pick "$T/sb" "[t['id'] for t in d['columns'][0]['tasks']]")"
+[ "$(pick "$T/sb" "[(t['kind'], [c['id'] for c in t['cards']]) for t in d['columns'][0]['tasks'] if t['type'] == 'Stack']")" = "[('bug', ['SK-0002', 'SK-0003'])]" ] &&
+	ok "stack: the board gives its cards in order, and a stack of bugs says so" || bad "stack: its cards and kind" "$(head -c 600 "$T/sb")"
+[ "$(tk stack '{"name":"Stacks","op":"add","stack":"SK-0006","ids":["SK-0004"]}')" = 200 ] && has "stack: a card from the backlog joins it, and is in its list now" "$(sfile SK-0004)" "- **Status:** To Do" || bad "stack: a card joins" "$(cat "$T/tk")"
+[ "$(tk stack '{"name":"Stacks","op":"reorder","stack":"SK-0006","id":"SK-0004","before":"SK-0002"}')" = 200 ] && sboard &&
+	[ "$(pick "$T/sb" "[[c['id'] for c in t['cards']] for t in d['columns'][0]['tasks'] if t['type'] == 'Stack'][0]")" = "['SK-0004', 'SK-0002', 'SK-0003']" ] &&
+	ok "stack: a card moved in it" || bad "stack: a card moved in it" "$(pick "$T/sb" "[t.get('cards') for t in d['columns'][0]['tasks']]")"
+[ "$(pick "$T/sb" "[t['kind'] for t in d['columns'][0]['tasks'] if t['type'] == 'Stack'][0]")" = mixed ] && ok "stack: with a story it is mixed" || bad "stack: with a story it is mixed"
+[ "$(tk move '{"name":"Stacks","id":"SK-0002","to":"backlog"}')" = 409 ] && has "stack: a card in it doesn't move by itself" "$T/tk" "move the stack" || bad "stack: a card in it doesn't move by itself" "$(cat "$T/tk")"
+post /api/tasks/move "{\"name\":\"Stacks\",\"id\":\"SK-0006\",\"to\":\"$S2\"}" >/dev/null
+has "stack: moving the stack moves its cards" "$(sfile SK-0003)" "- **Status:** Doing"
+has "stack: and itself" "$(sfile SK-0006)" "- **Status:** Doing"
+[ "$(tk stack '{"name":"Stacks","op":"remove","stack":"SK-0006","id":"SK-0003"}')" = 200 ] && sboard &&
+	[ "$(pick "$T/sb" "[t['id'] for t in d['columns'][1]['tasks']]")" = "['SK-0006', 'SK-0003']" ] && ok "stack: a card taken out goes just after it" || bad "stack: a card taken out" "$(cat "$T/tk") $(pick "$T/sb" "[t['id'] for t in d['columns'][1]['tasks']]")"
+grep -qxF -- '- **Stack:**' "$(sfile SK-0003)" && ok "stack: and is no longer in it" || bad "stack: and is no longer in it" "$(cat "$(sfile SK-0003)")"
+get "/api/tasks/task?name=Stacks&id=SK-0002" >"$T/j"
+[ "$(pick "$T/j" "d['inStack']['id']")" = SK-0006 ] && ok "stack: a card's panel names its stack" || bad "stack: a card's panel names its stack" "$(head -c 300 "$T/j")"
+get "/api/tasks/ticket?name=Stacks&id=SK-0006" >"$T/j"
+pick "$T/j" "d['text']" >"$T/sticket"
+has "stack: the Ticket is a stack's" "$T/sticket" "- **Type:** Stack"
+has "stack: listing its cards in order" "$T/sticket" "1. SK-0004 (Story): Pilot sheet"
+has "stack: with a section for each" "$T/sticket" "## SK-0002: Door sticks"
+[ "$(tk start "{\"name\":\"Stacks\",\"id\":\"SK-0002\",\"project\":\"$HERE\"}")" = 409 ] && ok "stack: a card in it isn't started by itself" || bad "stack: a card in it isn't started by itself" "$(cat "$T/tk")"
+[ "$(tk start "{\"name\":\"Stacks\",\"id\":\"SK-0006\",\"project\":\"$HERE\"}")" = 200 ] && ok "stack: a workflow starts from a stack" || bad "stack: a workflow starts from a stack" "$(cat "$T/tk")"
+has "stack: its Ticket holds every card" "$FX/features/SK-0006/SK-0006 - Ticket.md" "## SK-0004: Pilot sheet"
+has "stack: each card says the feature it went into" "$(sfile SK-0004)" "- **Feature:** SK-0006"
+[ "$(tk stack '{"name":"Stacks","op":"add","stack":"SK-0006","ids":["SK-0005"]}')" = 409 ] && has "stack: a started stack takes no more" "$T/tk" "has started" || bad "stack: a started stack takes no more" "$(cat "$T/tk")"
+[ "$(tk stack '{"name":"Stacks","op":"unstack","stack":"SK-0006"}')" = 409 ] && ok "stack: nor is it unstacked" || bad "stack: nor is it unstacked" "$(cat "$T/tk")"
+get "/api/feature?name=SK-0006" >"$T/j"
+[ "$(pick "$T/j" "[c['id'] for c in d['task']['cards']]")" = "['SK-0004', 'SK-0002']" ] && ok "stack: the feature lists its cards" || bad "stack: the feature lists its cards" "$(pick "$T/j" "d.get('task')")"
+[ "$(wcancel '{"name":"SK-0006"}')" = 200 ] && ok "stack: its workflow is cancelled" || bad "stack: its workflow is cancelled" "$(cat "$T/wc")"
+sboard
+[ "$(pick "$T/sb" "[(t['id'], len(t['cards'])) for t in d['columns'][1]['tasks'] if t['type'] == 'Stack']")" = "[('SK-0006', 2)]" ] && ok "stack: and stays a stack" || bad "stack: and stays a stack" "$(pick "$T/sb" "[t['id'] for t in d['columns'][1]['tasks']]")"
+hasnt "stack: its cards are free of the feature" "$(sfile SK-0004)" "- **Feature:** SK-0006"
+[ "$(tk stack '{"name":"Stacks","op":"add","stack":"SK-0006","ids":["SK-0005"]}')" = 200 ] && ok "stack: and takes cards again" || bad "stack: and takes cards again" "$(cat "$T/tk")"
+# a stack of bugs: its feature starts with Debug
+post /api/tasks/create '{"name":"Stacks","title":"Lift jams","type":"Bug"}' >/dev/null
+[ "$(tk stack '{"name":"Stacks","op":"make","ids":["SK-0003","SK-0007"],"title":"Door bugs"}')" = 200 ] && SBUG=$(pick "$T/tk" "d['stack']") && ok "stack: a stack of two bugs" || bad "stack: a stack of two bugs" "$(cat "$T/tk")"
+[ "$(tk start "{\"name\":\"Stacks\",\"id\":\"$SBUG\",\"project\":\"$HERE\"}")" = 200 ] && ok "stack: started" || bad "stack: a bug stack started" "$(cat "$T/tk")"
+has "stack: its Ticket says Bug stack" "$FX/features/$SBUG/$SBUG - Ticket.md" "- **Type:** Bug stack"
+get "/api/feature?name=$SBUG" >"$T/j"
+[ "$(pick "$T/j" "d['suggested']")" = debug ] && ok "stack: and the feature suggests Debug first" || bad "stack: the feature suggests Debug first" "$(pick "$T/j" "(d['suggested'], [(s['key'], s['state']) for s in d['sections']])")"
+wcancel "{\"name\":\"$SBUG\"}" >/dev/null
+# unstack: every card loose again where the stack was; the stack's file to .deleted
+[ "$(tk stack "{\"name\":\"Stacks\",\"op\":\"unstack\",\"stack\":\"$SBUG\"}")" = 200 ] && ok "stack: unstacked" || bad "stack: unstacked" "$(cat "$T/tk")"
+grep -qxF -- '- **Stack:**' "$(sfile SK-0007)" && ok "stack: its cards are loose" || bad "stack: its cards are loose" "$(cat "$(sfile SK-0007)")"
+ls "$SB/.deleted/$SBUG"*.md >/dev/null 2>&1 && ok "stack: its file went to .deleted" || bad "stack: its file went to .deleted" "$(ls "$SB/.deleted" 2>&1)"
+# a stack whose last card goes elsewhere isn't kept
+[ "$(tk stack '{"name":"Stacks","op":"make","ids":["SK-0003"]}')" = 200 ] && SONE=$(pick "$T/tk" "d['stack']") && ok "stack: one card makes a stack too" || bad "stack: one card makes a stack too" "$(cat "$T/tk")"
+[ "$(tk stack '{"name":"Stacks","op":"make","ids":["SK-0007","SK-0003"]}')" = 200 ] && STWO=$(pick "$T/tk" "d['stack']") &&
+	[ "$(pick "$T/tk" "d['dropped']")" = "['$SONE']" ] && ok "stack: its only card stacked elsewhere, the empty stack is put away" || bad "stack: the empty stack is put away" "$(cat "$T/tk")"
+ls "$SB/.deleted/$SONE"*.md >/dev/null 2>&1 && ok "stack: into .deleted" || bad "stack: the empty one into .deleted" "$(ls "$SB/.deleted" 2>&1)"
+tk stack "{\"name\":\"Stacks\",\"op\":\"remove\",\"stack\":\"$STWO\",\"id\":\"SK-0003\"}" >/dev/null
+[ "$(tk stack "{\"name\":\"Stacks\",\"op\":\"remove\",\"stack\":\"$STWO\",\"id\":\"SK-0007\"}")" = 200 ] && [ "$(pick "$T/tk" "(d['stack'], d['dropped'])")" = "('', ['$STWO'])" ] &&
+	ok "stack: and so is one whose last card is taken out" || bad "stack: one whose last card is taken out" "$(cat "$T/tk")"
+# done: Clear done counts the cards, not the stack
+post /api/tasks/move "{\"name\":\"Stacks\",\"id\":\"SK-0006\",\"to\":\"$SD\"}" >/dev/null
+has "stack: into the done column stamps each card Done" "$(sfile SK-0005)" "- **Done:** $(date +%F)"
+[ "$(tk clear '{"name":"Stacks"}')" = 200 ] && [ "$(pick "$T/tk" "(d['cleared'], d['completed']['total'])")" = "(3, 3)" ] &&
+	ok "stack: Clear done counts its three cards" || bad "stack: Clear done counts its cards" "$(pick "$T/tk" "(d['cleared'], d['completed'])")"
+has "stack: and each is Completed" "$(sfile SK-0002)" "- **Status:** Completed"
+get "/api/tasks/list?name=Stacks&in=completed&q=pilot" >"$T/j"
+[ "$(pick "$T/j" "[t['id'] for t in d['items']]")" = "['SK-0006']" ] && ok "stack: a search finds a stack by its cards" || bad "stack: a search finds a stack by its cards" "$(head -c 300 "$T/j")"
 # a board.json that won't read is never written over
 cp "$GB/board.json" "$T/board.json"; printf '{ nope' >"$GB/board.json"
 [ "$(tk create '{"name":"Game","title":"x"}')" = 409 ] && ok "a broken board.json refuses changes" || bad "a broken board.json refuses changes"
@@ -4100,6 +4196,21 @@ has "runs tt-qa-bug on the bugs folder" "$T/qa" '/tt-qa-bug'
 [ "$(qb session '{"kind":"plan"}')" = 400 ] && ok "a plan session needs a feature" || bad "a plan session needs a feature"
 [ "$(qb session '{"kind":"run","feature":"Empty"}')" = 404 ] && ok "and a plan to test" || bad "and a plan to test" "$(cat "$T/qa")"
 [ "$(qb session '{"kind":"jump"}')" = 400 ] && ok "of a kind it knows" || bad "of a kind it knows"
+
+# Stack these: bugs ticked in QA as Bug cards on a task board, stacked (the bugs' own files are left alone)
+[ "$(tk new-board '{"name":"QA stacks","prefix":"QS","columns":["To Do","Doing","Done"]}')" = 200 ] && ok "QA stack: a board to stack the bugs on" || bad "QA stack: a board" "$(cat "$T/tk")"
+QB="$FX/tasks/QA stacks"
+bsum=$(cat "$FX/qa/Bugs/"* | sha1sum)
+[ "$(tk from-qa '{"name":"QA stacks","bugs":["BUG-01","BUG-02"],"stack":""}')" = 200 ] && [ "$(pick "$T/tk" "(d['stack'], d['made'])")" = "('QS-0003', ['QS-0001', 'QS-0002'])" ] &&
+	ok "QA stack: two bugs become two Bug cards in a new stack" || bad "QA stack: two bugs in a new stack" "$(cat "$T/tk")"
+has "QA stack: a card is a bug" "$(ls "$QB/items/QS-0001"*.md)" "- **Type:** Bug"
+has "QA stack: that says which QA bug it is" "$(ls "$QB/items/QS-0001"*.md)" "- **QA:** BUG-01"
+has "QA stack: with the bug written up as its description" "$(ls "$QB/items/QS-0001"*.md)" "### Steps to reproduce"
+has "QA stack: its severity as its priority" "$(ls "$QB/items/QS-0001"*.md)" "- **Priority:** High"
+[ "$(tk from-qa '{"name":"QA stacks","bugs":["BUG-01"],"stack":"QS-0003"}')" = 200 ] && [ "$(pick "$T/tk" "(d['made'], d['cards'])")" = "([], ['QS-0001'])" ] &&
+	ok "QA stack: a bug on the board already is used again, not made twice" || bad "QA stack: a bug is used again" "$(cat "$T/tk")"
+[ "$(cat "$FX/qa/Bugs/"* | sha1sum)" = "$bsum" ] && ok "QA stack: the bugs' own files are unchanged" || bad "QA stack: the bugs' own files are unchanged"
+[ "$(tk from-qa '{"name":"QA stacks","bugs":[]}')" = 400 ] && ok "QA stack: some bugs are ticked" || bad "QA stack: some bugs are ticked"
 fi
 fi
 if section stories; then

@@ -1271,6 +1271,21 @@ on). It owns:
   `-start`, `-workdir` (`item` is `task` or `jira`), and the
   board's are `#<id>-board`, `-filter`, `-strip`, `-live` (`id` is `tasks` or
   `jira`).
+- **stacks** (when the page gives `stackOp`): several cards put together so
+  they become one feature. A stack is a tray card: its ID and count, its
+  title, the mix of types, "Bug stack · Debug first" when every card is a bug
+  (else "Mixed"), the workflow line once started, and its cards as compact
+  rows (the first four, then "+n more"; ▾ folds it, kept in the browser).
+  One is made by dropping a card on the middle of another (an edge still
+  places it), or by Ctrl/Shift+click picking cards and **Stack them** in the
+  bar that shows. A card dropped on a stack joins it, a stack on a stack
+  merges, a row dragged within its tray reorders, and a row dragged onto a
+  list takes it out there. The ghost says what the drop will do, and a
+  refused one ("has started…") says why. While a card is the target, the
+  placeholder keeps its room, so the cards under the pointer don't jump.
+  `stackSection` is the stack's panel part: the mix, the cards in work order
+  (↑ ↓ ×, and an add list), a preview of the Ticket Start writes, and
+  Unstack…; the page puts its Start section under it.
 
 The pages keep only what is theirs: Tasks the list of boards, the Backlog and
 Completed pages, Clear done, the problems list and the task form; Jira the
@@ -1341,6 +1356,18 @@ rules it keeps are in the toolbox contract's "Jira" section; how it is built:
   folder (`jiraProject`, `jiraWorkdir`) start the next form. **Cancel workflow**
   ends the sessions and unlinks the ticket (it stays where it is in Jira: moving
   it back would cost a run), and so does deleting the feature.
+- **Stacks of tickets** live only in Tatty: `<home>/jira/stacks.json`
+  (`{next, stacks: {S<n>: {title, cards}}}`, `POST /api/jira/stack`: make, add,
+  remove, reorder, unstack, rename). Jira is never told. A stack is drawn in
+  its first ticket's place, its tickets taken out of their own columns
+  (`jira_stacked`), and one left with no tickets isn't kept. Dropping a stack
+  on a column (`/api/jira/stack-move`) moves each of its tickets not yet in
+  that status, one `move:<KEY>` job each. Start (`jira_start` with `stack`)
+  needs every ticket loaded ("Load them" on the panel), writes one Ticket
+  with a section per ticket, links every ticket to the one feature (named by
+  the first key unless typed), and moves those still to do to In Progress. A
+  ticket in a stack isn't started on its own (409). Once started a stack is
+  locked; Cancel workflow unlinks its tickets and keeps the stack.
 
 ## Tasks (the production mode)
 
@@ -1360,6 +1387,8 @@ doesn't use Jira, Trello or the like. The toolbox has no part in it.
     `- **Status:**`, `Priority`, `Type` (Task, Bug, Story or Epic; a missing or
     unknown one reads as a task), `Labels`, `Created` and `Done` (and `Feature`,
     once a workflow is started), then `## Description` and any other sections.
+    A card in a stack has `- **Stack:** <ID>`, and one made from a QA bug
+    `- **QA:** BUG-NN`.
     A task exported from a User Stories board also has `- **Story:**` (which
     story, on which design board) and an `## Acceptance criteria` section.
   - `.deleted/`: where Delete moves a task's file.
@@ -1479,6 +1508,28 @@ doesn't use Jira, Trello or the like. The toolbox has no part in it.
   card says `n of m sections done · Next: <section> · session`; the panel's workflow block says it too,
   links the feature and the session's tab, and is filled again whenever the
   board is read, which a session, milestone, ask or answer event causes.
+- **Stacks** (`/api/tasks/stack`, `task_stack_op`; drawn by the shared board).
+  A stack is a task file of its own of type `Stack`, numbered as a task is,
+  so its feature is named as a task's (`T-0042`); a card says which stack it
+  is in with its `Stack` field, and board.json's `stackOrder` keeps the work
+  order (`{ID: [card IDs]}`, a hint as the lists' order is). Its cards are in
+  no list of their own: they are always in the stack's list, so moving the
+  stack rewrites each card's Status too (and Done, Clear done and
+  auto-complete count cards, not stacks). A card in a stack doesn't move or
+  start on its own (409). Making one needs cards (`make`: ids, the stack goes
+  where the first was); `add`, `remove` (by default back just after the
+  stack), `reorder` and `unstack` (every card loose where it was, the stack's
+  file to `.deleted`) change it. A stack that loses its last card to a move is
+  put in `.deleted` too, and the answer's `dropped` names it. Its title
+  defaults to the first card's, "and more". **Start** writes the Ticket from
+  every card (`stack_ticket_md`): Type `Stack` or `Bug stack`, the cards with
+  their mix, a numbered work order, then a `##` section per card with its own
+  description and sections. Every card's file names the feature. In a Bug
+  stack the feature suggests **Debug** first (`sections.py` reads the
+  Ticket's Type), for all the bugs together; the toolbox is unchanged. Once
+  started, a stack is locked (no cards in or out, no unstack, no delete).
+  Cancel workflow keeps the stack and frees its cards. The feature page's head
+  says "Stack of n" (or "Bug stack of n") with a chip linking to each card.
 - **Cancel workflow** (`POST /api/workflow/cancel {name}`, `workflow_cancel`),
   on the task's panel and on the feature page's header. It ends the sessions
   Start opened for the feature. If a task started the feature
@@ -1657,6 +1708,11 @@ written but through `bug.sh` and `test.sh`; the model only drafts.
   card with its status (Draft or Ready), a progress bar and its counts, and
   **Start testing** (a feature that has no plan yet); then the bugs as a table
   with a filter (Open, All, or one status). **New bug** is at the top.
+  Ticking bugs shows **Stack these** (`POST /api/tasks/from-qa`): onto a
+  task board, into a new stack, an open one, or none, and for a new stack the
+  backlog or a column. Each bug becomes a Bug card (its priority from the
+  severity, its description the bug's, a `QA` field naming it), or the card
+  made for it before is used again. The bugs' own files are not changed.
 - **A bug** (`#qa/bug/new`, `#qa/bug/<ID>`). The tester describes it in their
   own words, and **Draft it with Claude** (`POST /api/qa/bug/draft`) fills the
   form: a headless `claude -p` with no tools (`claude:haiku`, the `qaModel` setting), whose

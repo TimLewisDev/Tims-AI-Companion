@@ -1,0 +1,29 @@
+/* S1 Deck: a card with the edges of the cards under it, and its cards laid out in place when shown. */
+.tstack.s1 { position: relative; padding-bottom: 11px; }
+.s1-face { position: relative; z-index: 2; cursor: grab; }
+.s1-edge { position: absolute; z-index: 1; left: 6px; right: 6px; top: 0; bottom: 8px; border: 1px solid var(--glass-line2); border-radius: 6px;
+  background: color-mix(in srgb, var(--ink) 9%, var(--glass-base)); transform: translateY(5px); box-shadow: 0 2px 4px rgba(0,0,0,.25); }
+.s1-edge.s1-e2 { left: 12px; right: 12px; transform: translateY(10px); background: color-mix(in srgb, var(--ink) 5%, var(--glass-base)); }
+.s1.s1-n2 .s1-e2 { display: none; }
+.s1.s1-n2 { padding-bottom: 6px; }
+.tstack.s1[data-kind="bug"] .s1-face { border-top: 2px solid var(--type-bug); }
+.tstack.s1[data-kind="bug"] .s1-edge { border-color: color-mix(in srgb, var(--type-bug) 55%, var(--line)); }
+.tstack.s1[data-started] .s1-face { border-left: 3px solid var(--accent); }
+.tstack.s1:hover .s1-face { border-color: var(--accent); }
+[data-motion="on"] .s1-edge { transition: transform .2s ease; }
+[data-motion="on"] .tstack.s1:hover .s1-e1 { transform: translateY(7px); }
+[data-motion="on"] .tstack.s1:hover .s1-e2 { transform: translateY(13px); }
+.s1-toggle { padding: 0 7px; font-size: 11px; line-height: 1.5; }
+.s1.s1-open { padding-bottom: 0; }
+.s1.s1-open .s1-edge { display: none; }
+.s1-list { position: relative; display: flex; flex-direction: column; gap: 5px; margin: 5px 0 2px 12px; padding-left: 10px; border-left: 2px solid var(--accent); }
+.tstack.s1[data-kind="bug"] .s1-list { border-left-color: var(--type-bug); }
+.s1-member { padding: 6px 9px; }
+.s1-member .tsum { font-size: 12.5px; }
+[data-motion="on"] .s1-just .s1-member { animation: s1-deal .28s ease-out backwards; }
+[data-motion="on"] .s1-just .s1-member:nth-child(2) { animation-delay: .04s; }
+[data-motion="on"] .s1-just .s1-member:nth-child(3) { animation-delay: .08s; }
+[data-motion="on"] .s1-just .s1-member:nth-child(4) { animation-delay: .12s; }
+[data-motion="on"] .s1-just .s1-member:nth-child(5) { animation-delay: .16s; }
+[data-motion="on"] .s1-just .s1-member:nth-child(6) { animation-delay: .2s; }
+@keyframes s1-deal { from { transform: translateY(-14px); opacity: 0; } }

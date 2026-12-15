@@ -123,12 +123,21 @@ async function renderQa(box) {
     el("option", { value: "open" }, "Open"), el("option", { value: "all" }, "All"),
     QA_STATUSES.map(s => el("option", { value: s }, s)));
   const list = el("div", { class: "qa-bugs" });
+  const ticked = new Set();
+  const stackBar = el("div", { class: "qa-stackbar", id: "qa-stackbar", role: "toolbar", "aria-label": "Stack the ticked bugs", hidden: true });
   const draw = () => {
     const want = filter.value;
     const rows = d.bugs.filter(b => want === "all" || (want === "open" ? !["Closed", "Verified", "Wont fix"].includes(b.status) : b.status === want));
+    const tick = b => {
+      const c = el("input", { type: "checkbox", class: "qa-tick", "aria-label": `Tick ${b.id} to stack it` });
+      c.checked = ticked.has(b.id);
+      c.addEventListener("change", () => { if (c.checked) ticked.add(b.id); else ticked.delete(b.id); drawStackBar(stackBar, ticked, d.bugs); });
+      return c;
+    };
     list.replaceChildren(rows.length ? el("table", { class: "qa-table" },
-      el("thead", {}, el("tr", {}, ["ID", "Bug", "Severity", "Status", "Feature", "Jira"].map(h => el("th", {}, h)))),
+      el("thead", {}, el("tr", {}, ["", "ID", "Bug", "Severity", "Status", "Feature", "Jira"].map(h => el("th", {}, h)))),
       el("tbody", {}, rows.map(b => el("tr", { "data-bug": b.id },
+        el("td", {}, tick(b)),
         el("td", {}, el("a", { href: qaBugHref(b.id) }, b.id)), el("td", {}, el("a", { href: qaBugHref(b.id) }, b.title)),
         el("td", {}, qaChip(b.severity, QA_SEV_CLASS[b.severity])), el("td", {}, b.status),
         el("td", { class: "dim" }, b.feature || ""), el("td", { class: "dim" }, b.jira || "")))))
@@ -136,8 +145,66 @@ async function renderQa(box) {
   };
   filter.addEventListener("change", draw);
   draw();
-  kids.push(el("div", { class: "qa-row" }, el("h3", { class: "qa-h" }, "Bugs"), el("span", { class: "spacer" }), filter), list);
+  kids.push(el("div", { class: "qa-row" }, el("h3", { class: "qa-h" }, "Bugs"),
+    el("span", { class: "dim small" }, "Tick bugs to stack them onto a task board, then start one feature that fixes them together."),
+    el("span", { class: "spacer" }), filter), list, stackBar);
   box.replaceChildren(el("div", { class: "pad qa-home" }, kids));
+}
+
+// Stack these: the ticked bugs as Bug cards on a Tasks board (one there already, from an earlier stacking, is
+// used again), in a new stack or one the board has. The bugs' own files here aren't changed.
+async function drawStackBar(bar, ticked, bugs) {
+  const ids = bugs.map(b => b.id).filter(id => ticked.has(id));
+  bar.hidden = !ids.length;
+  if (!ids.length) { bar.replaceChildren(); return; }
+  const seq = (drawStackBar.seq = (drawStackBar.seq || 0) + 1);
+  let boards = drawStackBar.boards;
+  if (!boards) {
+    try { boards = drawStackBar.boards = (await api("/api/tasks")).boards.map(b => b.name); } catch { boards = []; }
+    if (seq !== drawStackBar.seq) return;
+  }
+  const say = el("span", { class: "small", id: "qa-stack-said" });
+  if (!boards.length) {
+    bar.replaceChildren(el("strong", {}, `${ids.length} ticked`), el("span", { class: "small dim" }, "Make a task board first (Production ▸ Tasks): stacks live on one."));
+    return;
+  }
+  const board = el("select", { id: "qa-stack-board", "aria-label": "Onto the board" }, boards.map(n => el("option", { value: n, selected: n === drawStackBar.board }, n)));
+  const into = el("select", { id: "qa-stack-into", "aria-label": "Into which stack" });
+  const to = el("select", { id: "qa-stack-to", "aria-label": "Where a new stack goes" });
+  const fill = async () => {
+    drawStackBar.board = board.value;
+    into.replaceChildren(el("option", { value: "" }, "a new stack"));
+    to.replaceChildren(el("option", { value: "backlog" }, "the backlog"));
+    try {
+      const b = await api("/api/tasks/board?name=" + encodeURIComponent(board.value));
+      for (const c of b.columns) to.append(el("option", { value: c.id }, c.name));
+      const items = [...b.backlog.items, ...b.columns.flatMap(c => c.tasks)];
+      for (const x of items.filter(x => x.cards && !x.feature && !(b.started || {})[x.id])) into.append(el("option", { value: x.id }, `${x.id} · ${x.title}`));
+    } catch (e) { say.className = "small st missing"; say.textContent = String(e.message || e); }
+    into.append(el("option", { value: "none" }, "no stack (cards on their own)"));
+    to.hidden = into.value !== "";
+  };
+  into.addEventListener("change", () => { to.hidden = into.value !== ""; });
+  board.addEventListener("change", fill);
+  const go = el("button", { type: "button", class: "primary", id: "qa-stack-go" }, ids.length === 1 ? "Stack it" : `Stack these ${ids.length}`);
+  go.addEventListener("click", async () => {
+    go.disabled = true;
+    say.className = "small dim";
+    say.textContent = "Reading the bugs…";
+    try {
+      const r = await api("/api/tasks/from-qa", { name: board.value, bugs: ids, stack: into.value, to: to.value, client: qaClient });
+      const made = r.made.length ? `${r.made.length} new bug card${r.made.length === 1 ? "" : "s"}` : "No new cards (they were on the board already)";
+      say.className = "small ok";
+      say.replaceChildren(r.stack ? `${made}, stacked in ${r.stack} on ${r.board}. ` : `${made} on ${r.board}. `,
+        el("a", { href: tasksHref(r.board, "board", r.stack || r.cards[0]) }, r.stack ? `Open ${r.stack} →` : "Open the board →"));
+      ticked.clear();
+      for (const c of document.querySelectorAll(".qa-tick")) c.checked = false;
+      bar.replaceChildren(el("strong", {}, "Stacked"), say); // (until the next tick)
+    } catch (e) { say.className = "small st missing"; say.textContent = String(e.message || e); go.disabled = false; }
+  });
+  bar.replaceChildren(el("strong", {}, `${ids.length} ticked`), el("span", { class: "small" }, "onto"), board,
+    el("span", { class: "small" }, "into"), into, to, go, say);
+  await fill();
 }
 
 // ------------------------------------------------------------- #qa/bug/<ID|new>

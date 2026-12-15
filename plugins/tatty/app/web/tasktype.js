@@ -14,10 +14,12 @@ const TASK_TYPE_PATHS = {
     "M8.5 16l-3 2", "M15.5 16l3 2", "M8.5 9l-3-2", "M15.5 9l3-2"],
   Story: ["M7 3h10v18l-5-4-5 4Z"],
   Epic: ["M13 2 4 14h7l-1 8 9-12h-7Z"],
+  // A stack (cards stacked into one feature): never chosen as a type, so it isn't in TASK_TYPES.
+  Stack: ["M7 3.5h10", "M5 7h14", "M3 10.5h18v10H3Z"],
 };
 
 // Any case; blank, missing or unknown is a task.
-const taskTypeName = v => TASK_TYPES.find(n => n.toLowerCase() === String(v || "").trim().toLowerCase()) || "Task";
+const taskTypeName = v => [...TASK_TYPES, "Stack"].find(n => n.toLowerCase() === String(v || "").trim().toLowerCase()) || "Task";
 
 // A span holding the type's icon. Built with createElementNS and attributes, not
 // a style attribute: the page's content security policy has no inline styles. No

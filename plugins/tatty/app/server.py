@@ -3318,8 +3318,10 @@ def feature_summary(state, folder, detail=False, chains=None):
                     "project": project, "projectFrom": project_from, "sessions": sessions,
                     "unitGate": unit_gate(folder, units), "gate": gate_break})
         found = task_for_feature(folder.name)
-        out["task"] = {"board": found[0].name, "id": found[1]} if found else None
-        out["ticket"] = next(iter(jira_for_feature(folder.name)), "")  # the Jira ticket it was started from
+        out["task"] = {"board": found[0].name, "id": found[1], **task_stack_brief(*found)} if found else None
+        tickets = jira_for_feature(folder.name)
+        out["ticket"] = next(iter(tickets), "")  # the Jira ticket it was started from
+        out["tickets"] = jira_stack_brief(folder.name, tickets)  # a Jira stack's, in its order: [{id, title, type}]
         out["ticketOnly"] = [p.name for p in folder.iterdir()] == [f"{folder.name} - Ticket.md"]
     out["sections"] = section_items(state, folder, docs, notes, out["review"], merge, detail, out.get("stages"), chains)
     out["suggested"] = next((s["key"] for s in out["sections"] if s.get("suggested")), None)
@@ -5171,7 +5173,7 @@ def section_texts(folder, docs):
     def run():
         out = {}
         for key, kind in (("plan", "Comprehensive Tech Plan"), ("brief", "Lite Brief"),
-                          ("breakdown", "Task Breakdown"), ("status", "Task Status")):
+                          ("breakdown", "Task Breakdown"), ("status", "Task Status"), ("ticket", "Ticket")):
             file = first_doc(docs, kind)
             out[key] = read_doc(folder, file) if file else ""
         out["finished"] = read_doc(folder, ".tt/section-finished.tsv")
@@ -8214,6 +8216,251 @@ def jira_unstart(name):
     return keys
 
 
+# ---- stacks of tickets
+# Tickets stacked into one feature, as a Tasks board stacks its cards. Jira has no such thing, so a stack lives
+# only in Tatty, in <home>/jira/stacks.json: {"next": n, "stacks": {"S<n>": {"title", "cards": [key, ...]}}}. It
+# shows in its first ticket's column. Started, every ticket of it is in started.tsv with the one feature, which
+# locks it (Cancel workflow unstarts them all and the stack stays). A stack left with no tickets goes.
+
+JIRA_STACK_LOCK = threading.Lock()
+JIRA_STACK_ID = re.compile(r"^S\d{1,6}$")
+
+
+def jira_stacks():
+    got = read_json(jira_dir() / "stacks.json", {})
+    out = {}
+    for k, v in (got.get("stacks") if isinstance(got.get("stacks"), dict) else {}).items():
+        if isinstance(v, dict) and JIRA_STACK_ID.match(str(k)):
+            cards = [x for x in dict.fromkeys(v.get("cards") if isinstance(v.get("cards"), list) else [])
+                     if isinstance(x, str) and JIRA_KEY.match(x)][:TASK_STACK_MOST]
+            if cards:
+                out[k] = {"title": text_of(v.get("title"), 200) or "Stack", "cards": cards}
+    n = got.get("next") if isinstance(got.get("next"), int) and not isinstance(got.get("next"), bool) else 1
+    return {"next": max(n, 1 + max((int(k[1:]) for k in out), default=0)), "stacks": out}
+
+
+def jira_stack_started(st, started):
+    """The feature a stack's tickets went into, or "" (it can still change)."""
+    return next((started[k] for k in st["cards"] if k in started), "")
+
+
+def jira_stack_locked_why(sid, st, started):
+    f = jira_stack_started(st, started)
+    return f"That stack has started: its feature {f} plans from the tickets it had. Cancel its workflow to change them." if f else ""
+
+
+def jira_stack_op(body):
+    """One change to the Jira board's stacks: op make (ids: tickets, or stacks whose tickets join; title), add
+    (stack, ids, before), remove (stack, id), reorder (stack, id, before), unstack (stack) or rename (stack,
+    title). (http code, answer)"""
+    op, sid = str(body.get("op") or ""), str(body.get("stack") or "").strip()
+    on = {i["key"]: i for i in jira_board()["issues"]}
+    started = jira_started()
+    ids = [i for i in dict.fromkeys(str(x).strip() for x in (body.get("ids") or []) if isinstance(x, str))][:TASK_STACK_MOST]
+    with JIRA_STACK_LOCK:
+        s = jira_stacks()
+        stacks = s["stacks"]
+        st = stacks.get(sid)
+        if op != "make" and not st:
+            return 404, {"error": "There's no such stack. Read the board again."}
+        why = jira_stack_locked_why(sid, st, started) if st and op != "rename" else ""
+        if why:
+            return 409, {"error": why}
+
+        def gather(into):
+            keys = []
+            for i in ids:
+                if JIRA_STACK_ID.match(i):
+                    o = stacks.get(i)
+                    if not o or i == into:
+                        continue
+                    why = jira_stack_locked_why(i, o, started)
+                    if why:
+                        return None, why
+                    keys += o["cards"]
+                    continue
+                if i not in on:
+                    return None, f"{i} isn't on the board."
+                other = next((k for k, o in stacks.items() if i in o["cards"]), "")
+                if other and other != into:
+                    why = jira_stack_locked_why(other, stacks[other], started)
+                    if why:
+                        return None, why
+                if not other and started.get(i):
+                    return None, f"{i} has a workflow of its own already ({started[i]}): a ticket goes into a stack before it is started."
+                keys.append(i)
+            return list(dict.fromkeys(keys)), ""
+
+        def join(into, keys, before=None):
+            for k, o in stacks.items():
+                if k != into:
+                    o["cards"] = [x for x in o["cards"] if x not in keys]
+            have = [x for x in stacks[into]["cards"] if x not in keys]
+            at = have.index(before) if before in have else len(have)
+            stacks[into]["cards"] = have[:at] + keys + have[at:]
+            if len(stacks[into]["cards"]) > TASK_STACK_MOST:
+                return f"A stack holds at most {TASK_STACK_MOST} tickets."
+            return ""
+
+        if op in ("make", "add"):
+            keys, why = gather(sid if op == "add" else "")
+            if why:
+                return 409, {"error": why}
+            if not keys:
+                return 400, {"error": "There are no tickets to stack."}
+            if op == "make":
+                sid = f"S{s['next']}"
+                s["next"] += 1
+                first = on.get(keys[0], {}).get("summary", "") or keys[0]
+                stacks[sid] = {"title": text_of(body.get("title"), 200) or (first + (" and more" if len(keys) > 1 else "")), "cards": []}
+            why = join(sid, keys, body.get("before"))
+            if why:
+                return 400, {"error": why}
+        elif op in ("remove", "reorder"):
+            key = str(body.get("id") or "").strip()
+            if key not in st["cards"]:
+                return 400, {"error": f"{key} isn't in that stack."}
+            have = [x for x in st["cards"] if x != key]
+            if op == "reorder":
+                before = body.get("before")
+                at = have.index(before) if before in have else len(have)
+                have = have[:at] + [key] + have[at:]
+            st["cards"] = have
+        elif op == "unstack":
+            stacks.pop(sid)
+        elif op == "rename":
+            title = text_of(body.get("title"), 200)
+            if not title:
+                return 400, {"error": "A stack needs a title."}
+            st["title"] = title
+        else:
+            return 400, {"error": "op: make, add, remove, reorder, unstack or rename"}
+        dropped = [k for k, o in stacks.items() if not o["cards"]] if op != "unstack" else []
+        s["stacks"] = {k: o for k, o in stacks.items() if o["cards"]}
+        write_json(jira_dir() / "stacks.json", s)
+    return 200, {"stack": sid if sid in s["stacks"] else "", "dropped": dropped}
+
+
+def jira_stack_kind(cards):
+    return "bug" if cards and all(re.search(r"bug", c.get("type") or "", re.I) for c in cards) else "mixed"
+
+
+def jira_stacked(every, started):
+    """The columns with each stack in its first ticket's place (that ticket's column), holding its tickets (from
+    whichever columns they are in). A stack's item: {id: S<n>, stack, title, cards, kind, feature, head}."""
+    stacks = jira_stacks()["stacks"]
+    where = {t["key"]: t for c in every for t in c["tasks"]}
+    heads, inside = {}, set()
+    for sid, st in stacks.items():
+        cards = [where[k] for k in st["cards"] if k in where]
+        if not cards:
+            continue
+        heads[cards[0]["key"]] = {"id": sid, "key": cards[0]["key"], "stack": True, "title": st["title"], "type": "Stack",
+                                  "cards": cards, "kind": jira_stack_kind(cards), "feature": jira_stack_started(st, started),
+                                  "status": cards[0].get("status", ""), "statusCategory": cards[0].get("statusCategory", "todo")}
+        inside |= {c["key"] for c in cards}
+    return [{**c, "tasks": [heads.get(t["key"]) or t for t in c["tasks"] if t["key"] in heads or t["key"] not in inside]}
+            for c in every]
+
+
+def jira_stack_move(state, body):
+    """A stack dropped on a column: its first ticket placed there, and each of its tickets not in that status
+    moved to it in Jira (one headless run each). (http code, answer)"""
+    _, why = surface_model(state, "jiraModel")
+    if why:
+        return 409, {"error": why}
+    st = jira_stacks()["stacks"].get(str(body.get("stack") or ""))
+    if not st:
+        return 404, {"error": "There's no such stack. Read the board again."}
+    to = jira_status_key(body.get("to"))
+    col = next((c for c in jira_all_columns(jira_board(), jira_layout()) if c["id"] == to), None)
+    if not col:
+        return 400, {"error": "That isn't a column of the board."}
+    board = {i["key"]: i for i in jira_board()["issues"]}
+    keys = [k for k in st["cards"] if k in board]
+    if keys:
+        jira_reorder({"key": keys[0], "to": to, "before": body.get("before")})
+    moving = [k for k in keys if jira_status_key(board[k].get("status")) != to
+              and jira_job(state, f"move:{k}", jira_move_work, k, col["name"], True)]
+    return 202, {"moving": moving}
+
+
+def jira_stack_ticket_md(name, st, issues, details, work=""):
+    """A stack of tickets as its feature's Ticket: the stack, then each ticket as ticket_md writes it, one heading
+    level down."""
+    cards = [(i["key"], i.get("type") or "Issue", details[i["key"]].get("summary") or i.get("summary", "")) for i in issues]
+    out = stack_ticket_head(name, st["title"], jira_stack_kind(issues), cards,
+                            f"{len(issues)} Jira tickets stacked in Tatty (Jira has no record of the stack)", "Copied from Jira", "")
+    for i in issues:
+        out += [("#" + ln) if ln.startswith("#") else ln for ln in ticket_md(i, details[i["key"]]).split("\n")]
+    if work:
+        out += ["## Working folder", "", work, ""]
+    return "\n".join(out)
+
+
+def jira_stack_ticket_view(sid):
+    st = jira_stacks()["stacks"].get(sid)
+    if not st:
+        return 404, {"error": "no such stack"}
+    board = {i["key"]: i for i in jira_board()["issues"]}
+    issues = [board[k] for k in st["cards"] if k in board]
+    details = {i["key"]: jira_issue(i["key"]) or {} for i in issues}
+    return 200, {"text": jira_stack_ticket_md(issues[0]["key"] if issues else sid, st, issues, details),
+                 "missing": [k for k, d in details.items() if not d]}
+
+
+def jira_stack_brief(name, keys):
+    """A feature started from a Jira stack: its tickets in the stack's order, [{id, title, type}]; [] for one ticket."""
+    if len(keys) < 2:
+        return []
+    board = {i["key"]: i for i in jira_board()["issues"]}
+    st = next((o for o in jira_stacks()["stacks"].values() if set(keys) <= set(o["cards"])), None)
+    order = [k for k in st["cards"] if k in keys] if st else sorted(keys)
+    return [{"id": k, "title": board.get(k, {}).get("summary") or jira_issue(k).get("summary", ""),
+             "type": board.get(k, {}).get("type") or jira_issue(k).get("type", "")} for k in order]
+
+
+def jira_stack_start(state, body, sid):
+    """Start one feature from a stack of tickets, as jira_start does from one: every ticket must be loaded (its
+    Ticket is written from them all), each is marked started with the feature, and each still to do is moved to In
+    Progress. (http code, answer)"""
+    st = jira_stacks()["stacks"].get(sid)
+    if not st:
+        return 404, {"error": "There's no such stack. Read the board again."}
+    board = {i["key"]: i for i in jira_board()["issues"]}
+    gone = [k for k in st["cards"] if k not in board]
+    if gone:
+        return 400, {"error": f"{', '.join(gone)} {'is' if len(gone) == 1 else 'are'} no longer on the board: take {'it' if len(gone) == 1 else 'them'} out of the stack, or refresh."}
+    issues = [board[k] for k in st["cards"]]
+    details = {k: jira_issue(k) for k in st["cards"]}
+    missing = [k for k, d in details.items() if not d]
+    if missing:
+        return 400, {"error": f"Load every ticket first: the Ticket is written from them all ({', '.join(missing)} not yet).", "missing": missing}
+    started = jira_started()
+    if jira_stack_started(st, started):
+        return 409, {"error": "A workflow was started from this stack already.", "feature": jira_stack_started(st, started)}
+    got, refused = card_start_target(state, body)
+    if refused:
+        return refused
+    project, workdir = got
+    code, made = new_feature(str(body.get("feature") or "").strip() or issues[0]["key"], st["title"], "Type another name for the feature.")
+    if code != 200:
+        return code, made
+    folder = feature_dir(made["name"])
+    doc = folder / f"{made['name']} - Ticket.md"
+    note = work_folder_note(project, workdir) if workdir else ""
+    doc.write_text(jira_stack_ticket_md(made["name"], st, issues, details, note), encoding="utf-8")
+    with JIRA_LINK_LOCK:
+        jira_write_started({**jira_started(), **{k: made["name"] for k in st["cards"]}})
+        write_json(jira_dir() / "begun.json", {**jira_begun(), **{i["key"]: {"from": i.get("status", "")} for i in issues}})
+    save_settings({"jiraProject": Path(project).as_posix(), "jiraWorkdir": Path(workdir).as_posix() if workdir else ""})
+    code, answer = card_start_session(folder, made["name"], doc, project, workdir, body)
+    if code == 200 and answer.get("ok"):
+        answer["moving"] = [i["key"] for i in issues if i.get("statusCategory", "todo") == "todo"
+                            and jira_job(state, f"move:{i['key']}", jira_move_work, i["key"])]
+    return code, answer
+
+
 # ---- the layout of the columns
 
 JIRA_LAYOUT_LOCK = threading.Lock()
@@ -8592,11 +8839,17 @@ def jira_workflows(state, board, started):
     from concurrent.futures import ThreadPoolExecutor
     open_ = {i["key"] for i in board["issues"] if i.get("statusCategory") != "done"}
     live = [(k, name) for k, name in started.items() if k in open_]
+    # (a stack's tickets share one feature: it is read once, and the stack's own item gets it too)
+    for sid, st in jira_stacks()["stacks"].items():
+        f = jira_stack_started(st, started)
+        if f and any(k in open_ for k in st["cards"]):
+            live.append((sid, f))
     if not live:
         return {}
+    names = list(dict.fromkeys(name for _, name in live))
     with ThreadPoolExecutor(max_workers=6) as pool:
-        found = list(pool.map(lambda x: feature_workflow(state, x[1]), live))
-    return {k: w for (k, _), w in zip(live, found)}
+        found = dict(zip(names, pool.map(lambda name: feature_workflow(state, name), names)))
+    return {k: found[name] for k, name in live}
 
 
 def jira_view(state):
@@ -8607,7 +8860,9 @@ def jira_view(state):
     with state.cond:
         since = dict(state.jira_busy)
     board, started, layout = jira_board(), jira_started(), jira_layout()
-    columns, hidden = jira_columns(board, layout)
+    every = jira_stacked(jira_all_columns(board, layout), started)  # (a stack in its first ticket's column)
+    columns = [c for c in every if c["id"] not in layout["hidden"]]
+    hidden = [{"id": c["id"], "name": c["name"], "count": len(c["tasks"])} for c in every if c["id"] in layout["hidden"]]
     return {**board, "busy": sorted(since), "since": since, "started": started, "jql": s["jiraJql"], "project": s["jiraProject"],
             "workdir": s["jiraWorkdir"], "cached": sorted(p.stem for p in (jira_dir() / "issues").glob("*.json")),
             "columns": columns, "hidden": hidden,
@@ -8652,7 +8907,11 @@ def jira_start(state, body):
     _, why = surface_model(state, "jiraModel")
     if why:
         return 409, {"error": why}
+    if body.get("stack"):
+        return jira_stack_start(state, body, str(body["stack"]))
     key = str(body.get("key", "")).strip()
+    if key in {k for st in jira_stacks()["stacks"].values() for k in st["cards"]}:
+        return 409, {"error": f"{key} is in a stack: start the stack, or take {key} out of it first."}
     issue = next((i for i in jira_board()["issues"] if i["key"] == key), None) if JIRA_KEY.match(key) else None
     if not issue:
         return 400, {"error": "That ticket isn't on the board. Refresh the board first."}
@@ -10956,14 +11215,19 @@ TASK_ID = re.compile(r"^([A-Z][A-Z0-9]*)-(\d+)$")
 TASK_NAME_ID = re.compile(r"^([A-Za-z][A-Za-z0-9]*-\d+)(?![A-Za-z0-9])")
 TASK_H1 = re.compile(r"^#\s+(?:([A-Za-z][A-Za-z0-9]*-\d+)(?![A-Za-z0-9])\s*[:–—-]?\s*)?(.*?)\s*$")
 TASK_FIELD = re.compile(r"^(\s*[-*]\s+\*\*)([^*\n]+?)(:\*\*|\*\*:)(.*)$")
-TASK_FIELDS = ("Status", "Priority", "Type", "Labels", "Created", "Done", "Feature")
+TASK_FIELDS = ("Status", "Priority", "Type", "Labels", "Created", "Done", "Feature", "Stack", "QA")
 TASK_TYPES = ("Task", "Bug", "Story", "Epic")
+# A stack: several cards stacked into one, so they become one feature. It is a task file of its own (Type: Stack,
+# numbered as any task, so its feature is named by its ID), and each card in it says so in its Stack field. It is
+# made by stacking cards, never chosen as a type.
+TASK_STACK = "Stack"
+TASK_STACK_MOST = 50  # cards in one stack
 TASK_COLUMNS = ("To Do", "In Progress", "In Review", "QA Ready", "Done")
 TASK_PRIORITIES = ["Highest", "High", "Medium", "Low", "Lowest"]
 TASK_RESERVED = ("backlog", "completed", "not on a column")
 TASK_HEAD = 16384  # bytes of a file the index reads: its header is all a card needs
 TASK_PAGE = 100
-TASK_INDEX_VERSION = 2
+TASK_INDEX_VERSION = 3
 _TASKS = {}  # a board's resolved folder -> its store: lock, index, what changed on disk
 _TASKS_GUARD = threading.Lock()
 
@@ -11009,12 +11273,13 @@ def task_labels(v):
 
 
 def task_type(value, strict=False):
-    """One of TASK_TYPES for a header value, in any case. Blank or unknown reads as "Task"; with strict, a
-    non-blank name that isn't one of the four gives None (the caller refuses it)."""
+    """One of TASK_TYPES (or Stack) for a header value, in any case. Blank or unknown reads as "Task"; with
+    strict (a type a person chose), a non-blank name that isn't one of the four gives None (the caller refuses
+    it), and so does Stack: a stack is made by stacking cards."""
     v = str(value or "").strip()
-    for name in TASK_TYPES:
+    for name in TASK_TYPES + (TASK_STACK,):
         if v.lower() == name.lower():
-            return name
+            return None if strict and name == TASK_STACK else name
     return None if strict and v else "Task"
 
 
@@ -11175,9 +11440,11 @@ def task_summary(name, text):
         problems.append(f"its name says {fid} but its title says {p['hid']}")
     stem = name[:-3] if name.lower().endswith(".md") else name
     title = p["title"] or stem[len(fid):].strip(" -–—:") or stem
+    stack = TASK_NAME_ID.match(f.get("stack", "").strip().strip("[]"))  # (an Obsidian [[link]] reads too)
     return {"id": tid, "title": title, "status": f.get("status", ""), "priority": f.get("priority", ""),
             "type": task_type(f.get("type")), "labels": task_labels(f.get("labels", "")), "created": f.get("created", ""), "done": f.get("done", ""),
-            "feature": f.get("feature", ""), "file": name, "problems": problems}
+            "feature": f.get("feature", ""), "stack": stack.group(1).upper() if stack else "", "qa": task_line(f.get("qa", ""), 40),
+            "file": name, "problems": problems}
 
 
 def task_file_name(tid, title):
@@ -11317,6 +11584,10 @@ def task_board_fill(raw):
     b["nextId"] = b["nextId"] if isinstance(b.get("nextId"), int) and b["nextId"] > 0 else 1
     order = b.get("order") if isinstance(b.get("order"), dict) else {}
     b["order"] = {k: [str(i).upper() for i in v if isinstance(i, str)] for k, v in order.items() if isinstance(v, list)}
+    # where each card sits in its stack (which stack it is in is its file's say, as a list is)
+    so = b.get("stackOrder") if isinstance(b.get("stackOrder"), dict) else {}
+    b["stackOrder"] = {str(k).upper(): [str(i).upper() for i in v if isinstance(i, str)][:TASK_STACK_MOST * 2]
+                       for k, v in so.items() if isinstance(v, list)}
     o = dict(b.get("options")) if isinstance(b.get("options"), dict) else {}
     days = o.get("autoCompleteDays")
     o["autoCompleteDays"] = min(365, max(0, days)) if isinstance(days, int) and not isinstance(days, bool) else 0
@@ -11365,13 +11636,55 @@ def task_start_column(b):
     return next((c["id"] for c in b["columns"] if re.search(r"progress|doing", c["name"], re.I)), ids[0] if ids else "")
 
 
+def task_groups(b, by):
+    """The board's stacks: ({stack id: its cards, in order}, {card id: the stack it is in}). A card is in a
+    stack when its Stack field names a stack of this board (a stack is never in another). Its place there:
+    the order board.json keeps, then the rest by when they were made."""
+    stacks = {tid: [] for tid, t in by.items() if t["type"] == TASK_STACK}
+    of = {}
+    for tid, t in by.items():
+        sid = t.get("stack", "")
+        if sid in stacks and sid != tid and t["type"] != TASK_STACK:
+            stacks[sid].append(t)
+            of[tid] = sid
+    for sid, cards in stacks.items():
+        mem = {t["id"]: t for t in cards}
+        hint = [i for i in dict.fromkeys(b["stackOrder"].get(sid, [])) if i in mem]
+        rest = sorted((t for i, t in mem.items() if i not in hint), key=lambda t: (t["created"], id_key(t["id"])))
+        stacks[sid] = [mem[i] for i in hint] + rest
+    return stacks, of
+
+
+def task_with_cards(groups, t):
+    """A task, or a stack and every card in it: what a move or a clear rewrites."""
+    return [t] + groups.get(t["id"], []) if t["type"] == TASK_STACK else [t]
+
+
+def task_done_cards(lists, groups):
+    """The completed cards, each card of a completed stack counted (never the stack itself)."""
+    return [c for t in lists["completed"] for c in (groups.get(t["id"], []) if t["type"] == TASK_STACK else [t])]
+
+
+def task_stack_kind(cards):
+    """"bug" when every card of a stack is a bug (its feature then starts with Debug), else "mixed"."""
+    return "bug" if cards and all(c["type"] == "Bug" for c in cards) else "mixed"
+
+
+def task_dress(groups, items):
+    """A list's items as the page shows them: each stack with its cards."""
+    return [{**t, "cards": groups.get(t["id"], []), "kind": task_stack_kind(groups.get(t["id"], []))}
+            if t["type"] == TASK_STACK else t for t in items]
+
+
 def task_lists(b, by):
     """Each list in order. The backlog and each column: the ids board.json orders
     that really are in it, then the rest by when they were made. Unsorted by ID;
-    completed newest done first."""
+    completed newest done first. A card in a stack is in none: its stack is."""
+    _, of = task_groups(b, by)
     members = collections.defaultdict(list)
     for t in by.values():
-        members[task_place(b, t["status"])].append(t)
+        if t["id"] not in of:
+            members[task_place(b, t["status"])].append(t)
     out = {}
     for key in ["backlog"] + [c["id"] for c in b["columns"]]:
         mem = {t["id"]: t for t in members.get(key, [])}
@@ -11527,12 +11840,13 @@ def task_workflows(state, b, by):
 def task_board_view(folder, state=None):
     b, by, problems = task_read(folder)
     lists = task_lists(b, by)
-    stats = task_stats(lists["completed"])
+    groups, _ = task_groups(b, by)
+    stats = task_stats(task_done_cards(lists, groups))
     return {"name": folder.name, "folder": folder.as_posix(), "prefix": b["prefix"],
             "workflows": task_workflows(state, b, by) if state else {}, "begun": b["begun"],
-            "columns": [{"id": c["id"], "name": c["name"], "tasks": lists[c["id"]]} for c in b["columns"]],
-            "done": task_done_column(b), "unsorted": lists["unsorted"],
-            "backlog": {"total": len(lists["backlog"]), "items": lists["backlog"][:TASK_PAGE]},
+            "columns": [{"id": c["id"], "name": c["name"], "tasks": task_dress(groups, lists[c["id"]])} for c in b["columns"]],
+            "done": task_done_column(b), "unsorted": task_dress(groups, lists["unsorted"]),
+            "backlog": {"total": len(lists["backlog"]), "items": task_dress(groups, lists["backlog"][:TASK_PAGE])},
             "completed": {"total": stats["total"], "thisWeek": stats["thisWeek"]},
             "options": {**b["options"], "startColumn": task_start_column(b)}, "started": b["started"],
             "problems": problems, "broken": bool(b.get("_broken"))}
@@ -11541,13 +11855,15 @@ def task_board_view(folder, state=None):
 def task_list_view(folder, which, offset, limit, q):
     b, by, _ = task_read(folder)
     lists = task_lists(b, by)
+    groups, _ = task_groups(b, by)
     rows = lists[which]
     words = q.lower().split()
-    if words:
-        rows = [t for t in rows if all(w in " ".join([t["id"], t["title"], *t["labels"]]).lower() for w in words)]
-    out = {"in": which, "total": len(rows), "offset": offset, "items": rows[offset:offset + limit]}
+    if words:  # (a stack matches by its own words or any of its cards')
+        said = lambda t: " ".join([t["id"], t["title"], *t["labels"]])
+        rows = [t for t in rows if all(w in " ".join(said(c) for c in task_with_cards(groups, t)).lower() for w in words)]
+    out = {"in": which, "total": len(rows), "offset": offset, "items": task_dress(groups, rows[offset:offset + limit])}
     if which == "completed":
-        out["stats"] = task_stats(lists["completed"])
+        out["stats"] = task_stats(task_done_cards(lists, groups))
     return out
 
 
@@ -11579,10 +11895,12 @@ def tasks_list():
             except OSError:
                 continue
             lists = task_lists(b, by)
-            stats = task_stats(lists["completed"])
+            groups, _ = task_groups(b, by)
+            stats = task_stats(task_done_cards(lists, groups))
+            cards = lambda key: sum(len(groups.get(t["id"], [])) if t["type"] == TASK_STACK else 1 for t in lists[key])
             out.append({"name": folder.name, "columns": [c["name"] for c in b["columns"]],
-                        "backlog": len(lists["backlog"]), "completed": stats["total"], "thisWeek": stats["thisWeek"],
-                        "board": sum(len(lists[c["id"]]) for c in b["columns"]) + len(lists["unsorted"]),
+                        "backlog": cards("backlog"), "completed": stats["total"], "thisWeek": stats["thisWeek"],
+                        "board": sum(cards(c["id"]) for c in b["columns"]) + cards("unsorted"),
                         "problems": len(problems), "updated": updated})
     return {"root": root.as_posix(), "isSet": is_set, "folder": base.as_posix(), "picker": picker_argv() is not None,
             "columns": list(TASK_COLUMNS), "boards": sorted(out, key=lambda x: -x["updated"])}
@@ -11740,17 +12058,24 @@ def task_create_locked(folder, b, by, title, to, priority, labels, description, 
 
 def task_move_locked(state, folder, b, by, t, to, before):
     """Move a task (the store's lock held): its file if its list changes, board.json
-    for where it sits. Returns its new summary."""
+    for where it sits. A stack moves with every card in it. Returns its new summary."""
     lists = task_lists(b, by)
+    groups, _ = task_groups(b, by)
     was, done = task_place(b, t["status"]), task_done_column(b)
     fields = task_status_fields(b, t, to)
     t2 = task_rewrite(folder, t, fields) if fields else t
+    cards = groups.get(t["id"], []) if t["type"] == TASK_STACK else []
+    for c in cards:
+        f = task_status_fields(b, c, to)
+        by[c["id"]] = task_rewrite(folder, c, f) if f else c
+    by[t["id"]] = t2
     task_put(b, lists, t["id"], to, before)
     task_board_save(folder, b)
     if to != was and to in ("completed", done) and was not in ("completed", done):
-        total = len(lists["completed"])
-        task_celebrate(state, b, folder, total, total + (to == "completed"), "Task done",
-                       f"{t['id']}: {t['title']}", "small")
+        total, n = len(task_done_cards(lists, groups)), len(cards) if t["type"] == TASK_STACK else 1
+        task_celebrate(state, b, folder, total, total + (n if to == "completed" else 0),
+                       f"Stack done: {n} card{'s' if n != 1 else ''}" if t["type"] == TASK_STACK else "Task done",
+                       f"{t['id']}: {t['title']}", "mid" if n > 1 else "small")
     return t2
 
 
@@ -11765,6 +12090,9 @@ def task_move(state, folder, body, client):
         to = str(body.get("to") or "")
         if to not in task_targets(b):
             return 400, {"error": "Move it to the backlog, a column or Completed."}
+        sid = task_groups(b, by)[1].get(tid)
+        if sid:
+            return 409, {"error": f"{tid} is in the stack {sid}: move the stack, or take {tid} out of it first."}
         t = task_move_locked(state, folder, b, by, t, to, body.get("before"))
     task_said(state, folder, client, [tid])
     return 200, {"task": t}
@@ -11796,6 +12124,8 @@ def task_save(state, folder, body, client):
             fields = {}
             if "priority" in body:
                 fields["Priority"] = task_line(body["priority"], 40)
+            if "type" in body and t["type"] == TASK_STACK:
+                return 400, {"error": f"{tid} is a stack: Unstack it to make its cards loose again."}
             if "type" in body:
                 kind = task_type(body["type"], strict=True)
                 if kind is None:
@@ -11813,6 +12143,9 @@ def task_save(state, folder, body, client):
         b = task_board(folder, strict=bool(to))
         if to and to not in task_targets(b):
             return 400, {"error": "Move it to the backlog, a column or Completed."}
+        sid = task_groups(b, by)[1].get(tid) if to else ""
+        if sid and to != task_place(b, by[sid]["status"]):
+            return 409, {"error": f"{tid} moves with its stack, {sid}: move the stack, or take {tid} out of it first."}
         if new != text:
             task_write(p, new, bom, crlf)
         # A title changed here renames the file to match. (A hand edit never does:
@@ -11849,20 +12182,66 @@ def task_delete(state, folder, body, client):
         p = folder / "items" / t["file"]
         if task_rev(p.read_bytes()) != str(body.get("rev", "")):
             return 409, {"error": "This task changed on disk since you opened it.", "task": task_detail(folder, t)}
-        trash = folder / ".deleted"
-        trash.mkdir(exist_ok=True)
-        dest, n = trash / p.name, 1
-        while dest.exists():
-            n += 1
-            dest = trash / f"{p.stem} ({n}).md"
-        os.replace(p, dest)
-        lists = task_lists(b, by)
-        items.pop(t["file"], None)
-        task_store(folder)["dirty"] = True
-        task_put(b, lists, tid, "")  # in no list's order
+        of = task_groups(b, by)[1]
+        locked = task_stack_locked(b, t if t["type"] == TASK_STACK else by.get(of.get(tid, "")))
+        if locked:
+            return 409, {"error": locked}
+        loose = task_unstack_cards(folder, b, by, t) if t["type"] == TASK_STACK else []
+        dest = task_trash(folder, b, by, t)
         task_board_save(folder, b)
-    task_said(state, folder, client, [tid])
-    return 200, {"deleted": tid, "to": dest.as_posix()}
+    task_said(state, folder, client, [tid, *loose])
+    return 200, {"deleted": tid, "to": dest.as_posix(), "loose": loose}
+
+
+def task_trash(folder, b, by, t):
+    """Move a task's file into the board's .deleted folder (the store's lock held) and out of every list's
+    order; the caller saves board.json. Returns where it went."""
+    p = folder / "items" / t["file"]
+    trash = folder / ".deleted"
+    trash.mkdir(exist_ok=True)
+    dest, n = trash / p.name, 1
+    while dest.exists():
+        n += 1
+        dest = trash / f"{p.stem} ({n}).md"
+    lists = task_lists(b, by)
+    os.replace(p, dest)
+    task_store(folder)["items"].pop(t["file"], None)
+    task_store(folder)["dirty"] = True
+    by.pop(t["id"], None)
+    task_put(b, lists, t["id"], "")  # in no list's order
+    b["stackOrder"].pop(t["id"], None)
+    return dest
+
+
+def task_stack_locked(b, st):
+    """Why a stack's cards can't change now, or "": once its workflow has started, its feature plans from the
+    cards it had (Cancel workflow unlocks it)."""
+    if st and (b["started"].get(st["id"]) or st["feature"]):
+        return (f"{st['id']} has started: its feature plans from the cards it had. "
+                "Cancel its workflow to change them.")
+    return ""
+
+
+def task_unstack_cards(folder, b, by, st):
+    """Every card of a stack loose again (the store's lock held), in the stack's list where the stack is, in the
+    stack's order. The stack itself is left for the caller. Returns the cards' IDs."""
+    groups, _ = task_groups(b, by)
+    cards = groups.get(st["id"], [])
+    place = task_place(b, st["status"])
+    for c in cards:
+        fields = {"Stack": ""}
+        if place in task_targets(b):
+            fields.update(task_status_fields(b, c, place))
+        by[c["id"]] = task_rewrite(folder, c, fields)
+    if place in task_targets(b) - {"completed"}:
+        ids = [x["id"] for x in task_lists(b, by)[place]]
+        hint = [i for i in dict.fromkeys(b["order"].get(place, [])) if i in ids]
+        mine = [c["id"] for c in cards]
+        hint = [i for i in hint if i not in mine]
+        at = hint.index(st["id"]) + 1 if st["id"] in hint else len(hint)
+        b["order"][place] = hint[:at] + mine + hint[at:]
+    b["stackOrder"].pop(st["id"], None)
+    return [c["id"] for c in cards]
 
 
 def task_adopt(state, folder, body, client):
@@ -11906,6 +12285,7 @@ def task_columns(state, folder, body, client):
         b = task_board(folder, strict=True)
         by, _ = task_ids(task_index(folder))
         lists = task_lists(b, by)
+        groups, _ = task_groups(b, by)
         col = next((c for c in b["columns"] if c["id"] == body.get("id")), None)
         moved = []
         try:
@@ -11925,8 +12305,9 @@ def task_columns(state, folder, body, client):
             if why:
                 return 400, {"error": why}
             col["name"] = name
-            for t in lists[col["id"]]:  # each of its tasks says the new name
-                moved.append(task_rewrite(folder, t, {"Status": name})["id"])
+            for t in lists[col["id"]]:  # each of its tasks (and each card of a stack in it) says the new name
+                for c in task_with_cards(groups, t):
+                    moved.append(task_rewrite(folder, c, {"Status": name})["id"])
         elif op == "move":
             b["columns"].remove(col)
             b["columns"].insert(max(0, min(index, len(b["columns"]))), col)
@@ -11938,9 +12319,12 @@ def task_columns(state, folder, body, client):
                 return 400, {"error": "Say where its tasks go: the backlog or another column."}
             b["columns"].remove(col)
             for t in lists[col["id"]]:
-                moved.append(task_rewrite(folder, t, task_status_fields(b, t, to))["id"])
+                for c in task_with_cards(groups, t):
+                    task_rewrite(folder, c, task_status_fields(b, c, to))
+                moved.append(t["id"])
             kept = [i for i in b["order"].get(to, []) if i not in moved]
             b["order"][to] = kept + moved
+            moved = [c["id"] for t in lists[col["id"]] for c in task_with_cards(groups, t)]
             b["order"].pop(col["id"], None)
             if b["options"]["startColumn"] == col["id"]:
                 b["options"]["startColumn"] = ""
@@ -11974,17 +12358,21 @@ def task_clear(state, folder, body, client):
             return 400, {"error": "This board has no columns."}
         by, _ = task_ids(task_index(folder))
         lists = task_lists(b, by)
+        groups, _ = task_groups(b, by)
         done = task_done_column(b)
-        cleared = [task_rewrite(folder, t, {"Status": "Completed", "Done": t["done"] or task_today()})
-                   for t in lists[done]]
+        # (a stack goes with its cards; the cards are what is counted)
+        rewritten = [task_rewrite(folder, c, {"Status": "Completed", "Done": c["done"] or task_today()})
+                     for t in lists[done] for c in task_with_cards(groups, t)]
+        cleared = [c for c in rewritten if c["type"] != TASK_STACK]
         b["order"].pop(done, None)
         task_board_save(folder, b)
-        before = len(lists["completed"])
+        before = len(task_done_cards(lists, groups))
     if cleared:
         n = len(cleared)
         task_celebrate(state, b, folder, before, before + n, f"{n} task{'s' if n != 1 else ''} completed",
                        f"{cleared[0]['id']}: {cleared[0]['title']}" if n == 1 else f"{before + n} completed so far", "mid")
-        task_said(state, folder, client, [t["id"] for t in cleared])
+    if rewritten:
+        task_said(state, folder, client, [t["id"] for t in rewritten])
     return 200, {"cleared": len(cleared), **task_board_view(folder, state)}
 
 
@@ -12004,8 +12392,10 @@ def task_auto_complete(state, folder):
         by, _ = task_ids(task_index(folder))
         done = task_done_column(b)
         old = [t for t in task_lists(b, by)[done] if t["done"] and t["done"][:10] <= cutoff]
+        groups, _ = task_groups(b, by)
         for t in old:
-            task_rewrite(folder, t, {"Status": "Completed"})
+            for c in task_with_cards(groups, t):
+                task_rewrite(folder, c, {"Status": "Completed", "Done": c["done"] or t["done"]})
         if old:
             b["order"][done] = [i for i in b["order"].get(done, []) if i not in {t["id"] for t in old}]
             task_board_save(folder, b)
@@ -12061,7 +12451,8 @@ def task_ticket_md(board, d, work=""):
     """The task as a feature's Ticket document: what the workflow plans from. `work`
     is the work-folder note, when the work is done in another folder."""
     meta = [("Status", d["status"] or "Backlog"), ("Priority", d["priority"]), ("Type", d["type"]),
-            ("Labels", ", ".join(d["labels"])), ("Created", d["created"])] + [tuple(x) for x in d["extra"]] + \
+            ("Labels", ", ".join(d["labels"])), ("Created", d["created"]), ("QA bug", d.get("qa", ""))] + \
+        [tuple(x) for x in d["extra"]] + \
         [("Task", f'{d["id"]} on the Tasks board "{board}"'),
          ("Copied from Tatty Tasks", time.strftime("%Y-%m-%d %H:%M"))]
     out = [f"# {d['id']}: {d['title']}", ""] + [f"- **{k}:** {v}" for k, v in meta if v]
@@ -12071,6 +12462,56 @@ def task_ticket_md(board, d, work=""):
     if work:
         out += ["## Working folder", "", work, ""]
     return "\n".join(out)
+
+
+def stack_mix(types):
+    """How many of each type, in words: "2 tasks, 1 bug, 1 story"."""
+    n = collections.Counter(types)
+    plural = lambda k, c: k.lower() if c == 1 else ("stories" if k.lower() == "story" else k.lower() + "s")
+    return ", ".join(f"{c} {plural(k, c)}" for k, c in n.most_common())
+
+
+def stack_ticket_head(sid, title, kind, cards, where, copied, description, extra=()):
+    """The top of a stack's Ticket, the same for a Tasks stack and a Jira one: what it is, the cards in work
+    order, and why they are one feature. A stack of bugs says Bug stack, and the feature starts with Debug.
+    cards: [(id, type, title)]."""
+    bugs = kind == "bug"
+    meta = [("Type", "Bug stack" if bugs else "Stack"), ("Cards", f"{len(cards)} ({stack_mix(t for _, t, _ in cards)})"),
+            *extra, ("Stack", where), (copied, time.strftime("%Y-%m-%d %H:%M"))]
+    out = [f"# {sid}: {title}", ""] + [f"- **{k}:** {v}" for k, v in meta if v]
+    out += ["", "## Description", "", description or "*(none)*", ""]
+    out += ["## Cards", "", ("These cards were stacked into one feature increment, so they are explored, planned and "
+                             "built together: one familiarisation, one plan, one branch. ")
+            + ("Every card is a bug: debug them together, in this order, then fix them in one change."
+               if bugs else "Take them in this order; each section below is one card."), ""]
+    out += [f"{n}. {cid} ({ctype}): {ctitle}" for n, (cid, ctype, ctitle) in enumerate(cards, 1)] + [""]
+    return out
+
+
+def stack_ticket_md(board, sd, cards, work=""):
+    """A stack as its feature's Ticket document: the stack, then every card in its order, each a section with
+    its fields, description and sections (one level down). sd and cards are task_detail's."""
+    out = stack_ticket_head(sd["id"], sd["title"], task_stack_kind(cards), [(c["id"], c["type"], c["title"]) for c in cards],
+                            f'{sd["id"]} on the Tasks board "{board}"', "Copied from Tatty Tasks", sd["description"],
+                            [("Priority", sd["priority"]), ("Labels", ", ".join(sd["labels"]))])
+    for c in cards:
+        meta = [("Type", c["type"]), ("Status", c["status"]), ("Priority", c["priority"]), ("Labels", ", ".join(c["labels"])),
+                ("Created", c["created"]), ("QA bug", c.get("qa", ""))] + [tuple(x) for x in c["extra"]]
+        out += [f"## {c['id']}: {c['title']}", ""] + [f"- **{k}:** {v}" for k, v in meta if v]
+        out += ["", "### Description", "", c["description"] or "*(none)*", ""]
+        for s in c["sections"]:
+            out += [f"### {s['heading']}", ""] + ([s["text"], ""] if s["text"] else [])
+    if work:
+        out += ["## Working folder", "", work, ""]
+    return "\n".join(out)
+
+
+def task_ticket_for(folder, b, by, t, work=""):
+    """The Ticket a Start from this task (or stack) writes: (its text, the cards' summaries)."""
+    if t["type"] != TASK_STACK:
+        return task_ticket_md(folder.name, task_detail(folder, t), work), []
+    cards = task_groups(b, by)[0].get(t["id"], [])
+    return stack_ticket_md(folder.name, task_detail(folder, t), [task_detail(folder, c) for c in cards], work), cards
 
 
 def task_start(state, folder, body, client):
@@ -12088,11 +12529,19 @@ def task_start(state, folder, body, client):
         if b["started"].get(tid) or t["feature"]:
             return 409, {"error": "A workflow was started from this task already.",
                          "feature": b["started"].get(tid) or t["feature"]}
+        groups, of = task_groups(b, by)
+        if of.get(tid):
+            return 409, {"error": f"{tid} is in the stack {of[tid]}: start the stack, or take {tid} out of it first."}
+        cards = groups.get(tid, []) if t["type"] == TASK_STACK else []
+        if t["type"] == TASK_STACK and not cards:
+            return 400, {"error": f"{tid} has no cards in it yet: drop cards on it first."}
+        own = [c["id"] for c in cards if c["feature"] or b["started"].get(c["id"])]
+        if own:
+            return 409, {"error": f"{', '.join(own)} {'has' if len(own) == 1 else 'have'} a workflow of {'its' if len(own) == 1 else 'their'} own already: take {'it' if len(own) == 1 else 'them'} out of the stack first."}
         got, refused = card_start_target(state, body)
         if refused:
             return refused
         project, workdir = got
-        detail = task_detail(folder, t)
         code, made = new_feature(str(body.get("feature") or "").strip() or task_feature_name(t), t["title"],
                                  "Give this board its own task prefix (⋯ ▸ Task prefix…) or type another name.")
         if code != 200:
@@ -12100,12 +12549,13 @@ def task_start(state, folder, body, client):
         feature = feature_dir(made["name"])
         doc = feature / f"{made['name']} - Ticket.md"
         note = work_folder_note(project, workdir) if workdir else ""
-        doc.write_text(task_ticket_md(folder.name, detail, note), encoding="utf-8")
+        doc.write_text(task_ticket_for(folder, b, by, t, note)[0], encoding="utf-8")
         b["started"][tid] = made["name"]
         b["begun"][tid] = {"from": task_place(b, t["status"])}
         b["options"]["project"] = Path(project).as_posix()
         b["options"]["workdir"] = Path(workdir).as_posix() if workdir else ""
-        task_rewrite(folder, t, {"Feature": made["name"]})
+        for c in [t] + cards:  # (each card says which feature it went into, so it isn't started again by itself)
+            task_rewrite(folder, c, {"Feature": made["name"]})
         task_board_save(folder, b)
     code, answer = card_start_session(feature, made["name"], doc, project, workdir, body)
     if code == 200 and answer.get("ok"):
@@ -12142,6 +12592,22 @@ def task_for_feature(name):
     return None
 
 
+def task_stack_brief(folder, tid):
+    """For a feature's page: {cards: [{id, title, type}]} when the task it was started from is a stack, else {}."""
+    try:
+        with task_store(folder)["lock"]:
+            b = task_board(folder)
+            by = task_ids(task_index(folder))[0]
+    except OSError:
+        return {}
+    t = by.get(tid)
+    if not t or t["type"] != TASK_STACK:
+        return {}
+    cards = task_groups(b, by)[0].get(tid, [])
+    return {"cards": [{"id": c["id"], "title": c["title"], "type": c["type"]} for c in cards],
+            "kind": task_stack_kind(cards)}
+
+
 def task_unstart(state, folder, tid, client):
     """Undo Start on a task (a workflow cancelled): its Feature link and the board's
     record of the start go, and the task goes back to the list it came from, but
@@ -12155,6 +12621,8 @@ def task_unstart(state, folder, tid, client):
         b["started"].pop(tid, None)
         back = ""
         if t:
+            for c in task_with_cards(task_groups(b, by)[0], t)[1:]:  # a stack's cards too: it stays a stack, unlocked
+                by[c["id"]] = task_rewrite(folder, c, {"Feature": ""})
             t = task_rewrite(folder, t, {"Feature": ""})
             by[tid] = t
             lists = ["backlog"] + [c["id"] for c in b["columns"]]
@@ -12165,6 +12633,247 @@ def task_unstart(state, folder, tid, client):
             task_board_save(folder, b)
     task_said(state, folder, client, [tid])
     return {"backlog": "Backlog"}.get(back) or next((c["name"] for c in b["columns"] if c["id"] == back), "")
+
+
+# -- stacks
+# Cards stacked into one, so a workflow plans and builds them as one feature (see TASK_STACK). Stacking writes
+# each card's Stack field (and its Status, to be where its stack is) and board.json's stackOrder; the stack is a
+# task file of its own. Once its workflow has started, its cards stay as they are until it is cancelled.
+
+def task_stack_ids(v):
+    """The IDs a page sent: each once, in the order given, at most TASK_STACK_MOST."""
+    ids = (str(i).strip().upper() for i in (v if isinstance(v, list) else []) if isinstance(i, str))
+    return [i for i in dict.fromkeys(ids) if TASK_ID.match(i)][:TASK_STACK_MOST]
+
+
+def task_stack_gather(b, by, ids, into=""):
+    """The cards `ids` stand for (a stack stands for its cards, and is emptied), checked: (cards, the stacks
+    emptied, "") or (None, None, why not)."""
+    groups, of = task_groups(b, by)
+    cards, emptied = {}, []
+    for i in ids:
+        t = by.get(i)
+        if not t:
+            return None, None, f"There's no task {i} on this board."
+        if i == into:
+            continue
+        if t["type"] == TASK_STACK:
+            why = task_stack_locked(b, t)
+            if why:
+                return None, None, why
+            emptied.append(t)
+            cards.update((c["id"], c) for c in groups.get(i, []))
+            continue
+        sid = of.get(i, "")
+        if sid and sid != into:
+            why = task_stack_locked(b, by[sid])
+            if why:
+                return None, None, why
+        if not sid and (t["feature"] or b["started"].get(i)):
+            return None, None, (f"{i} has a workflow of its own already ({b['started'].get(i) or t['feature']}): "
+                                "a card goes into a stack before it is started.")
+        cards[i] = t
+    return list(cards.values()), emptied, ""
+
+
+def task_stack_join(folder, b, by, st, cards, before=None):
+    """Put cards in a stack (the store's lock held), before the card `before` in it (else last): each card's
+    Stack field, and its Status to be in the stack's list. Out of any other stack's order. Returns their IDs."""
+    place = task_place(b, st["status"])
+    moving = [c["id"] for c in cards]
+    for c in cards:
+        fields = {"Stack": st["id"]}
+        if place in task_targets(b):
+            fields.update(task_status_fields(b, c, place))
+        by[c["id"]] = task_rewrite(folder, c, fields)
+    for k in list(b["stackOrder"]):
+        if k != st["id"]:
+            b["stackOrder"][k] = [i for i in b["stackOrder"][k] if i not in moving]
+    have = [c["id"] for c in task_groups(b, by)[0].get(st["id"], []) if c["id"] not in moving]
+    before = str(before or "").upper()
+    at = have.index(before) if before in have else len(have)
+    b["stackOrder"][st["id"]] = have[:at] + moving + have[at:]
+    if len(b["stackOrder"][st["id"]]) > TASK_STACK_MOST:
+        raise ValueError(f"A stack holds at most {TASK_STACK_MOST} cards.")
+    return moving
+
+
+def task_stack_drop_empty(folder, b, by, sids):
+    """The stacks `sids` that cards moved out of and that hold none now, to .deleted (the store's lock held):
+    a stack is its cards, so an empty one isn't kept. Returns their IDs."""
+    groups = task_groups(b, by)[0]
+    gone = []
+    for sid in dict.fromkeys(sids):
+        st = by.get(sid)
+        if st and st["type"] == TASK_STACK and not groups.get(sid) and not task_stack_locked(b, st):
+            b["stackOrder"].pop(sid, None)
+            task_trash(folder, b, by, st)
+            gone.append(sid)
+    return gone
+
+
+def task_stack_op(state, folder, body, client):
+    """One change to the board's stacks (POST /api/tasks/stack): op make (ids: the first is where it goes,
+    title), add (stack, ids, before), remove (stack, id, to, before: a card out, by default just after the
+    stack), reorder (stack, id, before) or unstack (stack: every card loose again where it was, and the stack's
+    file to .deleted). A started stack's cards can't change."""
+    op = str(body.get("op") or "")
+    sid = str(body.get("stack") or "").strip().upper()
+    with task_store(folder)["lock"]:
+        b = task_board(folder, strict=True)
+        by, _ = task_ids(task_index(folder))
+        groups, of = task_groups(b, by)
+        st = by.get(sid) if op != "make" else None
+        if op != "make" and (not st or st["type"] != TASK_STACK):
+            return 404, {"error": f"There's no stack {sid} on this board."}
+        why = task_stack_locked(b, st) if st else ""
+        if why:
+            return 409, {"error": why}
+        changed = [sid] if sid else []
+        froms = lambda ids: [of[i] for i in ids if of.get(i)]  # (the stacks cards move out of)
+        left = []
+        try:
+            if op == "make":
+                ids = task_stack_ids(body.get("ids"))
+                if not ids:
+                    return 400, {"error": "Say which cards to stack."}
+                first = by.get(ids[0])
+                if not first:
+                    return 404, {"error": f"There's no task {ids[0]} on this board."}
+                at = by[of[ids[0]]] if ids[0] in of else first  # the stack goes where the first card is
+                to = task_place(b, at["status"])
+                if to == "unsorted":
+                    return 400, {"error": f"{at['id']} is on no column: put it on one first."}
+                cards, emptied, why = task_stack_gather(b, by, ids)
+                if why:
+                    return 409, {"error": why}
+                if not cards:
+                    return 400, {"error": "There are no cards to stack."}
+                title = task_line(body.get("title")) or (cards[0]["title"] + (" and more" if len(cards) > 1 else ""))
+                st = task_create_locked(folder, b, by, title, to, "", [], body.get("description"), before=at["id"], kind=TASK_STACK)
+                changed += [st["id"], *task_stack_join(folder, b, by, st, cards)]
+                left = froms(c["id"] for c in cards)
+                for e in emptied:
+                    task_trash(folder, b, by, e)
+                    changed.append(e["id"])
+            elif op == "add":
+                cards, emptied, why = task_stack_gather(b, by, task_stack_ids(body.get("ids")), into=sid)
+                if why:
+                    return 409, {"error": why}
+                if not cards:
+                    return 400, {"error": "There are no cards to add."}
+                changed += task_stack_join(folder, b, by, st, cards, body.get("before"))
+                left = [x for x in froms(c["id"] for c in cards) if x != sid]
+                for e in emptied:
+                    task_trash(folder, b, by, e)
+                    changed.append(e["id"])
+            elif op == "remove":
+                cid = str(body.get("id") or "").strip().upper()
+                if of.get(cid) != sid:
+                    return 400, {"error": f"{cid} isn't in {sid}."}
+                home_ = task_place(b, st["status"])
+                to = str(body.get("to") or "") or home_
+                if to not in task_targets(b):
+                    to = "backlog"
+                fields = {"Stack": "", **task_status_fields(b, by[cid], to)}
+                by[cid] = task_rewrite(folder, by[cid], fields)
+                b["stackOrder"][sid] = [i for i in b["stackOrder"].get(sid, []) if i != cid]
+                lists = task_lists(b, by)
+                before = body.get("before")
+                if not before and to == home_ and to in lists:
+                    ids = [x["id"] for x in lists[to] if x["id"] != cid]
+                    before = ids[ids.index(sid) + 1] if sid in ids and ids.index(sid) + 1 < len(ids) else None
+                if to in lists and to != "completed":
+                    task_put(b, lists, cid, to, before)
+                changed.append(cid)
+                left = [sid]
+            elif op == "reorder":
+                cid = str(body.get("id") or "").strip().upper()
+                if of.get(cid) != sid:
+                    return 400, {"error": f"{cid} isn't in {sid}."}
+                have = [c["id"] for c in groups[sid] if c["id"] != cid]
+                before = str(body.get("before") or "").upper()
+                at = have.index(before) if before in have else len(have)
+                b["stackOrder"][sid] = have[:at] + [cid] + have[at:]
+            elif op == "unstack":
+                changed += task_unstack_cards(folder, b, by, st)
+                task_trash(folder, b, by, st)
+            else:
+                return 400, {"error": "op: make, add, remove, reorder or unstack"}
+        except ValueError as e:
+            return 400, {"error": str(e)}
+        gone = task_stack_drop_empty(folder, b, by, left)
+        changed += gone
+        task_board_save(folder, b)
+        out = {"stack": st["id"] if st and op != "unstack" and st["id"] not in gone else "", "changed": changed, "dropped": gone}
+    task_said(state, folder, client, changed)
+    return 200, out
+
+
+QA_SEV_PRIORITY = {"critical": "Highest", "major": "High", "minor": "Medium", "trivial": "Low"}
+
+
+def task_from_qa(state, folder, body, client):
+    """QA's Stack these (POST /api/tasks/from-qa): each bug ticked in QA mode as a Bug card on this board (one
+    there already, by its QA field, is used again), stacked: into a new stack (stack ""), into an existing one
+    (stack: its ID) or into none (stack "none"). The bugs' own files in qa/Bugs are not touched."""
+    ids = [i for i in dict.fromkeys(str(x).strip().upper() for x in (body.get("bugs") or []) if isinstance(x, str))
+           if QA_ID.match(i)][:TASK_STACK_MOST]
+    if not ids:
+        return 400, {"error": "Tick the bugs to stack first."}
+    bugs = []
+    for i in ids:  # (read first: each is a script run, and the board's lock isn't held for them)
+        code, bug = qa_bug_view(state, i)
+        if code != 200:
+            return code, bug
+        bugs.append(bug)
+    into = str(body.get("stack") or "").strip().upper()
+    with task_store(folder)["lock"]:
+        b = task_board(folder, strict=True)
+        by, _ = task_ids(task_index(folder))
+        to = str(body.get("to") or "backlog")
+        if to not in task_targets(b) - {"completed"}:
+            return 400, {"error": "Put them in the backlog or a column."}
+        st = None
+        if into and into != "NONE":
+            st = by.get(into)
+            if not st or st["type"] != TASK_STACK:
+                return 404, {"error": f"There's no stack {into} on this board."}
+            why = task_stack_locked(b, st)
+            if why:
+                return 409, {"error": why}
+            to = task_place(b, st["status"])
+        have = {t["qa"].upper(): t for t in by.values() if t["qa"] and t["type"] != TASK_STACK}
+        known = [have[x["id"].upper()]["id"] for x in bugs if x["id"].upper() in have]
+        if into != "NONE":
+            _, _, why = task_stack_gather(b, by, known, into=st["id"] if st else "")
+            if why:
+                return 409, {"error": why}
+        of = task_groups(b, by)[1]
+        left = [of[i] for i in known if of.get(i) and of[i] != (st["id"] if st else "")] if into != "NONE" else []
+        prios = {p.lower(): p for p in b["options"]["priorities"]}
+        cards, made = [], []
+        for bug in bugs:
+            t = have.get(bug["id"].upper())
+            if not t:
+                pr = prios.get(QA_SEV_PRIORITY.get(str(bug.get("severity", "")).lower(), "").lower(), "")
+                t = task_create_locked(folder, b, by, task_line(bug.get("title")) or bug["id"], to, pr, [],
+                                       qa_bug_markdown(bug), extra=[("QA", bug["id"])], kind="Bug")
+                made.append(t["id"])
+            cards.append(t)
+        if into != "NONE":
+            if not st:
+                title = task_line(body.get("title")) or (f"QA bugs: {cards[0]['title']}" + (" and more" if len(cards) > 1 else ""))
+                st = task_create_locked(folder, b, by, title, to, "", [], "", kind=TASK_STACK)
+            try:
+                task_stack_join(folder, b, by, st, [by[c["id"]] for c in cards])
+            except ValueError as e:
+                return 400, {"error": str(e)}
+        gone = task_stack_drop_empty(folder, b, by, left)
+        task_board_save(folder, b)
+    ids_out = [c["id"] for c in cards]
+    task_said(state, folder, client, ids_out + gone + ([st["id"]] if st else []))
+    return 200, {"stack": st["id"] if st else "", "cards": ids_out, "made": made, "dropped": gone, "board": folder.name}
 
 
 def workflow_cancel(state, name, client=""):
@@ -12998,12 +13707,24 @@ def tasks_get(st, path, q):
         except ValueError:
             return 400, {"error": "offset and limit are numbers"}
         return 200, task_list_view(folder, which, offset, limit, one("q")[:200])
-    if path == "/api/tasks/task":
+    if path in ("/api/tasks/task", "/api/tasks/ticket"):
         with task_store(folder)["lock"]:
-            t = task_ids(task_index(folder))[0].get(one("id").strip().upper())
+            b = task_board(folder)
+            by = task_ids(task_index(folder))[0]
+            t = by.get(one("id").strip().upper())
             if not t:
                 return 404, {"error": "no such task on this board"}
-            return 200, task_detail(folder, t)
+            if path == "/api/tasks/ticket":  # what Start would write as the feature's Ticket
+                return 200, {"text": task_ticket_for(folder, b, by, t)[0]}
+            groups, of = task_groups(b, by)
+            out = task_detail(folder, t)
+            if t["type"] == TASK_STACK:  # its cards, in order, and whether they can still change
+                out.update(cards=groups.get(t["id"], []), kind=task_stack_kind(groups.get(t["id"], [])),
+                           locked=task_stack_locked(b, t))
+            elif t["id"] in of:  # the stack it is in
+                st = by[of[t["id"]]]
+                out["inStack"] = {"id": st["id"], "title": st["title"], "locked": task_stack_locked(b, st)}
+            return 200, out
     return 404, {"error": "not found"}
 
 
@@ -13202,7 +13923,8 @@ def task_write_cancel(state, folder, b, client):
 TASK_POSTS = {"/api/tasks/create": task_create, "/api/tasks/save": task_save, "/api/tasks/move": task_move,
               "/api/tasks/columns": task_columns, "/api/tasks/clear": task_clear, "/api/tasks/delete": task_delete,
               "/api/tasks/adopt": task_adopt, "/api/tasks/start": task_start, "/api/tasks/prefix": task_prefix,
-              "/api/tasks/write": task_write_start, "/api/tasks/write-cancel": task_write_cancel}
+              "/api/tasks/write": task_write_start, "/api/tasks/write-cancel": task_write_cancel,
+              "/api/tasks/stack": task_stack_op, "/api/tasks/from-qa": task_from_qa}
 
 
 def tasks_post(st, path, b):
@@ -15932,6 +16654,9 @@ class Handler(BaseHTTPRequestHandler):
             if not JIRA_KEY.match(key):
                 return self.send(400, {"error": "not a ticket key"})
             return self.send(200, jira_issue(key) or {"key": key, "cached": False})
+        if path == "/api/jira/stack-ticket":  # what Start would write for a stack (the tickets loaded so far)
+            code, answer = jira_stack_ticket_view(q.get("stack", [""])[0])
+            return self.send(code, answer)
         if path == "/api/designs":
             return self.send(200, designs_list(st))
         if path == "/api/design":
@@ -16240,6 +16965,14 @@ class Handler(BaseHTTPRequestHandler):
         if path == "/api/jira/start":
             code, answer = jira_start(st, b if isinstance(b, dict) else {})
             return self.send(code, answer)
+        if path == "/api/jira/stack":
+            # Tatty's own stacks of tickets: nothing is asked of Jira
+            code, answer = jira_stack_op(b if isinstance(b, dict) else {})
+            return self.send(code, {**answer, **jira_view(st)} if code == 200 else answer)
+        if path == "/api/jira/stack-move":
+            # every ticket of a stack to one status: a move in Jira for each that isn't there yet
+            code, answer = jira_stack_move(st, b if isinstance(b, dict) else {})
+            return self.send(code, {**answer, **jira_view(st)} if code in (200, 202) else answer)
         if path == "/api/pick-file":
             if not picker_argv():
                 return self.send(501, {"error": "no file dialog on this machine"})

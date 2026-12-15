@@ -1,0 +1,25 @@
+/* B1 Binder: the face, and index tabs down its right edge that flip it to a card. */
+.tstack.b1 { position: relative; margin-right: 13px; perspective: 900px; }
+.b1-inner { position: relative; display: grid; transform-style: preserve-3d; }
+[data-motion="on"] .b1-inner { transition: transform .38s cubic-bezier(.3, .7, .2, 1); }
+.b1-front, .b1-back { grid-area: 1 / 1; backface-visibility: hidden; cursor: grab; }
+.b1-back { transform: rotateY(180deg); border-color: var(--accent); background: linear-gradient(180deg, var(--accent-soft), transparent 80%), var(--panel); }
+.tstack.b1.b1-flipped .b1-inner { transform: rotateY(180deg); }
+[data-motion="off"] .tstack.b1.b1-flipped .b1-inner { transform: none; }
+[data-motion="off"] .tstack.b1.b1-flipped .b1-front { visibility: hidden; }
+[data-motion="off"] .tstack.b1.b1-flipped .b1-back { transform: none; }
+.b1-desc { display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 2; overflow: hidden; }
+.tstack.b1[data-kind="bug"] .b1-front { border-left: 3px solid var(--type-bug); }
+.tstack.b1[data-started] .b1-front { border-left: 3px solid var(--accent); }
+.tstack.b1:hover .b1-front { border-color: var(--accent); }
+
+.b1-tabs { position: absolute; z-index: 3; top: 7px; right: -12px; display: flex; flex-direction: column; gap: 2px; }
+.tstack.b1 .b1-tab { width: 13px; height: 15px; padding: 0; gap: 0; border-radius: 0 4px 4px 0; border: 0; display: grid; place-items: center;
+  font-size: 9px; font-weight: 700; color: #fff; background: var(--type-task); cursor: grab; box-shadow: 1px 1px 2px rgba(0,0,0,.25); }
+.tstack.b1 .b1-tab.b1-bug { background: var(--type-bug); }
+.tstack.b1 .b1-tab.b1-story { background: var(--type-story); }
+.tstack.b1 .b1-tab.b1-epic { background: var(--type-epic); }
+.tstack.b1 .b1-tab.b1-plus { background: var(--line); color: var(--ink); width: 18px; }
+:root[data-theme="dark"] .tstack.b1 .b1-tab { color: #111; }
+[data-motion="on"] .tstack.b1 .b1-tab { transition: width .15s ease; }
+.tstack.b1 .b1-tab:hover { width: 19px; }

@@ -38,3 +38,9 @@
 .qa-res-pass.on { background: var(--ok); color: var(--on-accent); }
 .qa-res-fail.on { background: var(--bad); color: var(--on-accent); }
 .qa-quiet { background: transparent; border: 0; color: var(--dim); text-decoration: underline; cursor: pointer; }
+
+/* Stack these: the ticked bugs onto a task board (qa.js drawStackBar) */
+.qa-tick { margin: 0; }
+.qa-stackbar { position: sticky; bottom: 12px; display: flex; flex-wrap: wrap; align-items: center; gap: 8px; margin-top: 10px; padding: 8px 12px;
+  border-radius: 10px; background: var(--panel); border: 1px solid var(--accent-qa); box-shadow: 0 6px 20px rgba(0,0,0,.18); }
+.qa-stackbar[hidden] { display: none; }

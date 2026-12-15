@@ -1,0 +1,190 @@
+/* The mock-up board's bar and notes (not part of any look), then what every look shares: a picked card,
+   the drop states, the bar of picked cards, the demo's pointer, the stack panel, the Ticket preview, QA's
+   bugs and the feature page. A look's own file draws only the stack's token (.tstack.<look>). */
+
+body { --ag-acc2: color-mix(in srgb, var(--accent) 50%, #a07bff); --ag-acc3: color-mix(in srgb, var(--accent) 45%, #36d6c3); }
+#chrome { position: relative; z-index: 2; }
+main { position: relative; z-index: 1; }
+.sk-face { display: grid; place-items: center; height: 100%; font: 11px var(--mono); color: var(--accent); }
+
+/* ---------------------------------------------------------------- the board's bar */
+.sb { position: relative; z-index: 70; flex: none; display: flex; flex-wrap: wrap; gap: 6px 14px; align-items: center; padding: 6px 14px;
+  background: #101216; color: #d8dde3; font-size: 12.5px; border-bottom: 1px solid #2a2e35; }
+.sb b { color: #fff; font-size: 13px; margin-right: 4px; }
+.sb label { display: inline-flex; gap: 5px; align-items: center; }
+.sb label[hidden] { display: none; }
+.sb select, .sb button { font-size: 12.5px; background: #1c1f25; color: #e6e6e6; border: 1px solid #3a3f48; border-radius: 6px; padding: 3px 8px;
+  cursor: pointer; box-shadow: none; }
+.sb select { max-width: 230px; }
+.sb button.on { background: #7d5bbd; border-color: #7d5bbd; color: #fff; }
+.sb .seg { display: inline-flex; align-items: center; }
+.sb .seg button { border-radius: 0; margin-left: -1px; }
+.sb .seg button:first-of-type { border-radius: 6px 0 0 6px; }
+.sb .seg button:last-child { border-radius: 0 6px 6px 0; }
+.sb #looks button:nth-of-type(3) { border-radius: 0 6px 6px 0; }
+.sb #looks button:nth-of-type(4) { border-radius: 6px 0 0 6px; }
+.sb .seg-label { color: #8b939d; margin: 0 6px 0 8px; font-size: 11px; text-transform: uppercase; letter-spacing: .08em; }
+.sb .seg-label:first-child { margin-left: 0; }
+.sb .nm { opacity: .75; }
+.sb .grow { flex: 1; }
+
+/* ---------------------------------------------------------------- the notes */
+.notes { position: fixed; top: 46px; right: 14px; bottom: 14px; width: min(540px, 44vw); overflow: auto; z-index: 80; background: var(--glass-solid);
+  color: var(--ink); border: 1px solid var(--line); border-radius: 12px; padding: 18px 22px; box-shadow: 0 18px 50px rgba(0,0,0,.35); }
+.notes[hidden] { display: none; }
+.notes h3 { margin: 14px 0 4px; font-size: 16px; }
+.notes h3:first-of-type { margin-top: 0; }
+.notes h4 { margin: 12px 0 2px; font-size: 13px; color: var(--accent); }
+.notes p, .notes li { margin: 4px 0; font-size: 13px; }
+.notes .x { position: sticky; top: 0; float: right; }
+
+/* ---------------------------------------------------------------- the board page */
+.sk-board-page { flex: 1; min-height: 0; }
+.sk-board-page .tboard { padding-bottom: 80px; }
+.tcards { padding: 4px 6px; overflow-x: hidden; }
+#sk-new-stack { display: inline-flex; align-items: center; gap: 2px; }
+#sk-new-stack.sk-on { border-color: var(--accent); color: var(--accent); }
+.sk-jnote { font-size: 11px; }
+
+/* a card or a stack picked for a stack: a tick in the corner and the accent round it */
+.tcard, .tstack { position: relative; }
+.tcards > .tstack { contain: inline-size; }
+.sk-tick { display: none; position: absolute; top: -6px; left: -6px; z-index: 3; width: 18px; height: 18px; border-radius: 50%;
+  background: var(--accent); color: var(--on-accent); font-size: 11px; font-weight: 700; place-items: center; line-height: 1; }
+.sk-picked > .sk-tick { display: grid; }
+.tcard.sk-picked, .tstack.sk-picked { outline: 2px solid var(--accent); outline-offset: 1px; }
+.sk-picking .tcard[data-drag]:not([data-in]), .sk-picking .tstack { cursor: copy; }
+.sk-picking .tcard[data-drag]:not([data-in]):hover, .sk-picking .tstack:hover { outline: 2px dashed var(--accent); outline-offset: 1px; }
+.tlabel.sk-from { background: color-mix(in srgb, var(--accent-qa) 18%, transparent); color: var(--accent-qa); }
+
+/* dragging: the card left behind, and what it would do where it is */
+.sk-dragging { opacity: .35; }
+.sk-ghost { box-shadow: 0 14px 34px rgba(0,0,0,.35); }
+.sk-ghost.sk-glide { transition: transform .85s cubic-bezier(.3, .7, .2, 1); }
+.sk-hint { position: absolute; left: 50%; top: 100%; margin-top: 8px; transform: translateX(-50%); white-space: nowrap; padding: 3px 10px;
+  border-radius: 99px; background: var(--accent); color: var(--on-accent); font-size: 12px; font-weight: 600; }
+.sk-hint[hidden], .sk-hint:empty { display: none; }
+.sk-drop-stack { outline: 2px dashed var(--accent) !important; outline-offset: 3px; }
+.sk-drop-stack::after { content: "Drop to stack"; position: absolute; inset: 0; display: grid; place-items: center; border-radius: inherit;
+  background: color-mix(in srgb, var(--accent) 22%, transparent); color: var(--ink); font-weight: 700; font-size: 13px; z-index: 4; }
+.sk-drop-add { outline: 2px solid var(--accent) !important; outline-offset: 3px; }
+.sk-drop-add::after { content: "+ Add to the stack"; position: absolute; inset: 0; display: grid; place-items: center; border-radius: inherit;
+  background: color-mix(in srgb, var(--accent) 22%, transparent); color: var(--ink); font-weight: 700; font-size: 13px; z-index: 4; }
+.sk-drop-no { outline: 2px dashed var(--bad) !important; outline-offset: 3px; }
+.sk-drop-col { background: var(--accent-soft); border-radius: 6px; }
+
+/* a stack just made or added to */
+.sk-fresh { animation: sk-arrive .6s cubic-bezier(.2, .8, .2, 1.2); }
+@keyframes sk-arrive { from { transform: scale(.92) translateY(6px); opacity: .2; } to { transform: none; opacity: 1; } }
+[data-motion="off"] .sk-fresh { animation: none; }
+
+/* ---------------------------------------------------------------- the stack's face (shared parts) */
+.sk-top-r { display: inline-flex; flex: none; align-items: center; gap: 6px; }
+.tstack .tcard-top .jkey, .sk-toggle { white-space: nowrap; }
+.sk-count { font-size: 11px; color: var(--dim); white-space: nowrap; }
+.sk-title { font-weight: 650; }
+.sk-meta { display: flex; flex-wrap: wrap; align-items: center; gap: 4px 8px; }
+.sk-mix { display: inline-flex; gap: 6px; }
+.sk-mixn { display: inline-flex; align-items: center; gap: 1px; font-size: 11.5px; color: var(--dim); }
+.sk-mixn .ttype svg { width: 13px; height: 13px; }
+.sk-kind { font-size: 10.5px; padding: 0 7px; }
+.ttype-stack { color: var(--accent); }
+
+/* ---------------------------------------------------------------- the bar of picked cards */
+.sk-selbar { position: fixed; z-index: 45; left: 50%; bottom: 18px; transform: translateX(-50%); display: flex; align-items: center; gap: 10px;
+  padding: 8px 12px 8px 16px; border-radius: 14px; border: 1px solid color-mix(in srgb, var(--accent) 45%, var(--glass-line2));
+  background: var(--glass-fill), var(--glass-solid); box-shadow: inset 0 1px 0 var(--glass-hi), 0 22px 48px -18px rgba(0,0,0,.6); white-space: nowrap; }
+.sk-selbar[hidden] { display: none; }
+.sk-selbar button { display: inline-flex; align-items: center; gap: 4px; }
+[data-motion="on"] .sk-selbar:not([hidden]) { animation: sk-up .25s ease-out; }
+@keyframes sk-up { from { transform: translate(-50%, 14px); opacity: 0; } }
+.sk-menu { min-width: 230px; }
+.sk-menu .sk-hr { border: 0; border-top: 1px solid var(--line); margin: 3px 4px; }
+.sk-has-sub { display: flex; }
+.sk-arrow { margin-left: auto; padding-left: 12px; }
+#toasts { top: 56px; }
+.sk-toast { animation: none; }
+[data-motion="on"] .sk-toast { animation: toast-in .25s ease-out; }
+
+/* ---------------------------------------------------------------- making a stack: the guide, the demo's pointer */
+.sk-guide { margin: 0 16px 8px; padding: 10px 14px; border-radius: 14px; border: 1px solid var(--glass-line);
+  background: var(--glass-fill), var(--glass-tint); box-shadow: inset 0 1px 0 var(--glass-hi); }
+.sk-guide-head { display: flex; align-items: center; gap: 12px; }
+.sk-guide-head .spacer { flex: 1; }
+.sk-ways { display: grid; grid-template-columns: repeat(3, 1fr); gap: 10px; margin-top: 8px; }
+.sk-way { display: flex; gap: 10px; padding: 8px 10px; border-radius: 10px; border: 1px solid var(--glass-line2); background: var(--glass-soft);
+  transition: border-color .2s, background .2s; }
+.sk-way.sk-on { border-color: var(--accent); background: var(--accent-soft); }
+.sk-way p { margin: 2px 0 6px; }
+.sk-way-n { flex: none; width: 24px; height: 24px; border-radius: 50%; display: grid; place-items: center; background: var(--accent); color: var(--on-accent); font-weight: 700; }
+.sk-pointer { position: fixed; left: 0; top: 0; z-index: 90; width: 22px; height: 22px; margin: -4px 0 0 -4px; pointer-events: none;
+  border-radius: 50% 50% 50% 0; background: #fff; border: 2px solid #111; box-shadow: 0 4px 12px rgba(0,0,0,.4); rotate: -20deg; transform: translate(50vw, 60vh); }
+.sk-pointer.sk-glide { transition: transform .8s cubic-bezier(.3, .7, .2, 1); }
+.sk-pointer.sk-tap { scale: .8; box-shadow: 0 0 0 8px color-mix(in srgb, var(--accent) 40%, transparent); }
+
+/* ---------------------------------------------------------------- the stack panel */
+.sk-panel { width: min(680px, calc(100vw - 24px)); }
+.sk-panel .jticket-head .ttype svg { width: 20px; height: 20px; }
+.sk-members { display: flex; flex-direction: column; gap: 4px; margin: 4px 0 6px; }
+.sk-mrow { display: flex; align-items: center; gap: 8px; padding: 6px 8px; border: 1px solid var(--line); border-radius: 8px; background: var(--glass-soft); }
+.sk-mrow-n { width: 14px; text-align: right; font-size: 11px; }
+.sk-mrow-t { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: 13px; }
+.sk-handle { cursor: grab; color: var(--dim); letter-spacing: -2px; user-select: none; touch-action: none; padding: 0 2px; }
+.sk-mrow.sk-lift { border-color: var(--accent); box-shadow: 0 6px 18px rgba(0,0,0,.25); background: var(--accent-soft); }
+.sk-x { padding: 0 7px; line-height: 1.3; }
+.sk-kv { display: flex; align-items: center; gap: 8px; margin: 4px 0; }
+.sk-kv > .dim:first-child { width: 88px; flex: none; }
+.sk-kv .spacer { flex: 1; }
+.sk-will { margin: 8px 0; padding-left: 18px; }
+.sk-will li { margin: 2px 0; }
+.sk-bugnote { color: var(--bad); }
+.sk-bugnote .ttype svg { width: 13px; height: 13px; vertical-align: -2px; }
+.sk-ticket { border-top: 1px solid var(--line); padding-top: 8px; }
+.sk-ticket summary { cursor: pointer; }
+
+/* the Ticket document, as markdown reads */
+.sk-doc { font-size: 13px; line-height: 1.5; }
+.sk-doc h1 { font-size: 18px; margin: 10px 0 6px; }
+.sk-doc h2 { font-size: 14px; margin: 14px 0 4px; padding-top: 6px; border-top: 1px solid var(--glass-line); }
+.sk-doc ul, .sk-doc ol { margin: 4px 0; padding-left: 20px; }
+.sk-doc p { margin: 4px 0; }
+
+/* ---------------------------------------------------------------- QA's bugs */
+.sk-qa { max-width: 1400px; padding: 10px 24px 90px; }
+.sk-qa-grid { display: grid; grid-template-columns: 1fr auto; gap: 20px; align-items: start; }
+.qa-table tr.sk-qpick td { background: var(--accent-soft); }
+.qa-table td:first-child, .qa-table th:first-child { width: 26px; }
+.sk-instack { display: inline-flex; align-items: center; gap: 2px; }
+.sk-instack .ttype svg { width: 13px; height: 13px; }
+.sk-result { width: 320px; display: flex; flex-direction: column; gap: 8px; padding: 14px; margin-top: 52px; }
+.sk-result-tok { padding: 6px 4px; }
+[data-motion="on"] .sk-result { animation: sk-arrive .45s ease-out; }
+
+/* ---------------------------------------------------------------- the feature page */
+.sk-feature { flex: 1; min-height: 0; display: grid; grid-template-columns: 190px minmax(0, 1fr) minmax(340px, 34%); gap: 18px; padding: 0 18px 0 0; overflow: hidden; }
+.sk-frail { display: flex; flex-direction: column; gap: 2px; padding: 14px 8px; border-right: 1px solid var(--glass-line); overflow: auto; }
+.sk-frail .fnav-item { display: block; padding: 5px 10px; color: var(--ink); text-decoration: none; font-size: 13px; }
+.sk-frail-docs { margin: 14px 10px 4px; text-transform: uppercase; letter-spacing: .06em; font-size: 10.5px; }
+.sk-fmain { overflow: auto; padding: 18px 0 30px; display: flex; flex-direction: column; gap: 14px; }
+.sk-eyebrow { text-transform: uppercase; letter-spacing: .08em; font-size: 10.5px; }
+.sk-fid { margin: 2px 0 0; font: 700 clamp(30px, 3vw, 46px)/1.04 "Segoe UI Variable Display", "Segoe UI", system-ui, sans-serif; letter-spacing: -.03em;
+  background: linear-gradient(175deg, var(--glass-ink) 35%, color-mix(in srgb, var(--glass-ink) 55%, var(--accent))); -webkit-background-clip: text; background-clip: text; color: transparent; }
+.sk-ftitle { font-size: 18px; color: var(--glass-dim); margin-bottom: 8px; }
+.sk-fchips { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; }
+.sk-stackchip { display: inline-flex; align-items: center; gap: 2px; font-weight: 600; }
+.sk-stackchip .ttype { color: inherit; }
+.sk-fcards, .sk-fsecs, .sk-fdoc { padding: 14px 16px; }
+.sk-fsec-head { display: flex; flex-wrap: wrap; align-items: baseline; gap: 10px; margin-bottom: 8px; }
+.sk-fcards-row { display: grid; grid-template-columns: repeat(auto-fill, minmax(220px, 1fr)); gap: 8px; }
+.sk-fcard { display: flex; align-items: center; gap: 6px; padding: 7px 10px; border-radius: 10px; border: 1px solid var(--glass-line2); background: var(--glass-soft);
+  color: var(--ink); text-decoration: none; min-width: 0; }
+.sk-fcard:hover { border-color: var(--accent); }
+.sk-fcard-t { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: 13px; }
+.sk-fsec { display: flex; align-items: center; gap: 10px; padding: 7px 4px; border-bottom: 1px solid var(--glass-line); }
+.sk-fsec:last-child { border-bottom: 0; }
+.sk-fsec .spacer { flex: 1; }
+.sk-fsec-m { width: 18px; text-align: center; color: var(--dim); }
+.sk-fsec.sk-done .sk-fsec-m { color: var(--ok); }
+.sk-fsec.sk-now { font-weight: 600; }
+.sk-fsec.sk-now .sk-fsec-m { color: var(--accent); }
+.sk-fdoc { margin: 18px 0; overflow: auto; }

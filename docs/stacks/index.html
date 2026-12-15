@@ -1,0 +1,90 @@
+<!doctype html>
+<html lang="en" data-theme="dark" data-shade="dark">
+<head>
+<meta charset="utf-8">
+<title>Tatty: task stacks (mock-up board, round one)</title>
+<!--
+  A mock-up board: six ways a Stack (several tasks or bugs put together, to start one feature) could look
+  on Tatty's task boards, and the pages around it: making one, its panel, the Jira board, QA's bugs, and the
+  feature it starts. It loads the app's own stylesheets by relative path, so the board, the cards, the panel
+  and the glass are the real ones; a look adds only its stack CSS. The data is made up (data.js), and what
+  you do on the page changes it until Reset. Open it straight from the folder: no server, no build step.
+  Nothing uses a style attribute, as the app's CSP refuses them.
+-->
+<link rel="stylesheet" href="../../plugins/tatty/app/web/theme.css">
+<link rel="stylesheet" href="../../plugins/tatty/app/web/style.css">
+<link rel="stylesheet" href="../../plugins/tatty/app/web/glass.css">
+<link rel="stylesheet" href="../../plugins/tatty/app/web/stories.css">
+<link rel="stylesheet" href="../../plugins/tatty/app/web/taskboard.css">
+<link rel="stylesheet" href="../../plugins/tatty/app/web/tasks.css">
+<link rel="stylesheet" href="../../plugins/tatty/app/web/qa.css">
+<link rel="stylesheet" href="../../plugins/tatty/app/web/split.css">
+<link rel="stylesheet" href="../../plugins/tatty/app/web/overview.css">
+<link rel="stylesheet" href="board.css">
+<link rel="stylesheet" href="c-s1.css">
+<link rel="stylesheet" href="c-s2.css">
+<link rel="stylesheet" href="c-s3.css">
+<link rel="stylesheet" href="c-b1.css">
+<link rel="stylesheet" href="c-b2.css">
+<link rel="stylesheet" href="c-b3.css">
+</head>
+<body data-mode="production">
+<div class="sb" id="sb">
+  <b>Task stacks</b>
+  <span class="seg" id="looks" aria-label="Look"></span>
+  <span class="seg" id="pages" aria-label="Page"></span>
+  <label id="stackpick" hidden>Stack <select aria-label="Which stack's panel"></select></label>
+  <span class="grow"></span>
+  <span class="seg" id="shade" aria-label="Light or dark"><button type="button" data-v="light">Light</button><button type="button" data-v="dark">Dark</button></span>
+  <label><input type="checkbox" id="motion"> Motion</label>
+  <button type="button" id="reset" title="Undo everything you did on the boards">Reset</button>
+  <button type="button" id="notesbtn">Notes</button>
+</div>
+
+<!-- The glass's backdrop, as the app's index.html has it -->
+<div class="ag-mesh app-mesh" aria-hidden="true">
+  <div class="ag-ml a"><i class="ag-bl ag-bl1"></i><i class="ag-bl ag-bl2"></i></div>
+  <div class="ag-ml b"><i class="ag-bl ag-bl3"></i></div>
+  <div class="ag-grid"></div>
+</div>
+<div id="chrome">
+  <a id="tatty-face" href="#" aria-label="Tatty"><span class="sk-face">[◉_◉]</span></a>
+  <header>
+    <span class="chip now">Starfall</span>
+    <nav class="pnav" id="appnav">
+      <a href="#" data-page="hub">Projects</a>
+      <a href="#" data-page="mode">Home</a>
+      <a href="#" data-page="home">Features</a>
+      <a href="#" data-page="mrs">Merge requests</a>
+      <a href="#" data-page="jira">Jira</a>
+      <a href="#" data-page="tasks">Tasks</a>
+      <a href="#" data-page="qa">QA</a>
+      <a href="#" data-page="toolbox">Toolbox</a>
+    </nav>
+    <div class="where dim">C:/work/starfall</div>
+    <div class="badges"><span class="badge ok">connected</span><span class="gear">⚙</span><span class="badge">2 sessions</span></div>
+  </header>
+</div>
+<div id="toasts" role="region" aria-label="What happened" aria-live="polite"></div>
+<main>
+  <section class="page on" id="sk-page"></section>
+</main>
+
+<aside class="notes" id="notes" hidden>
+  <button type="button" class="x" id="notesx" aria-label="Close the notes">×</button>
+  <div id="notesbody"></div>
+</aside>
+
+<script src="data.js"></script>
+<script src="shared.js"></script>
+<script src="pages.js"></script>
+<script src="board.js"></script>
+<script src="c-s1.js"></script>
+<script src="c-s2.js"></script>
+<script src="c-s3.js"></script>
+<script src="c-b1.js"></script>
+<script src="c-b2.js"></script>
+<script src="c-b3.js"></script>
+<script>Board.start();</script>
+</body>
+</html>

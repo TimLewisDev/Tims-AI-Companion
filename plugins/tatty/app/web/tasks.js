@@ -139,10 +139,12 @@ const { renderTasks, renderTaskBoard } = (() => {
       cardBody: x => [
         el("div", { class: "tcard-top" }, el("span", { class: "ttype-id" }, taskTypeIcon(x.type), el("span", { class: "jkey" }, x.id)), x.priority ? chip(x.priority, prioClass(x.priority)) : ""),
         el("div", { class: "tsum" }, x.title),
-        x.labels.length ? el("div", { class: "tlabels" }, x.labels.map(l => el("span", { class: "tlabel" }, l))) : ""],
+        x.labels.length || x.qa ? el("div", { class: "tlabels" }, x.labels.map(l => el("span", { class: "tlabel" }, l)),
+          x.qa ? el("span", { class: "tlabel tqa", title: `Raised in QA mode as ${x.qa}` }, "QA " + x.qa) : "") : ""],
       cardFoot: x => x.problems.length ? el("div", { class: "small st missing" }, x.problems[0]) : "",
       open: id => { location.hash = tasksHref(t.name, st().view, id); },
       move: (id, to, before) => send("/api/tasks/move", { name: t.name, id, to, before }),
+      stackOp: (op, body) => send("/api/tasks/stack", { name: t.name, op, ...body }),
       ops: { add: true, rename: true, move: true, remove: true },
       colOp: body => send("/api/tasks/columns", { name: t.name, ...body }),
       foot: c => quickAdd(c.id),
@@ -438,8 +440,46 @@ const { renderTasks, renderTaskBoard } = (() => {
       return;
     }
     if (!t) return;
-    t.open = { id: d.id, d, write: !d.description, ai: newAi() };
-    drawPanel();
+    t.open = { id: d.id, d, write: !d.description, ai: newAi(), stack: d.type === "Stack" };
+    if (t.open.stack) drawStackPanel(); else drawPanel();
+  }
+
+  // ----------------------------------------------------------- a stack's panel
+  // Its title and the note of what ties its cards together (saved as any task's are), then what
+  // taskboard.js shows of a stack: its cards in order, adding and taking out, the Ticket, Unstack and Start.
+  function drawStackPanel() {
+    const o = t.open, d = o.d;
+    removePanel();
+    const f = o.f = {
+      title: el("input", { id: "task-title", value: d.title, "aria-label": "The stack's title", placeholder: "What the stack is, as one feature" }),
+      desc: el("textarea", { id: "task-desc", rows: "4", "aria-label": "Description",
+        placeholder: "What ties these cards together, and what done looks like for them all. Markdown." }),
+    };
+    f.desc.value = d.description || "";
+    o.msg = el("div", { class: "small", id: "task-msg" });
+    o.banner = el("div", { class: "tbanner", hidden: true, id: "task-banner" });
+    const place = placeOf(d.status);
+    const head = el("div", { class: "jticket-head" },
+      el("span", { class: "ttype-id" }, taskTypeIcon("Stack"), el("span", { class: "jkey" }, d.id)), chip("Stack", "now"),
+      chip(place === "unsorted" ? d.status : listName(place), place === "completed" || place === data().done ? "done" : place === "backlog" ? "todo" : "now"),
+      el("span", { class: "spacer" }),
+      el("button", { type: "button", class: "right", title: "Close (Esc)", "aria-label": "Close", onclick: () => closePanel() }, "×"));
+    const st = { ...d, cards: d.cards || [], kind: d.kind };
+    const panel = el("aside", { class: "tpanel tstack-p", role: "dialog", "aria-label": `Stack ${d.id}: ${d.title}`, tabindex: "-1" },
+      head, o.banner,
+      el("label", { class: "tfield" }, el("span", { class: "dim small" }, "Title"), f.title),
+      el("label", { class: "tfield" }, el("span", { class: "dim small" }, "Description"), f.desc),
+      el("div", { class: "start-actions tactions" },
+        el("button", { type: "button", class: "primary", id: "task-save", title: "Ctrl+Enter", onclick: save }, "Save"),
+        el("button", { type: "button", id: "task-cancel", onclick: () => closePanel() }, "Close")),
+      o.msg,
+      t.tb.stackSection({ st, ticket: () => api(`/api/tasks/ticket?name=${enc(t.name)}&id=${enc(d.id)}`), start: startSection(d),
+        unstacked: () => closePanel(true) }));
+    panel.addEventListener("keydown", e => {
+      if ((e.ctrlKey || e.metaKey) && e.key === "Enter") { e.preventDefault(); save(); }
+    });
+    t.tb.showPanel(panel);
+    panel.focus();
   }
 
   // ----------------------------------------------------------- write it for me
@@ -514,6 +554,7 @@ const { renderTasks, renderTaskBoard } = (() => {
     if (!o || !o.f) return false;
     if (o.raw) return o.rawBox.value.replace(/\r/g, "") !== o.d.text;
     const f = o.f, d = o.d;
+    if (o.stack) return f.title.value.trim() !== d.title || f.desc.value.trim() !== (d.description || "").trim();
     return f.title.value.trim() !== d.title || f.type.value !== taskTypeName(d.type) || f.priority.value !== d.priority || labelsText(f.labels.value) !== d.labels.join(", ")
       || f.desc.value.trim() !== (d.description || "").trim() || f.status.value !== o.place;
   }
@@ -607,7 +648,11 @@ const { renderTasks, renderTaskBoard } = (() => {
     };
     o.drawAi();
 
-    const facts = isNew ? [] : [["Created", d.created], ["Done", d.done], ...d.extra, ["File", d.file]].filter(x => x[1]);
+    const facts = isNew ? [] : [["Created", d.created], ["Done", d.done], ["Raised in QA", d.qa], ...d.extra, ["File", d.file]].filter(x => x[1]);
+    if (d.inStack) { // a card in a stack moves with it
+      f.status.disabled = true;
+      f.status.title = `It moves with its stack, ${d.inStack.id}`;
+    }
     const typeIcon = el("span", { class: "ttype-pick" }, taskTypeIcon(d.type), f.type);
     f.type.addEventListener("change", () => typeIcon.firstChild.replaceWith(taskTypeIcon(f.type.value)));
     const form = el("div", { class: "tform" },
@@ -647,7 +692,7 @@ const { renderTasks, renderTaskBoard } = (() => {
       el("span", { class: "spacer" }),
       el("button", { type: "button", class: "right", title: "Close (Esc)", "aria-label": "Close", onclick: () => closePanel() }, "×"));
     const panel = el("aside", { class: "tpanel", role: "dialog", "aria-label": isNew ? "New task" : `${d.id}: ${d.title}`, tabindex: "-1" },
-      head, o.banner, body, actions, o.msg, isNew || o.raw ? "" : startSection(d));
+      head, o.banner, body, actions, o.msg, isNew || o.raw ? "" : d.inStack ? inStackSection(d) : startSection(d));
     panel.addEventListener("keydown", e => {
       if ((e.ctrlKey || e.metaKey) && e.key === "Enter") { e.preventDefault(); save(); }
     });
@@ -680,6 +725,20 @@ const { renderTasks, renderTaskBoard } = (() => {
       return;
     }
     const body = { name: t.name, id: o.id, rev: o.d.rev };
+    if (o.stack) {
+      if (f.title.value.trim() !== o.d.title) body.title = f.title.value;
+      if (f.desc.value.trim() !== (o.d.description || "").trim()) body.description = f.desc.value;
+      if (Object.keys(body).length === 3) { o.msg.textContent = "Nothing has changed."; return; }
+      try {
+        await send("/api/tasks/save", body);
+        o.d = await api(`/api/tasks/task?name=${enc(t.name)}&id=${enc(o.id)}`); // (with its cards)
+        drawStackPanel();
+        t.open.msg.className = "small ok";
+        t.open.msg.textContent = "Saved.";
+        refresh();
+      } catch (e) { o.msg.className = "small st missing"; o.msg.textContent = String(e.message || e); }
+      return;
+    }
     if (o.raw) body.text = o.rawBox.value;
     else {
       if (f.title.value.trim() !== o.d.title) body.title = f.title.value;
@@ -730,8 +789,17 @@ const { renderTasks, renderTaskBoard } = (() => {
   async function panelChanged() {
     const o = t.open;
     let now;
-    try { now = await api(`/api/tasks/task?name=${enc(t.name)}&id=${enc(o.id)}`); } catch { return; }
-    if (!t || t.open !== o || now.rev === o.d.rev) return;
+    try { now = await api(`/api/tasks/task?name=${enc(t.name)}&id=${enc(o.id)}`); } catch {
+      if (t && t.open === o && o.stack) closePanel(true); // (unstacked)
+      return;
+    }
+    if (!t || t.open !== o) return;
+    const same = (a, b) => JSON.stringify(a || null) === JSON.stringify(b || null);
+    if (o.stack || now.inStack || o.d.inStack) { // a stack's cards (or a card's stack) change without its own file changing
+      if (now.rev === o.d.rev && same(now.cards, o.d.cards) && same(now.inStack, o.d.inStack) && now.feature === o.d.feature) return;
+      if (!dirty()) { o.d = now; if (o.stack) drawStackPanel(); else drawPanel(); return; }
+    }
+    if (now.rev === o.d.rev) return;
     if (!dirty()) { o.d = now; drawPanel(); return; }
     banner("This task just changed on disk. ",
       el("button", { type: "button", onclick: () => { o.d = now; drawPanel(); } }, "Reload"), " ",
@@ -741,15 +809,30 @@ const { renderTasks, renderTaskBoard } = (() => {
   // Start workflow, as on a Jira ticket: the feature's name and project, then the
   // server makes the folder, writes the task in as its Ticket, starts the
   // session and moves the task to the board's start column (taskboard.js draws it).
+  // A card in a stack is started with its stack: here is the way to it, and out of it.
+  function inStackSection(d) {
+    const s = d.inStack;
+    return el("div", { class: "start-panel", id: "task-in-stack" },
+      el("div", { class: "start-title" }, `In the stack ${s.id}`),
+      el("div", { class: "small" }, s.title),
+      el("div", { class: "small dim" }, s.locked || "It moves with its stack, and becomes part of one feature when the stack is started."),
+      el("div", { class: "start-actions" },
+        el("a", { href: tasksHref(t.name, st().view, s.id) }, `Open ${s.id} →`), " ",
+        el("button", { type: "button", id: "task-take-out", disabled: !!s.locked, title: s.locked || "Back on the board on its own, just after the stack",
+          onclick: async () => { if (await t.tb.stackRun("remove", { stack: s.id, id: d.id })) panelChanged(); } }, "Take it out")));
+  }
+
   function startSection(d) {
     const start = columnOf(data().options.startColumn);
+    const stack = d.type === "Stack", n = (d.cards || []).length;
     return t.tb.startSection({
       id: d.id,
+      noun: stack ? "stack" : "",
       started: d.feature || (data().started || {})[d.id],
       name: d.id, // the feature is named by the task's ID; its title is the feature's subheading
       project: data().options.project || "",
       workdir: data().options.workdir || "",
-      moves: start ? `${d.id} moves to ${start.name}.` : "",
+      moves: !start ? "" : stack ? `${d.id} and its ${n} card${n === 1 ? "" : "s"} move to ${start.name}, and stay together until the workflow is cancelled.${d.kind === "bug" ? " Every card is a bug, so the feature suggests Debug first." : ""}` : `${d.id} moves to ${start.name}.`,
       send: fields => send("/api/tasks/start", { name: t.name, ...fields }),
       close: closePanel,
       after: () => refresh(),

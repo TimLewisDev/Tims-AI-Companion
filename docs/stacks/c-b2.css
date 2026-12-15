@@ -1,0 +1,28 @@
+/* B2 Swimlanes: rows of lanes across the columns, a sticky head row, loose cards in the last lane. */
+.b2-wrap { flex: 1; min-height: 0; overflow: auto; padding: 4px 16px 90px; }
+.b2-grid { display: grid; grid-template-columns: repeat(var(--cols), 250px); gap: 0 10px; align-content: start; }
+.b2-colhead { position: sticky; top: 0; z-index: 5; padding: 6px 8px; border-radius: 8px 8px 0 0; background: var(--glass-solid); border-bottom: 1px solid var(--line); }
+.b2-colhead h3 { margin: 2px 0; font-size: 12px; text-transform: uppercase; letter-spacing: .04em; color: var(--dim); }
+.b2-lanehead { grid-column: 1 / -1; margin-top: 12px; }
+.b2-loosehead { padding: 6px 10px; border-top: 1px dashed var(--line); margin-top: 18px; }
+.tstack.b2-head { display: flex; align-items: center; gap: 10px; padding: 6px 12px; border-radius: 10px; cursor: grab;
+  border: 1px solid color-mix(in srgb, var(--accent) 45%, var(--line)); background: linear-gradient(90deg, var(--accent-soft), transparent 60%), var(--panel); }
+.tstack.b2-head:hover { border-color: var(--accent); }
+.tstack.b2-head[data-kind="bug"] { border-color: color-mix(in srgb, var(--type-bug) 55%, var(--line));
+  background: linear-gradient(90deg, color-mix(in srgb, var(--type-bug) 14%, transparent), transparent 60%), var(--panel); }
+.tstack.b2-head[data-started] { border-left: 4px solid var(--accent); }
+.b2-head .spacer { flex: 1; }
+.b2-head .sk-meta { flex-wrap: nowrap; }
+.b2-head .jstarted { white-space: nowrap; }
+.b2-id .ttype-id .jkey { font-size: 12.5px; color: var(--ink); font-weight: 600; }
+.b2-name { font-weight: 650; white-space: nowrap; }
+.b2-chev { padding: 0 6px; font-size: 11px; }
+.b2-head.b2-solo { flex-wrap: wrap; max-width: 300px; }
+.b2-head.b2-solo .b2-where, .b2-head.b2-solo .b2-chev { display: none; }
+.b2-cell { display: flex; flex-direction: column; gap: 6px; min-height: 44px; padding: 6px; margin-top: 4px; border-radius: 8px; border: 1px dashed transparent; }
+.b2-cell.b2-here { background: var(--bg); border: 1px solid var(--line); }
+.b2-cell.b2-loose { background: var(--bg); border: 1px solid var(--line); min-height: 80px; }
+.b2-empty { margin: auto; opacity: 0; }
+.tdrag-on .b2-cell:not(.b2-here):not(.b2-loose) { border-color: var(--line); }
+.tdrag-on .b2-empty { opacity: .8; }
+.b2-cell.sk-drop-col { border-color: var(--accent); }

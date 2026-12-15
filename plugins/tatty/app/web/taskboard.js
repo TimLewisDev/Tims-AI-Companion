@@ -29,9 +29,15 @@
 //   reload()        (async) after new data, before the body is drawn
 //   drawView(view)  the body for a view other than the board
 //   afterRefresh(), onFilter(), escape(), newItem(), isOpen()
+//   stackOp(op, body)   stacks (a promise; it throws to refuse): op make { ids }, add
+//                   { stack, ids, before }, remove { stack, id, to, before }, reorder
+//                   { stack, id, before }, unstack { stack }. Without it the board has
+//                   no stacking. A stack is an item with cards: [card, ...] (and kind,
+//                   "bug" when every card is a bug); stackLabel(x) is what its card
+//                   calls it (its id by default); stackNoun, "card" or "ticket".
 // Returns { s, frame, filterField, drawBody, drawBoard, card, wireCards, moveTask,
 //   refresh, refreshSoon, say, stripSay, showPanel, removePanel, startSection,
-//   workflowSection, wfWords, wfLine, destroy }; s is the state (data, view, filter, ...).
+//   workflowSection, wfWords, wfLine, stackSection, stackRun, destroy }; s is the state (data, view, filter, ...).
 // Uses app.js's el, api and tell, and features.js's chip, copyable, featureHref,
 // pickFolder, cancelWorkflow, cancelWorkflowText, sessionStatus, sessionInfo,
 // sessionEvents and SECTION_LABELS; models.js's modelPicker.
@@ -39,21 +45,40 @@
 
 const TB_MODE_SHORT = { starting: "opening", thinking: "working", tool: "working", ask: "waiting for you", waiting: "waiting on a command", idle: "idle", lost: "not heard from", ended: "ended" };
 const TB_WORKFLOW_EVENTS = new Set(["session", "milestone", "ask", "answered"]);
+const TB_STACK_ROWS = 4; // the cards a stack shows before "+N more"
 
 function makeTaskBoard(o) {
   const ops = o.ops || {};
   const railKey = "tt-" + o.id + "-rail";
+  const foldKey = "tt-" + o.id + "-folded";
   // localStorage can be refused; the backlog rail is then shown each time.
   const storedRail = () => { try { return localStorage.getItem(railKey) !== "off"; } catch { return true; } };
   const storeRail = on => { try { localStorage.setItem(railKey, on ? "on" : "off"); } catch { /* not remembered */ } };
+  const storedFolds = () => { try { const v = JSON.parse(localStorage.getItem(foldKey) || "[]"); return new Set(Array.isArray(v) ? v.filter(x => typeof x === "string") : []); } catch { return new Set(); } };
+  const storeFolds = () => { try { localStorage.setItem(foldKey, JSON.stringify([...s.folded].slice(-200))); } catch { /* not remembered */ } };
   const s = { data: null, view: "board", filter: "", drag: null, pending: false, note: "", bad: false, noteExtra: "", menu: null,
-    moved: null, refocusAdd: null, rail: storedRail(), body: null, board: null, strip: null, live: null, filterBox: null, wfFill: null };
+    moved: null, refocusAdd: null, rail: storedRail(), body: null, board: null, strip: null, live: null, filterBox: null, wfFill: null,
+    picked: new Set(), folded: storedFolds(), allRows: new Set(), pickBar: null };
   let panelNodes = [];
   let refreshTimer = null;
   let gone = false;
 
   const columnOf = id => s.data.columns.find(c => c.id === id);
   const listName = id => id === "backlog" ? "Backlog" : id === "completed" ? "Completed" : (columnOf(id) || { name: id }).name;
+
+  // ----------------------------------------------------------- stacks: what the board has
+  const isStack = x => !!(x && Array.isArray(x.cards));
+  const cardNoun = o.stackNoun || "card";
+  const plural = (n, word) => `${n} ${word}${n === 1 ? "" : "s"}`;
+  // Every item the board has drawn (a stack, or a card on its own): the columns, the backlog beside them, Not on a column.
+  const itemsNow = () => { const d = s.data || {}; return [...(d.backlog ? d.backlog.items : []), ...(d.unsorted || []), ...(d.columns || []).flatMap(c => c.tasks)]; };
+  const itemOf = id => itemsNow().find(x => x.id === id);
+  const startedOf = x => x ? (x.feature || ((s.data || {}).started || {})[x.id] || "") : "";
+  const stackLabel = x => o.stackLabel ? o.stackLabel(x) : x.id;
+  const lockedWhy = st => st && startedOf(st) ? `${stackLabel(st)} has started: its feature plans from the ${cardNoun}s it had. Cancel its workflow to change them.` : "";
+  const ownWhy = x => x && !isStack(x) && startedOf(x) ? `${x.id} has a workflow of its own: a ${cardNoun} goes into a stack before it is started.` : "";
+  const openStacks = except => itemsNow().filter(x => isStack(x) && !startedOf(x) && x.id !== except);
+  const stacking = () => !!o.stackOp && s.view === "board";
 
   // ----------------------------------------------------------- the frame
 
@@ -108,15 +133,85 @@ function makeTaskBoard(o) {
         title: s.rail ? "Hide the backlog beside the board" : "Show the backlog beside the board, to drag tasks from",
         onclick: () => { s.rail = !s.rail; storeRail(s.rail); drawBody(); } }, s.rail ? "‹ Hide backlog" : "Backlog ›"));
     }
-    tools.push(el("span", { class: "dim small" }, "Drag a card to move it, or focus it and use Alt+arrows. Enter opens it."));
+    tools.push(el("span", { class: "dim small" }, "Drag a card to move it, or focus it and use Alt+arrows. Enter opens it.",
+      o.stackOp ? ` Drop one on another to stack them; Ctrl+click picks several.` : ""));
     for (const h of d.hidden || []) {
       tools.push(el("button", { type: "button", class: "thidden", "data-col": h.id, title: `Show the ${h.name} column again`,
         onclick: () => colOp({ op: "show", id: h.id }) }, `Show ${h.name} (${h.count})`));
     }
     s.board = el("div", { class: "tboard", id: o.id + "-board" }, cols);
-    s.body.replaceChildren(el("div", { class: "tboard-tools" }, tools), s.board);
+    s.pickBar = el("div", { class: "tpickbar", id: o.id + "-picked", role: "toolbar", "aria-label": `Picked ${cardNoun}s`, hidden: true });
+    s.body.replaceChildren(el("div", { class: "tboard-tools" }, tools), s.board, s.pickBar);
     wireCards(s.board, true);
     applyFilter();
+    drawPicks();
+  }
+
+  // ----------------------------------------------------------- picking (Ctrl/Shift+click), then Stack them
+  function togglePick(id) {
+    if (s.picked.has(id)) s.picked.delete(id); else s.picked.add(id);
+    drawPicks();
+  }
+
+  function clearPicks() { s.picked.clear(); drawPicks(); }
+
+  // The marks on the picked cards and the bar under the board: Stack them (the first picked is where the
+  // stack goes), or add them to a stack.
+  function drawPicks() {
+    if (!s.pickBar) return;
+    for (const id of [...s.picked]) if (!itemOf(id)) s.picked.delete(id);
+    for (const n of s.board ? s.board.querySelectorAll(".tcard[data-id]") : []) {
+      n.classList.toggle("tpicked", s.picked.has(n.dataset.id));
+      n.setAttribute("aria-selected", String(s.picked.has(n.dataset.id)));
+    }
+    const ids = [...s.picked];
+    s.pickBar.hidden = !ids.length || !stacking();
+    if (s.pickBar.hidden) { s.pickBar.replaceChildren(); return; }
+    const items = ids.map(itemOf);
+    const stacks = items.filter(isStack), loose = items.filter(x => !isStack(x));
+    const one = stacks.length === 1 && loose.length ? stacks[0] : null;
+    const go = el("button", { type: "button", class: "primary", id: o.id + "-stack-them", disabled: ids.length < 2,
+      title: one ? `Put the picked ${cardNoun}s in ${stackLabel(one)}` : `One stack of every picked ${cardNoun}, where ${ids[0]} is` },
+      one ? `Add ${loose.length} to ${stackLabel(one)}` : "Stack them");
+    go.addEventListener("click", async () => {
+      go.disabled = true;
+      const r = one ? await stackRun("add", { stack: one.id, ids: loose.map(x => x.id) }) : await stackRun("make", { ids });
+      if (r) clearPicks();
+    });
+    const open = openStacks().filter(x => !s.picked.has(x.id));
+    const into = open.length ? el("select", { id: o.id + "-pick-into", "aria-label": "Add the picked to a stack" },
+      el("option", { value: "" }, "Add to a stack…"), open.map(x => el("option", { value: x.id }, `${stackLabel(x)} · ${x.title}`))) : "";
+    if (into) into.addEventListener("change", async () => {
+      if (!into.value) return;
+      const r = await stackRun("add", { stack: into.value, ids });
+      if (r) clearPicks();
+    });
+    s.pickBar.replaceChildren(el("strong", {}, `${ids.length} picked`), go, into,
+      el("button", { type: "button", onclick: clearPicks }, "Clear"),
+      el("span", { class: "dim small" }, "Ctrl+click or Shift+click picks more · Esc clears"));
+  }
+
+  // A change to the stacks, then the board read again; what happened in the strip. Returns the answer, or null.
+  async function stackRun(op, body) {
+    let r = null;
+    const was = body.stack ? itemOf(body.stack) : null;
+    try { r = await o.stackOp(op, body); } catch (e) { stripSay(String(e.message || e), true); await refresh(); return null; }
+    await refresh();
+    const st = itemOf((r && r.stack) || body.stack || "");
+    const label = st ? stackLabel(st) : was ? stackLabel(was) : (body.stack || "");
+    const n = (body.ids || []).length;
+    const gone = r && r.dropped && r.dropped.length ? ` ${r.dropped.join(", ")} had no ${cardNoun}s left, so ${r.dropped.length === 1 ? "it was" : "they were"} put away.` : "";
+    if (op === "make" && st) stripSay(`Stacked ${plural(st.cards.length, cardNoun)} into ${label}. Open it to name it, or drop more on it.${gone}`);
+    else if (op === "add") stripSay(`${n === 1 ? body.ids[0] : plural(n, cardNoun)} added to ${label}.${gone}`);
+    else if (op === "remove") stripSay(`${body.id} taken out of ${label}.${gone}`);
+    else if (op === "unstack") stripSay(`${label} unstacked: its ${cardNoun}s are loose again, where it was.`);
+    else if (op === "reorder") say(`${body.id} moved in ${label}`);
+    return r || {};
+  }
+
+  async function unstack(st) {
+    if (!confirm(`Unstack ${stackLabel(st)}? Its ${plural(st.cards.length, cardNoun)} go back on the board on their own, where it is.`)) return null;
+    return stackRun("unstack", { stack: st.id });
   }
 
   function column(c) {
@@ -154,8 +249,9 @@ function makeTaskBoard(o) {
   }
 
   function card(x) {
+    if (isStack(x)) return stackCard(x);
     const started = x.feature || (s.data.started || {})[x.id];
-    const node = el("div", { class: "tcard" + (o.cardClass ? " " + (o.cardClass(x) || "") : ""), tabindex: "0", role: "listitem", "data-id": x.id,
+    const node = el("div", { class: "tcard" + (o.cardClass ? " " + (o.cardClass(x) || "") : "") + (s.picked.has(x.id) ? " tpicked" : ""), tabindex: "0", role: "listitem", "data-id": x.id,
       "aria-label": `${x.id}: ${x.title}` },
       ...o.cardBody(x),
       started ? el("div", { class: "small jstarted" }, wfLine(x.id) || "Feature: " + started) : "",
@@ -163,22 +259,99 @@ function makeTaskBoard(o) {
     return setContextMenu(node, () => cardMenu(x, node, started)); // split.js
   }
 
-  // Right-clicking a card: open it, go to its feature, copy its ID, move it to another list.
+  // How many of each type a stack holds, as icons with counts (the words in its tooltip).
+  function mixNode(cards) {
+    const n = new Map();
+    for (const c of cards) { const k = taskTypeName(c.type); n.set(k, (n.get(k) || 0) + 1); }
+    const words = [...n].map(([k, m]) => m === 1 ? `1 ${k.toLowerCase()}` : `${m} ${k === "Story" ? "stories" : k.toLowerCase() + "s"}`).join(", ");
+    return el("span", { class: "tstack-mix", title: words }, [...n].map(([k, m]) => el("span", { class: "tstack-mixn" }, taskTypeIcon(k), String(m))));
+  }
+
+  function kindChip(x) {
+    if (x.kind === "bug") return chip("Bug stack · Debug first", "bad");
+    return new Set(x.cards.map(c => taskTypeName(c.type))).size > 1 ? chip("Mixed", "todo") : "";
+  }
+
+  // A stack on the board, as a tray: its face (the stack's ID, its title, what it holds, its workflow) over a
+  // row for each of its cards, which can be folded away. The rows are the cards themselves: drag one out, or
+  // to another place in the stack; click one to open it.
+  function stackCard(x) {
+    const started = startedOf(x);
+    const n = x.cards.length, fold = s.folded.has(x.id), all = s.allRows.has(x.id);
+    const again = () => { const fresh = stackCard(x); node.replaceWith(fresh); drawPicks(); fresh.focus(); };
+    const toggle = el("button", { type: "button", class: "tstack-fold", "aria-expanded": String(!fold),
+      title: fold ? `Show its ${cardNoun}s` : "Fold it to its face", "aria-label": fold ? "Unfold" : "Fold",
+      onclick: e => { e.stopPropagation(); if (fold) s.folded.delete(x.id); else s.folded.add(x.id); storeFolds(); again(); } }, fold ? "▸" : "▾");
+    const rows = (all ? x.cards : x.cards.slice(0, TB_STACK_ROWS)).map(c => stackRow(x, c));
+    const more = !all && n > TB_STACK_ROWS ? el("button", { type: "button", class: "tstack-more",
+      onclick: e => { e.stopPropagation(); s.allRows.add(x.id); again(); } }, `+${n - TB_STACK_ROWS} more`) : "";
+    const qa = x.cards.filter(c => c.qa).length;
+    const node = el("div", { class: "tcard tstack" + (fold ? " tstack-folded" : "") + (s.picked.has(x.id) ? " tpicked" : ""),
+      tabindex: "0", role: "listitem", "data-id": x.id, "data-kind": x.kind || null, "data-started": started ? "1" : null,
+      "aria-label": `Stack ${stackLabel(x)}: ${x.title}, ${plural(n, cardNoun)}` },
+      el("div", { class: "tcard-top" },
+        el("span", { class: "ttype-id" }, taskTypeIcon("Stack"), el("span", { class: "jkey" }, stackLabel(x))),
+        el("span", { class: "tstack-top" }, toggle, el("span", { class: "dim small" }, plural(n, cardNoun)))),
+      el("div", { class: "tsum tstack-title" }, x.title),
+      n ? el("div", { class: "tstack-meta" }, mixNode(x.cards), kindChip(x),
+        qa ? el("span", { class: "dim small", title: "Raised as bugs in QA mode" }, `${qa} from QA`) : "", started ? chip("Started", "now") : "") : "",
+      started ? el("div", { class: "small jstarted" }, wfLine(x.id) || "Feature: " + started) : "",
+      fold ? "" : el("div", { class: "tstack-rows" }, rows.length ? rows : el("div", { class: "dim small tstack-empty" }, `No ${cardNoun}s in it yet: drop some on it.`), more));
+    return setContextMenu(node, () => cardMenu(x, node, started));
+  }
+
+  function stackRow(st, c) {
+    const row = el("div", { class: "tstack-row", tabindex: "0", "data-card": c.id, "data-stack": st.id, title: `${c.id}: ${c.title}`,
+      "aria-label": `${c.id}: ${c.title}, in ${stackLabel(st)}` },
+      taskTypeIcon(c.type), el("span", { class: "jkey" }, c.id), el("span", { class: "tstack-t" }, c.title),
+      c.qa ? el("span", { class: "tstack-qa", title: `Raised in QA as ${c.qa}` }, "QA") : "");
+    return setContextMenu(row, () => rowMenu(st, c));
+  }
+
+  // Right-clicking a card in a stack: open it or its stack, take it out, copy its ID.
+  function rowMenu(st, c) {
+    const why = lockedWhy(st);
+    return { label: `Ways to use this ${cardNoun}`, heading: c.id, items: [
+      { label: "Open", ok: true, title: `Open this ${o.noun}'s panel`, run: () => o.open(c.id) },
+      { label: `Open ${stackLabel(st)}`, ok: true, title: "Open its stack", run: () => o.open(st.id) },
+      ...(o.stackOp ? [{ label: `Take out of ${stackLabel(st)}`, ok: !why, why, title: "Back on the board on its own, just after the stack",
+        run: () => stackRun("remove", { stack: st.id, id: c.id }) }] : []),
+      { label: `Copy ${c.id}`, ok: true, title: `Copy the ${o.noun}'s ID`, run: () => navigator.clipboard.writeText(c.id) }] };
+  }
+
+  // Right-clicking a card: open it, go to its feature, copy its ID, move it to another list; and stacking:
+  // pick it, stack it with others, add it to a stack (or, on a stack: start it, unstack it).
   function cardMenu(x, node, started) {
     const list = node.parentElement && node.parentElement.dataset.list;
-    const items = [{ label: "Open", ok: true, title: `Open this ${o.noun}'s panel`, run: () => o.open(x.id) }];
+    const stack = isStack(x);
+    const name = stack ? stackLabel(x) : x.id;
+    const items = [{ label: "Open", ok: true, title: stack ? "Open the stack's panel" : `Open this ${o.noun}'s panel`, run: () => o.open(x.id) }];
     if (typeof started === "string" && started) items.push({ label: "Go to its feature", ok: true, title: started, run: () => { location.hash = featureHref(started); } });
-    items.push({ label: `Copy ${x.id}`, ok: true, title: `Copy the ${o.noun}'s ID`, run: () => navigator.clipboard.writeText(x.id) });
-    if (s.view === "board" && list) {
-      const lists = [...(s.data.backlog ? [["backlog", "Backlog"]] : []), ...s.data.columns.map(c => [c.id, c.name])];
-      for (const [id, name] of lists) {
-        const here = id === list;
-        const refused = !here && o.canDrop && !o.canDrop(x.id, id);
-        items.push({ label: `Move to ${name}`, ok: !here && !refused, why: here ? "It is already there" : `A ${o.noun} can't be moved there`,
-          title: `Move it to ${name}`, run: () => moveTask(x.id, id, null, true) });
+    if (stacking()) {
+      items.push({ label: s.picked.has(x.id) ? "Unpick" : "Pick (Ctrl+click)", ok: true, title: "Pick it, with others, to stack them", run: () => togglePick(x.id) });
+      if (stack) {
+        if (!started) items.push({ label: "Start workflow…", ok: x.cards.length > 0, why: `It has no ${cardNoun}s yet`, title: `One feature from all its ${cardNoun}s`, run: () => o.open(x.id) });
+        items.push({ label: "Unstack…", ok: !started, why: lockedWhy(x), title: `Every ${cardNoun} back on the board on its own`, run: () => unstack(x) });
+      } else {
+        const why = ownWhy(x);
+        items.push({ label: "New stack with…", ok: !why, why, title: "Picks it: Ctrl+click the others, then Stack them",
+          run: () => { s.picked.add(x.id); drawPicks(); stripSay(`${x.id} is picked. Ctrl+click the ${cardNoun}s that go with it, then press Stack them.`); } });
+        for (const st of openStacks().slice(0, 6)) {
+          items.push({ label: `Add to ${stackLabel(st)} · ${st.title}`, ok: !why, why, title: `Put ${x.id} in that stack`, run: () => stackRun("add", { stack: st.id, ids: [x.id] }) });
+        }
       }
     }
-    return { items, label: `Ways to use this ${o.noun}`, heading: x.id };
+    items.push({ label: `Copy ${name}`, ok: true, title: `Copy the ${stack ? "stack" : o.noun}'s ID`, run: () => navigator.clipboard.writeText(name) });
+    if (s.view === "board" && list) {
+      const lists = [...(s.data.backlog ? [["backlog", "Backlog"]] : []), ...s.data.columns.map(c => [c.id, c.name])];
+      for (const [id, lname] of lists) {
+        const here = id === list;
+        const refused = !here && o.canDrop && !o.canDrop(x.id, id);
+        items.push({ label: `Move to ${lname}`, ok: !here && !refused, why: here ? "It is already there" : `A ${o.noun} can't be moved there`,
+          title: stack ? `Move it, with all its ${cardNoun}s, to ${lname}` : `Move it to ${lname}`, run: () => moveTask(x.id, id, null, true) });
+      }
+    }
+    return { items, label: stack ? "Ways to use this stack" : `Ways to use this ${o.noun}`, heading: stack ? `${name} · stack of ${x.cards.length}` : x.id };
   }
 
   // ----------------------------------------------------------- columns
@@ -272,13 +445,19 @@ function makeTaskBoard(o) {
   // host (to which list, before which card). No HTML5 drag and drop: it can't
   // be styled, and it answers neither touch nor DevTools' mouse input.
 
+  // A stack's rows are cards too: one dragged out of its tray (member: the stack it is in) goes on the
+  // board on its own, or to another place in its stack. Dropped on the middle of another card, a card
+  // makes a stack with it; on a stack, it goes in (and a stack dropped on a stack merges into it).
   function wireCards(root, drags) {
     const down = e => {
       if (e.button !== 0 || s.drag) return;
-      const c = e.target.closest(".tcard");
+      const row = e.target.closest(".tstack-row");
+      const c = row || e.target.closest(".tcard");
       if (!c || e.target.closest("button, input, select, textarea, a")) return;
-      s.drag = { id: c.dataset.id, card: c, root, drags, x0: e.clientX, y0: e.clientY, moved: false,
-        from: c.parentElement.dataset.list, next: nextId(c) };
+      const list = c.closest(".tcards");
+      s.drag = { id: row ? row.dataset.card : c.dataset.id, card: c, row: !!row, member: row ? row.dataset.stack : "", root, drags,
+        x0: e.clientX, y0: e.clientY, moved: false, from: list ? list.dataset.list : "", next: row ? null : nextId(c),
+        pick: e.ctrlKey || e.metaKey || e.shiftKey };
       try { root.setPointerCapture(e.pointerId); } catch { /* a synthetic pointer: no capture needed */ }
     };
     const move = e => {
@@ -310,8 +489,11 @@ function makeTaskBoard(o) {
     d.ghost.removeAttribute("tabindex");
     d.ghost.setAttribute("aria-hidden", "true");
     d.ghost.style.width = r.width + "px";
+    d.hint = el("div", { class: "tdrop-hint", hidden: true });
+    d.ghost.append(d.hint);
     d.place = el("div", { class: "tplace", "aria-hidden": "true" });
-    d.place.style.height = r.height + "px";
+    d.place.style.height = (d.row ? 44 : r.height) + "px";
+    if (d.row) d.place.hidden = true; // (shown once it is over a list)
     d.card.after(d.place);
     d.card.classList.add("tdragging");
     document.body.append(d.ghost);
@@ -330,6 +512,8 @@ function makeTaskBoard(o) {
   function placeAt(x, y) {
     const d = s.drag;
     const under = document.elementFromPoint(x, y);
+    if (stacking() && dropOnCard(d, under, y)) return;
+    clearDrop(d);
     let list = under && under.closest(".tcards");
     if (!list) {
       const col = under && under.closest(".tcol");
@@ -344,6 +528,66 @@ function makeTaskBoard(o) {
     });
     if (before) { if (d.place.nextElementSibling !== before) list.insertBefore(d.place, before); }
     else if (list.lastElementChild !== d.place) list.append(d.place);
+    d.place.hidden = false;
+  }
+
+  // Over the middle of a card (anywhere inside a stack but its very edges), the drop stacks rather than
+  // places; over the rows of its own stack, a card dragged from it is reordered there. True when it is so.
+  function dropOnCard(d, under, y) {
+    const own = d.member && under && under.closest(".tstack");
+    if (own && own.dataset.id === d.member && d.root.contains(own)) {
+      const st = itemOf(d.member), box = own.querySelector(".tstack-rows");
+      if (!box) return false;
+      const before = [...box.querySelectorAll(".tstack-row:not(.tdragging)")].find(r => { const b = r.getBoundingClientRect(); return y < b.top + b.height / 2; });
+      setDrop(d, own, lockedWhy(st) ? "no" : "order", lockedWhy(st) || `Reorder in ${stackLabel(st)}`, { before: before ? before.dataset.card : null });
+      if (!d.rowPlace) d.rowPlace = el("div", { class: "tplace trow-place", "aria-hidden": "true" });
+      if (before) box.insertBefore(d.rowPlace, before); else box.querySelector(".tstack-more") ? box.insertBefore(d.rowPlace, box.querySelector(".tstack-more")) : box.append(d.rowPlace);
+      return true;
+    }
+    const tgt = under && under.closest(".tcard");
+    if (!tgt || tgt === d.card || !d.root.contains(tgt) || !tgt.dataset.id) return false;
+    const r = tgt.getBoundingClientRect(), stack = tgt.classList.contains("tstack");
+    const edge = stack ? Math.min(10, r.height / 4) : r.height * 0.28;
+    if (y < r.top + edge || y > r.bottom - edge) return false;
+    const tid = tgt.dataset.id, target = itemOf(tid), dragged = d.member ? null : itemOf(d.id);
+    if (!target) return false;
+    let kind, text, why = d.member ? lockedWhy(itemOf(d.member)) : "";
+    if (stack) {
+      why = why || lockedWhy(target) || (dragged && !isStack(dragged) ? ownWhy(dragged) : "") || (dragged && isStack(dragged) ? lockedWhy(dragged) : "");
+      kind = dragged && isStack(dragged) ? "merge" : "add";
+      text = dragged && isStack(dragged) ? `Merge into ${stackLabel(target)}` : `${d.member ? "Move" : "Add"} to ${stackLabel(target)}`;
+    } else if (dragged && isStack(dragged)) {
+      why = lockedWhy(dragged) || ownWhy(target);
+      kind = "take";
+      text = `Add ${tid} to ${stackLabel(dragged)}`;
+    } else {
+      why = why || ownWhy(target) || ownWhy(dragged);
+      kind = "make";
+      text = `Drop to stack with ${tid}`;
+    }
+    setDrop(d, tgt, why ? "no" : kind, why || text, { target: tid });
+    return true;
+  }
+
+  function setDrop(d, node, kind, text, more) {
+    if (d.target && d.target.node !== node) d.target.node.classList.remove("tdrop-on", "tdrop-no");
+    if (d.rowPlace && kind !== "order" && !(kind === "no" && more.before !== undefined)) { d.rowPlace.remove(); d.rowPlace = null; }
+    node.classList.toggle("tdrop-on", kind !== "no");
+    node.classList.toggle("tdrop-no", kind === "no");
+    d.target = { node, kind, text, ...more };
+    d.hint.textContent = text;
+    d.hint.hidden = false;
+    // (the slot keeps its room while a card is the target, so the cards under the pointer don't jump)
+    if (!d.place.hidden) d.place.classList.add("tplace-idle");
+  }
+
+  function clearDrop(d) {
+    if (!d || !d.hint) return;
+    if (d.target) d.target.node.classList.remove("tdrop-on", "tdrop-no");
+    if (d.rowPlace) { d.rowPlace.remove(); d.rowPlace = null; }
+    if (d.place.classList.contains("tplace-idle")) { d.place.classList.remove("tplace-idle"); d.place.hidden = true; }
+    d.target = null;
+    d.hint.hidden = true;
   }
 
   // Near an edge of a list or of the board while dragging, it scrolls.
@@ -379,16 +623,39 @@ function makeTaskBoard(o) {
     s.drag = null;
     if (d.raf) cancelAnimationFrame(d.raf);
     if (!d.moved) {
-      if (!cancel) o.open(d.id);
+      if (cancel) return;
+      if (d.pick && !d.row && stacking()) togglePick(d.id);
+      else o.open(d.id);
       return;
     }
     d.ghost.remove();
     document.body.classList.remove("tdrag-on");
     d.card.classList.remove("tdragging");
-    const list = d.place.parentElement;
+    const t = d.target;
+    clearDrop(d);
+    if (t && !cancel) {
+      d.place.remove();
+      if (t.kind === "no") { stripSay(t.text, true); if (s.pending) refresh(); return; }
+      const run = {
+        make: () => stackRun("make", { ids: [t.target, d.id] }),
+        add: () => stackRun("add", { stack: t.target, ids: [d.id] }),
+        merge: () => stackRun("add", { stack: t.target, ids: [d.id] }),
+        take: () => stackRun("add", { stack: d.id, ids: [t.target] }),
+        order: () => stackRun("reorder", { stack: d.member, id: d.id, before: t.before }),
+      }[t.kind];
+      await run();
+      return;
+    }
+    const list = d.place.hidden ? null : d.place.parentElement;
     if (cancel || !list) {
       d.place.remove();
       if (s.pending) refresh();
+      return;
+    }
+    if (d.member) { // out of its stack, onto the board where it was dropped
+      const before = nextId(d.place);
+      d.place.remove();
+      await stackRun("remove", { stack: d.member, id: d.id, to: list.dataset.list, before });
       return;
     }
     list.insertBefore(d.card, d.place);
@@ -412,6 +679,8 @@ function makeTaskBoard(o) {
   // A card in focus: Enter opens it; Alt+←/→ moves it a list along (from the
   // first column, Alt+← is the backlog); Alt+↑/↓ moves it up or down its list.
   function cardKeys(e) {
+    const row = e.target.classList && e.target.classList.contains("tstack-row") ? e.target : null;
+    if (row && (e.key === "Enter" || e.key === " ")) { e.preventDefault(); o.open(row.dataset.card); return; }
     const c = e.target.closest && e.target.closest(".tcard");
     if (!c || e.target !== c) return;
     if (e.key === "Enter" || e.key === " ") {
@@ -539,7 +808,7 @@ function makeTaskBoard(o) {
         c.cancelled(r);
       } }, "Cancel workflow");
       box.replaceChildren(
-        el("div", { class: "start-title" }, `A feature was made from this ${o.noun}`),
+        el("div", { class: "start-title" }, `A feature was made from this ${c.noun || o.noun}`),
         words ? el("div", { id: o.item + "-workflow-state" }, chip(words[0], "route"), " ", chip(words[1], "now"), " ",
           sess ? el("a", { href: "#workflows/" + encodeURIComponent(sess.tag), onclick: () => c.close(true), title: sess.name }, words[2])
             : el("span", { class: "dim" }, words[2]))
@@ -558,7 +827,7 @@ function makeTaskBoard(o) {
   // the page goes to the feature. c: { id, label, name, project, workdir,
   // started, send(fields), close(force), moves, cancelled(answer) }.
   function startSection(c) {
-    if (c.started) return workflowSection({ id: c.id, feature: c.started, close: c.close, cancelled: c.cancelled, stays: c.stays });
+    if (c.started) return workflowSection({ id: c.id, feature: c.started, close: c.close, cancelled: c.cancelled, stays: c.stays, noun: c.noun });
     const name = el("input", { id: o.item + "-feature", value: c.name, "aria-label": "Feature name" });
     let project = c.project || "";
     let workdir = c.workdir || "";
@@ -648,7 +917,7 @@ function makeTaskBoard(o) {
     loadPool();
     proposeBranch();
     return el("div", { class: "start-panel" },
-      el("div", { class: "start-title" }, `Start a workflow from this ${o.noun}`),
+      el("div", { class: "start-title" }, `Start a workflow from this ${c.noun || o.noun}`),
       el("label", { class: "jname" }, el("span", { class: "dim small" }, "Feature folder"), name),
       el("div", { class: "small dim" }, "A task number or Jira key here (ELE-4234) names the feature and its branch."),
       el("label", { class: "jname" }, el("span", { class: "dim small" }, "Branch name"), branchBox),
@@ -657,7 +926,7 @@ function makeTaskBoard(o) {
       el("div", { class: "own-worktree small" }, el("label", {}, own, " Own worktree (a branch in a free slot of the worktree pool, so other workflows can run at the same time)"), slotRow),
       el("div", { class: "small dim" }, "Only the worktree pool makes worktrees (create one on the Worktrees page). Ticked for you when the project has a pool; unticked, the branch is made in the checkout as it is."),
       picker.node,
-      el("div", { class: "small dim" }, `Writes the ${o.noun} into the feature's folder as its Ticket and opens the feature's page, where you start the sections you want. `,
+      el("div", { class: "small dim" }, `Writes the ${c.noun || o.noun} into the feature's folder as its Ticket and opens the feature's page, where you start the sections you want. `,
         "When it works in another folder, code, git and checks are for that folder only", c.moves ? `. ${c.moves}` : "."),
       el("div", { class: "start-actions" }, go),
       result);
@@ -679,6 +948,7 @@ function makeTaskBoard(o) {
       if (s.drag && s.drag.moved) { e.preventDefault(); endDrag(true); }
       else if (s.menu) closeMenu();
       else if (panelNodes.length && o.escape) o.escape();
+      else if (s.picked.size) clearPicks();
       return;
     }
     const typing = e.target.closest && e.target.closest("input, textarea, select, [contenteditable]");
@@ -703,7 +973,55 @@ function makeTaskBoard(o) {
     closeMenu();
   }
 
+  // ----------------------------------------------------------- a stack's panel
+  // What a host's panel shows of a stack (c: { st, ticket(): a promise of { text }, start: its Start
+  // section }): what it holds, its cards in their order (↑ ↓ to move one, × to take one out, a click to
+  // open one), a card to add, the Ticket Start writes, Unstack, and the Start section.
+  function stackSection(c) {
+    const st = c.st, why = lockedWhy(st);
+    const n = st.cards.length;
+    const rows = st.cards.map((x, i) => el("li", { class: "tstack-prow", "data-card": x.id },
+      taskTypeIcon(x.type),
+      el("button", { type: "button", class: "linkish jkey", title: `Open ${x.id}`, onclick: () => o.open(x.id) }, x.id),
+      el("span", { class: "tstack-t" }, x.title),
+      x.qa ? el("span", { class: "tstack-qa", title: `Raised in QA as ${x.qa}` }, "QA " + x.qa) : "",
+      el("span", { class: "tstack-pacts" },
+        el("button", { type: "button", title: "Earlier in the stack", "aria-label": `Move ${x.id} up`, disabled: !!why || i === 0,
+          onclick: () => stackRun("reorder", { stack: st.id, id: x.id, before: st.cards[i - 1].id }) }, "↑"),
+        el("button", { type: "button", title: "Later in the stack", "aria-label": `Move ${x.id} down`, disabled: !!why || i === n - 1,
+          onclick: () => stackRun("reorder", { stack: st.id, id: x.id, before: i + 2 < n ? st.cards[i + 2].id : null }) }, "↓"),
+        el("button", { type: "button", title: why || "Take it out: back on the board on its own", "aria-label": `Take ${x.id} out`, disabled: !!why,
+          onclick: () => stackRun("remove", { stack: st.id, id: x.id }) }, "×"))));
+    const loose = itemsNow().filter(x => !isStack(x) && !startedOf(x));
+    const pick = el("select", { id: o.item + "-stack-add", "aria-label": `A ${cardNoun} to add`, disabled: !!why || !loose.length },
+      el("option", { value: "" }, loose.length ? `Add a ${cardNoun}…` : `No ${cardNoun}s on the board to add`),
+      loose.map(x => el("option", { value: x.id }, `${x.id} · ${x.title}`)));
+    pick.addEventListener("change", () => { if (pick.value) stackRun("add", { stack: st.id, ids: [pick.value] }); });
+    const preview = el("div", { class: "tstack-ticket", id: o.item + "-stack-ticket" });
+    const more = el("details", { class: "tstack-preview" }, el("summary", {}, "The Ticket Start writes"), preview);
+    more.addEventListener("toggle", async () => {
+      if (!more.open || preview.childElementCount) return;
+      preview.replaceChildren(el("span", { class: "dim small" }, "Reading…"));
+      try {
+        const r = await c.ticket();
+        preview.replaceChildren(...(r.missing && r.missing.length ? [el("p", { class: "small st missing" }, `Not loaded yet, so not in it: ${r.missing.join(", ")}.`)] : []), mdNode(r.text));
+      } catch (e) { preview.replaceChildren(el("span", { class: "small st missing" }, String(e.message || e))); }
+    });
+    return el("div", { class: "tstack-panel" },
+      el("div", { class: "tstack-meta" }, n ? mixNode(st.cards) : "", n ? kindChip(st) : "", el("span", { class: "dim small" }, plural(n, cardNoun))),
+      st.kind === "bug" ? el("p", { class: "small dim" }, `Every ${cardNoun} is a bug, so the feature suggests Debug first, for all of them together.`) : "",
+      why ? el("p", { class: "small dim", id: o.item + "-stack-locked" }, why) : "",
+      el("h4", {}, "In work order"),
+      n ? el("ol", { class: "tstack-plist", id: o.item + "-stack-cards" }, rows) : el("p", { class: "dim small" }, `No ${cardNoun}s yet: drop some on it on the board, or add one here.`),
+      el("div", { class: "row small" }, pick),
+      more,
+      el("div", { class: "start-actions" },
+        el("button", { type: "button", id: o.item + "-unstack", class: "tdanger", disabled: !!why, title: why || `Every ${cardNoun} back on the board on its own`,
+          onclick: async () => { if (await unstack(st) && c.unstacked) c.unstacked(); } }, "Unstack…")),
+      n ? c.start : "");
+  }
+
   return { s, frame, filterField, applyFilter, drawBody, drawBoard, card, wireCards, moveTask, refresh, refreshSoon, say, stripSay, drawStrip,
-    showPanel, removePanel, startSection, workflowSection, wfWords, wfLine, columnOf, listName, destroy,
-    isGone: () => gone, hasPanel: () => panelNodes.length > 0 };
+    showPanel, removePanel, startSection, workflowSection, wfWords, wfLine, columnOf, listName, destroy, stackSection, stackRun, itemOf, isStack,
+    stackLabel, startedOf, isGone: () => gone, hasPanel: () => panelNodes.length > 0 };
 }

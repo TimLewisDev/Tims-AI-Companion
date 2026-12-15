@@ -156,6 +156,19 @@ function startFromOverview(key) {
   if (b && !b.disabled) b.click();
 }
 
+// A feature started from a stack: "Stack of N" and a chip for each of its cards, in work order, each a link back
+// to its card (a Tasks board's) or its ticket in Jira.
+function stackLine(f) {
+  const cards = (f.task && f.task.cards) || f.tickets || [];
+  if (!cards.length) return "";
+  const link = c => f.task ? tasksHref(f.task.board, "board", c.id) : "#jira";
+  const bugs = cards.every(c => /bug/i.test(c.type || ""));
+  return el("div", { class: "ag-stackline", id: "feature-stack" },
+    el("span", { class: "ag-tag ag-stack", title: f.task ? `Started from the stack ${f.task.id} on the ${f.task.board} board` : "Started from a stack of Jira tickets" },
+      taskTypeIcon("Stack"), ` ${bugs ? "Bug stack" : "Stack"} of ${cards.length}`),
+    cards.map(c => el("a", { class: "ag-tag ag-stack-card", href: link(c), title: c.title }, taskTypeIcon(c.type), " ", c.id)));
+}
+
 function overview(f) {
   const sessions = (f.sessions || []).map(s => sessionInfo.get(s.tag) || s);
   const going = sessions.filter(s => LIVE.has(s.status));
@@ -232,8 +245,9 @@ function overview(f) {
       el("h2", { class: "ag-h1" }, f.title || f.name),
       el("div", { class: "ag-srcline" },
         ticket ? docRow(f, ticket, { chip: true }) : "",
-        f.ticket ? el("span", { class: "ag-tag", title: "The Jira ticket it was started from" }, f.ticket) : "",
+        f.ticket && !(f.tickets || []).length ? el("span", { class: "ag-tag", title: "The Jira ticket it was started from" }, f.ticket) : "",
         f.project ? el("span", { class: "ag-when", title: f.project }, f.project) : ""),
+      stackLine(f),
       pills.length ? el("div", { class: "ag-pills", role: "toolbar", "aria-label": "Drawers" }, pills) : ""),
     progressCard(f));
 

@@ -22,6 +22,11 @@ const jiraMoving = new Map(); // key -> {to, before}: a drop whose move Jira is 
 
 const jiraBusy = job => !!jiraNow && (jiraNow.busy || []).includes(job);
 const jiraIssue = key => (jiraNow && jiraNow.issues || []).find(i => i.key === key);
+// A stack of tickets (Tatty's own, S1, S2, ...: Jira has no such thing) shows in its first ticket's column.
+const jiraIsStack = id => /^S\d+$/.test(id || "");
+const jiraStackItem = id => { for (const c of (jiraNow && jiraNow.columns) || []) for (const x of c.tasks) if (x.id === id) return x; return null; };
+const jiraStackOf = key => { for (const c of (jiraNow && jiraNow.columns) || []) for (const x of c.tasks) if (x.cards && x.cards.some(t => t.key === key)) return x; return null; };
+const jiraStackLabel = x => x.cards.length > 1 ? `${x.key} +${x.cards.length - 1}` : x.key || x.id;
 // A status's column id, as the server makes it (jira_status_key).
 const jiraStatusKey = s => String(s || "").toLowerCase().split(/\s+/).filter(Boolean).join(" ");
 // The folder name the server gives a ticket's feature when none is typed: the key (the summary is its subheading).
@@ -63,11 +68,20 @@ function jiraOptions(box) {
       el("div", { class: "tsum" }, x.title),
       el("div", { class: "jmeta dim small" }, [x.priority, x.parent && x.parent.summary].filter(Boolean).join(" · "))],
     cardClass: x => jiraBusy("move:" + x.id) ? "tmoving" : "",
-    open: key => openTicket(key),
+    open: key => jiraIsStack(key) ? openStack(key) : openTicket(key),
     // A drop in the same status only places the card; in another, Jira moves the ticket (a transition, which
     // takes a few seconds): it stays where it was dropped meanwhile and goes back if Jira won't.
     move: jiraDrop,
-    canDrop: id => !jiraBusy("move:" + id),
+    canDrop: id => jiraIsStack(id) ? !(jiraStackItem(id) || { cards: [] }).cards.some(t => jiraBusy("move:" + t.key)) : !jiraBusy("move:" + id),
+    // Stacks: Tatty's own record (nothing is asked of Jira), except that a ticket dragged out of one onto
+    // another column is moved there in Jira, as any card is.
+    stackOp: async (op, body) => {
+      jiraNow = await api("/api/jira/stack", { op, ...body });
+      if (op === "remove" && body.to) await jiraDrop(body.id, body.to, body.before || null);
+      return jiraNow;
+    },
+    stackLabel: jiraStackLabel,
+    stackNoun: "ticket",
     ops: { move: true, hide: true },
     colOp: async body => {
       const from = jiraNow.columns.findIndex(c => c.id === body.id);
@@ -80,7 +94,7 @@ function jiraOptions(box) {
     // (the open ticket is drawn again from what was read, unless a field in its panel is being typed in)
     afterRefresh: () => {
       const typing = document.activeElement && document.activeElement.closest && document.activeElement.closest(".tpanel input, .tpanel textarea, .tpanel select");
-      if (jiraOpen && !typing) showTicket(jiraOpen);
+      if (jiraOpen && !typing) showOpen();
       tickSince();
     },
     escape: closeTicket,
@@ -105,6 +119,11 @@ function jiraData() {
 }
 
 async function jiraDrop(key, to, before) {
+  if (jiraIsStack(key)) { // every ticket of it to that status (each one not there yet is a move in Jira)
+    jiraNow = await api("/api/jira/stack-move", { stack: key, to, before: before && !jiraIsStack(before) ? before : (jiraStackItem(before) || {}).key || null });
+    return;
+  }
+  if (jiraIsStack(before)) before = (jiraStackItem(before) || {}).key || null; // (a stack is placed by its first ticket)
   const from = jiraNow.columns.find(c => c.tasks.some(x => x.id === key));
   jiraNow = await api("/api/jira/reorder", { key, to, before });
   if (!from || from.id === to) return;
@@ -133,7 +152,7 @@ function drawJira() {
   jiraTb.s.data = jiraData();
   drawJiraHead();
   jiraTb.drawBody();
-  if (jiraOpen) showTicket(jiraOpen);
+  if (jiraOpen) showOpen();
   tickSince();
 }
 
@@ -186,6 +205,73 @@ function closeTicket() {
   if (jiraTb) jiraTb.removePanel();
 }
 
+// The open panel drawn again: a ticket's, or a stack's.
+function showOpen() {
+  if (jiraIsStack(jiraOpen)) showStack(jiraOpen); else showTicket(jiraOpen);
+}
+
+function openStack(id) {
+  jiraOpen = id;
+  showStack(id);
+}
+
+// A stack's panel: its title (Tatty's own), what taskboard.js shows of a stack (its tickets in order, adding,
+// taking out, the Ticket, Unstack) and Start, once every ticket is loaded (the Ticket is written from them all).
+function showStack(id) {
+  const st = jiraStackItem(id);
+  if (jiraTb) jiraTb.removePanel();
+  if (!st || !jiraBox || !jiraBox.classList.contains("on")) { jiraOpen = ""; return; }
+  const missing = st.cards.filter(t => !(jiraNow.cached || []).includes(t.key));
+  const loading = missing.filter(k => jiraBusy("issue:" + k.key));
+  const title = el("input", { id: "jira-stack-title", value: st.title, "aria-label": "The stack's title" });
+  const said = el("span", { class: "small" });
+  const rename = el("button", { type: "button", id: "jira-stack-rename", onclick: async () => {
+    try { jiraNow = await api("/api/jira/stack", { op: "rename", stack: id, title: title.value }); said.className = "small ok"; said.textContent = "Saved."; redrawJira(); }
+    catch (e) { said.className = "small st missing"; said.textContent = String(e.message || e); }
+  } }, "Save");
+  const load = missing.length ? el("div", { class: "jload" },
+    el("p", { class: loading.length ? "jprogress" : "" }, loading.length ? [spinnerMark("sp-mark"), " ", `Asking Claude to read ${loading.length} ticket${loading.length === 1 ? "" : "s"} from Jira…`] :
+      `${missing.length} of its ${st.cards.length} tickets ${missing.length === 1 ? "isn't" : "aren't"} loaded yet (${missing.map(t => t.key).join(", ")}). Start writes the feature's Ticket from them all.`),
+    el("button", { type: "button", id: "jira-stack-load", disabled: loading.length === missing.length, onclick: async () => {
+      for (const t of missing) if (!jiraBusy("issue:" + t.key)) { try { jiraNow = await api("/api/jira/issue", { key: t.key }); } catch (e) { if (e.status !== 409) { alert(String(e.message || e)); break; } } }
+      showStack(id);
+    } }, `Load ${missing.length === 1 ? "it" : "them"}`),
+    el("p", { class: "dim small" }, "Each load reads a whole ticket through Claude, which spends a few thousand tokens. Tatty keeps them afterwards.")) : "";
+  const start = missing.length && !st.feature ? "" : jiraTb.startSection({
+    id, noun: "stack", started: st.feature, name: st.key,
+    project: jiraNow.project || "", workdir: jiraNow.workdir || "", stays: true,
+    moves: `Each of its tickets still in a To Do status moves to In Progress in Jira (a headless run each).${st.kind === "bug" ? " Every ticket is a bug, so the feature suggests Debug first." : ""}`,
+    send: fields => api("/api/jira/start", { stack: id, ...fields }),
+    close: () => closeTicket(),
+    cancelled: r => jiraTb.stripSay(`Workflow cancelled. The stack stays, and its tickets stay where they are in Jira. ${r.folder === "removed"
+      ? "The empty feature folder was moved to features/.deleted." : r.folder === "archived" ? "The feature stays in Archived." : "The feature folder was kept."}`),
+  });
+  const panel = el("aside", { class: "tpanel tstack-p", role: "dialog", "aria-label": `Stack ${jiraStackLabel(st)}: ${st.title}`, tabindex: "-1" },
+    el("div", { class: "jticket-head" },
+      el("span", { class: "ttype-id" }, taskTypeIcon("Stack"), el("strong", {}, jiraStackLabel(st))), chip("Stack", "now"),
+      el("span", { class: "dim small" }, "Kept in Tatty: Jira isn't changed by stacking"),
+      el("button", { type: "button", class: "right", title: "Close (Esc)", "aria-label": "Close", onclick: closeTicket }, "×")),
+    el("label", { class: "tfield" }, el("span", { class: "dim small" }, "Title"), title),
+    el("div", { class: "start-actions" }, rename, said),
+    load,
+    jiraTb.stackSection({ st, ticket: () => api("/api/jira/stack-ticket?stack=" + encodeURIComponent(id)), start, unstacked: closeTicket }));
+  jiraTb.showPanel(panel);
+  tickSince();
+}
+
+// A ticket in a stack is started with its stack: the way to it, and out of it.
+function inStackNote(i, st) {
+  const why = st.feature ? `That stack has started (${st.feature}): its feature plans from the tickets it had.` : "";
+  return el("div", { class: "start-panel", id: "jira-in-stack" },
+    el("div", { class: "start-title" }, `In the stack ${jiraStackLabel(st)}`),
+    el("div", { class: "small" }, st.title),
+    el("div", { class: "small dim" }, why || "It becomes part of one feature when the stack is started."),
+    el("div", { class: "start-actions" },
+      el("button", { type: "button", onclick: () => openStack(st.id) }, "Open the stack"), " ",
+      el("button", { type: "button", id: "jira-take-out", disabled: !!why, title: why || "Back on the board on its own",
+        onclick: () => jiraTb.stackRun("remove", { stack: st.id, id: i.key }) }, "Take it out")));
+}
+
 // Move to: the statuses Jira offers this ticket (as of when it was loaded), one click each. When a workflow's
 // request is opened the ticket goes to In Review by itself; QA Ready and Done are for the person to choose.
 function moveRow(i, d) {
@@ -232,7 +318,7 @@ function showTicket(key) {
         el("p", { class: loading ? "jprogress" : "" }, loading ? [spinnerMark("sp-mark"), " ", "Asking Claude to read the ticket from Jira… ", jiraSince("issue:" + key), ". It usually takes about 20 s."] : "Not loaded yet."),
         el("p", { class: "dim small" }, "Loading reads the whole ticket through Claude, which spends a few thousand tokens. Tatty keeps it afterwards."),
         load),
-    loaded ? startSection(i) : "");
+    loaded ? (jiraStackOf(i.key) ? inStackNote(i, jiraStackOf(i.key)) : startSection(i)) : "");
   jiraTb.showPanel(panel);
   tickSince();
 }
@@ -269,7 +355,7 @@ async function refreshJira() {
 
 async function loadTicket(key) {
   try { jiraNow = await api("/api/jira/issue", { key }); } catch (e) { if (e.status !== 409) alert(String(e.message || e)); }
-  showTicket(key);
+  showOpen();
 }
 
 async function moveTicket(key, to) {
@@ -278,7 +364,7 @@ async function moveTicket(key, to) {
     jiraMoving.set(key, { to: jiraStatusKey(to), before: null });
   } catch (e) { if (e.status !== 409) alert(String(e.message || e)); }
   redrawJira();
-  if (jiraOpen) showTicket(jiraOpen);
+  if (jiraOpen) showOpen();
 }
 
 // How a job went: the board and the ticket are read again (that costs nothing).

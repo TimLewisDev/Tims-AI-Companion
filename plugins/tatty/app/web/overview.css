@@ -340,3 +340,10 @@
   .ag-split { grid-template-columns: 1fr; }
   .ag-list { position: static; }
 }
+
+/* a feature started from a stack: "Stack of N" and its cards (overview.js stackLine) */
+.ag-stackline { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; margin-top: 6px; }
+.ag-stack, .ag-stack-card { display: inline-flex; align-items: center; gap: 3px; text-decoration: none; }
+.ag-stack { color: var(--accent); border-color: color-mix(in srgb, var(--accent) 40%, transparent); }
+.ag-stack .ttype svg, .ag-stack-card .ttype svg { width: 13px; height: 13px; }
+a.ag-stack-card:hover { border-color: var(--accent); }
