@@ -5695,6 +5695,17 @@ CODE='{"source":{"from":"code","feature":"Demo","file":"Demo - Plan.md","doc":"P
 [ "$(cpost /api/chat/new "{\"kind\":\"side\",\"project\":\"$CP\",\"context\":$CODE}")" = 200 ] && ok "a side chat about a code block" || bad "a side chat about a code block" "$(cat "$T/j")"
 pick "$T/j" "d['context']['summary']" >"$T/c"
 has "says what and where" "$T/c" 'A python code block from the document Plan, section "Steps"'
+# a side chat about one question the workflow waits on: the question, its options and the feature's folder
+QCTX='{"source":{"from":"question","kind":"challenge","id":"CH3","feature":"Demo","tag":"s-chatwf","options":["accept: Take it","reject: Leave it - the plan stands"]},"selected":"CH3: should retries be capped?","around":"Why it may be wrong: unbounded"}'
+[ "$(cpost /api/chat/new "{\"kind\":\"side\",\"project\":\"$CP\",\"context\":$QCTX}")" = 200 ] && ok "a side chat about a question" || bad "a side chat about a question" "$(cat "$T/j")"
+C3=$(pick "$T/j" "d['id']")
+pick "$T/j" "d['context']['summary']" >"$T/c"
+has "its summary says it is a question" "$T/c" "A question"
+[ "$(cpost /api/chat/say "{\"id\":\"$C3\",\"text\":\"What does cap mean?\"}")" = 202 ] && chat_done "$C3" 1 && ok "its first message" || bad "its first message"
+has "the prompt says a question is waiting" "$T/chat.prompt" "a question the workflow is waiting on"
+has "lists the options" "$T/chat.prompt" "- reject: Leave it - the plan stands"
+has "names the item" "$T/chat.prompt" "Item: CH3"
+has "and the question" "$T/chat.prompt" "should retries be capped?"
 # the summary a small model writes, when chosen in Settings
 post /api/settings '{"chatSummary":"nonsense"}' >"$T/c"
 [ "$(pick "$T/c" "d['chatSummary']")" = tatty ] && ok "the summary setting is tatty or model" || bad "the summary setting is tatty or model"

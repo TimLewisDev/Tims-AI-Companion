@@ -415,8 +415,11 @@ function askCard(ev) {
   });
   const terminal = el("button", { type: "button", title: "Have the question asked in the terminal instead" }, "Answer in terminal instead");
   const status = el("div", { class: "dim small" });
+  const about = () => ({ kind: "ask", feature: ev.feature, tag: ev.tag,
+    text: ev.questions.map(q => q.question).join("\n\n"),
+    options: ev.questions.flatMap(q => q.options.map(o => o.description ? `${o.label} — ${o.description}` : o.label)) });
   const node = el("div", { class: "card ask" }, el("h4", {}, ev.source ? `Question from ${ev.source}` : "Question"), qs,
-    el("div", { class: "actions" }, terminal, send), status);
+    el("div", { class: "actions" }, askAboutButton(about), terminal, send), status);
   send.addEventListener("click", async () => {
     const answers = {};
     ev.questions.forEach((q, i) => {
@@ -644,7 +647,11 @@ function compactQuestionQueue(mount, { changed, arrived }) {
       el("div", { class: "cq-top" },
         el("div", { class: "cq-who" }, el("span", { class: "cq-kind" }, latest ? "Latest" : "Selected"), origin(ev) ? el("span", { class: "dim small" }, " " + origin(ev)) : ""),
         xButton(ev)),
-      fields, el("div", { class: "actions" }, status, send));
+      fields, el("div", { class: "actions" }, status,
+        askAboutButton(() => ({ kind: "ask", feature: ev.feature, tag: ev.tag, text: ev.questions.map(q => q.question).join("\n\n"),
+          options: ev.questions.flatMap(q => q.options.map(o => o.description ? `${o.label} — ${o.description}` : o.label)) }),
+          () => tell("expand")), // the bubble has no pane: show the full window, where the chat opens
+        send));
   };
 
   const row = ev => el("li", { class: "cq-row" },

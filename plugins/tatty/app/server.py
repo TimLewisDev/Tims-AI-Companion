@@ -14382,7 +14382,12 @@ def clean_context(ctx):
         return None
     src = ctx.get("source") if isinstance(ctx.get("source"), dict) else {}
     source = {k: text_of(src.get(k), 200) for k in ("feature", "tag", "session", "file", "doc", "heading", "lang")}
-    source["from"] = "code" if src.get("from") == "code" else "selection"
+    source["from"] = src.get("from") if src.get("from") in ("code", "question") else "selection"
+    if source["from"] == "question":  # a question the workflow waits on: its kind, id and the options it offers
+        source["kind"] = text_of(src.get("kind"), 40)
+        source["id"] = text_of(src.get("id"), 80)
+        opts = src.get("options") if isinstance(src.get("options"), list) else []
+        source["options"] = [text_of(o, 400) for o in opts[:12] if text_of(o, 400)]
     ts = src.get("ts")
     source["ts"] = float(ts) if isinstance(ts, (int, float)) and not isinstance(ts, bool) and ts > 0 else 0.0
     selected = str(ctx.get("selected", "")).strip("\n")[:MAX_SELECTED]
@@ -14396,6 +14401,11 @@ def chat_context_summary(ctx):
     """Tatty's own summary of a side chat's context, made without a model: what
     was picked out and where from, in one sentence."""
     s = ctx["source"]
+    if s["from"] == "question":
+        head = " ".join(ctx["selected"].split())[:120]
+        who = f" from the workflow {s['session'] or s['tag']}" if (s["session"] or s["tag"]) else ""
+        feat = f", in the feature {s['feature']}" if s["feature"] else ""
+        return f"A question{who}{feat}: {head}"
     what = (f"A {s['lang']} code block" if s["lang"] else "A code block") if s["from"] == "code" else "Selected text"
     if s["file"]:
         where = f"the document {s['doc'] or Path(s['file']).stem}" + (f", section \"{s['heading']}\"" if s["heading"] else "")
@@ -14408,13 +14418,36 @@ def chat_context_summary(ctx):
     return f"{what} from {where}{feature}."
 
 
+def question_files(feature):
+    """The feature's folder and its planning documents, as rows for a question's side chat to Read."""
+    try:
+        folder = feature_dir(feature) if feature else None
+        if not folder:
+            return []
+        rows = [f"Feature folder: {Path(folder).as_posix()}"]
+        keep = ("Plan", "Challenges", "Proposals", "Requirements", "Lite Brief", "Ticket", "Familiarisation")
+        docs = [d["file"] for d in docs_of(Path(folder)) if any(k in d["doc"] for k in keep)][:12]
+        if docs:
+            rows.append("Documents (in the feature folder): " + "; ".join(docs))
+        return rows
+    except OSError:
+        return []
+
+
 def context_block(ctx):
     """The context that goes in front of the first message of a side chat."""
     s = ctx["source"]
-    rows = [f"Summary: {ctx['summary']}", f"Picked out: {'a code block' if s['from'] == 'code' else 'selected text'}"]
+    picked = {"code": "a code block", "question": "a question the workflow is waiting on the person to answer"}.get(s["from"], "selected text")
+    rows = [f"Summary: {ctx['summary']}", f"Picked out: {picked}"]
     rows += [f"{label}: {s[k]}" for k, label in (("feature", "Feature"), ("session", "Workflow session"),
                                                   ("file", "Document"), ("heading", "Section"), ("lang", "Language"))
              if s[k]]
+    if s["from"] == "question":
+        rows += [f"Question kind: {s['kind']}"] if s["kind"] else []
+        rows += [f"Item: {s['id']}"] if s["id"] else []
+        if s["options"]:
+            rows += ["Options:"] + [f"- {o}" for o in s["options"]]
+        rows += question_files(s["feature"])
     rows += ["<selected>", ctx["selected"], "</selected>"]
     if ctx["around"]:
         rows += ["<around>", ctx["around"], "</around>"]

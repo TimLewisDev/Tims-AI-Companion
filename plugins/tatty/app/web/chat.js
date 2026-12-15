@@ -191,6 +191,24 @@ async function openSideChat(context, project = "") {
   await makeChat(body);
 }
 
+// What goes with a question the workflow is waiting on: the question as it is
+// worded, the options it offers and anything written about it (a Decide item's
+// evidence and take), so a side chat can explain it. `q` is { text, kind, id,
+// options: [string], around, feature, tag }; the feature's documents are named
+// by the server.
+function questionContext(q) {
+  const s = (typeof sessionInfo !== "undefined" && sessionInfo.get(q.tag)) || {};
+  return { source: { from: "question", kind: q.kind || "", id: q.id || "", options: q.options || [], tag: q.tag || "",
+      session: s.name || "", feature: q.feature || s.feature || "", ts: Date.now() / 1000 },
+    selected: String(q.text || "").slice(0, 4000), around: String(q.around || "").slice(0, 6000) };
+}
+
+// The "Ask about this in a side chat" button of a question: `get()` gives questionContext's input when pressed.
+function askAboutButton(get, after) {
+  return el("button", { type: "button", class: "ask-about", title: "Open a side chat about this question, with its feature's documents to hand",
+    onclick: async () => { await openSideChat(questionContext(get())); if (after) after(); } }, "Ask about this");
+}
+
 // A new main chat, from a "+": in the pane ("pane") or as a tab in the strip ("strip").
 // It works in the workflow's project, the chat's on a chat tab, else one asked for.
 async function newChat(where) {

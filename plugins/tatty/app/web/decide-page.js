@@ -289,7 +289,12 @@ async function decidePage(f, main) {
       note, msg,
       el("div", { class: "start-actions dc-actions" }, go,
         el("button", { type: "button", id: "dc-prev", disabled: at === 0, onclick: () => move(at - 1) }, "Back"),
-        el("button", { type: "button", id: "dc-skip", disabled: at === items.length - 1, onclick: () => move(at + 1) }, "Next")));
+        el("button", { type: "button", id: "dc-skip", disabled: at === items.length - 1, onclick: () => move(at + 1) }, "Next"),
+        askAboutButton(() => ({ kind: i.kind, id: i.id, feature: f.name,
+          text: `${i.id}: ${i.title}` + (!proposal && fields.question ? "\n" + fields.question : ""),
+          options: options.map(o => `${o.key}: ${o.title}` + (o.detail ? " — " + o.detail : "") + (o.recommended ? " (recommended)" : "")),
+          around: [...(proposal ? DECIDE_PROPOSAL_FIELDS : DECIDE_FIELDS), ["context", "Context"], ["take", "The planner's take"], ["recommendation", "Recommendation"]]
+            .filter(([k]) => fields[k]).map(([k, label]) => `${label}: ${decidePlain(fields[k])}`).join("\n") }))));
     put(head, el("div", { class: "small dim" }, "Written down by the workflow for you to decide here, instead of one at a time in the terminal. Your choices are kept in this browser and sent together with the last one. ", back),
       el("div", { class: "rv-progress" }, bar(done, items.length, `${done} of ${items.length} decided`)), list, card);
     // the page only quotes IDs (never defines them), so a bold opening ID is linked too, and so is the title

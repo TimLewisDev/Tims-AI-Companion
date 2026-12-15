@@ -50,3 +50,9 @@
 .codeblock > pre { margin: 0; }
 
 .linkmenu-head { padding: 4px 10px 2px; }
+
+/* "Ask about this": opens a side chat about a question the workflow is waiting on */
+.ask-about { margin-right: auto; background: none; border: 1px solid transparent; color: var(--accent); cursor: pointer;
+  padding: 2px 8px; border-radius: 4px; font-size: 12px; }
+.ask-about:hover, .ask-about:focus-visible { background: var(--accent-soft); border-color: var(--accent); }
+.cq-card .ask-about { margin-right: 0; }
