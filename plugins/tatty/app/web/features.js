@@ -27,6 +27,22 @@ function waitingOn(f) {
   if (v) return { n: v, label: "Validation Needed", rail: "Validation", sub: `${v} to check`, href: featureValidateHref(f.name), page: "validate" };
   return null;
 }
+// The questions a feature's sessions have asked that nobody has answered yet (app.js's asks: each is drawn as a card in
+// the feed and the session's tab, and leaves the map when answered). They are on the person as much as a decision is, but
+// the server does not know of them, so everything that says what waits on the person adds them in here.
+function asksFor(name) {
+  if (!name) return [];
+  const out = [];
+  for (const [id, a] of asks) {
+    const ev = a.ev;
+    if (!ev || ev.feature !== name || answers.has(id)) continue;
+    const session = (sessionInfo.get(ev.tag) || {}).name || ev.source || "A session";
+    out.push({ id, tag: ev.tag || "", session, ts: ev.ts || 0,
+      headline: questionHeadline(ev.questions[0] && ev.questions[0].question) || "a question",
+      href: ev.link || (ev.tag ? "#workflows/" + encodeURIComponent(ev.tag) + "/ask/" + encodeURIComponent(id) : featureHref(name)) });
+  }
+  return out.sort((x, y) => x.ts - y.ts);
+}
 function paintDecideButton(btn, f) {
   const w = waitingOn(f);
   btn.hidden = !w;
@@ -597,10 +613,14 @@ async function renderWorkflowTab(tag) {
       : el("nav", { class: "fnav" }, el("a", { class: "fnav-back small", href: "#home" }, "← Features"), el("h3", {}, info.feature, " ", makeSpinner({ size: "sm", delay: 0 }).node)), info.feature);
   }
   const ended = info.status === "ended";
-  const panel = sessionPanel({ name: info.feature }, info, () => { location.hash = featureHref(info.feature); }, ended, "Open feature");
+  const panel = sessionPanel({ name: info.feature }, info, () => { location.hash = featureHref(info.feature); }, ended, "Overview");
   const w = usageWidget(info.usage);
   usageViews.set(tag, { tag, update: w.update });
-  box.replaceChildren(el("div", { class: "wf-layout" }, rail, splitLayout([workflowTabs(tag, false), el("div", { class: "wf-body" }, panel, w.node)])));
+  // What waits on the person (the Overview's Needs-you banner), above the session: a break, a question, decisions. It is
+  // filled from the feature when it is known, and again whenever the feature is read (refreshRail) or something changes.
+  const needs = el("div", { class: "ag wf-needs", id: "session-needs", "data-feature": info.feature || "" });
+  box.replaceChildren(el("div", { class: "wf-layout" }, rail, splitLayout([workflowTabs(tag, false), el("div", { class: "wf-body" }, needs, panel, w.node)])));
+  if (info.feature && featureCache.get(info.feature)) paintSessionNeeds(featureCache.get(info.feature));
   markRail();
   clearInterval(homeTimer);
   homeTimer = setInterval(refreshRail, 20000);
@@ -817,6 +837,9 @@ let shown = null; // the document on screen: { name, file, main }
 
 async function renderFeature(name, doc, at, board, commit, suggestions, diff, decide, validate, diagram, mr, notepad) {
   const box = pageEls.feature;
+  // (a workflow tab's banner is left behind on its hidden page: emptied, so its buttons are not in the page twice)
+  const tabNeeds = document.getElementById("session-needs");
+  if (tabNeeds) { tabNeeds.replaceChildren(); delete tabNeeds.dataset.sig; }
   // The same document, another part of it ([[#Heading]], or Back): just scroll.
   const same = doc && shown && shown.name === name && shown.file === doc && shown.main.isConnected;
   if (same) { if (docMode.get() === "view") goToTarget(shown.main, at); return; }
@@ -846,7 +869,7 @@ async function renderFeature(name, doc, at, board, commit, suggestions, diff, de
   const opts = { commit, suggestions, diff, decide, validate, diagram, mr, notepad };
   const isOverview = !doc && !board && !commit && !suggestions && !diff && !decide && !validate && !diagram && !mr && !notepad;
   box.replaceChildren(el("div", { class: "fpage" }, documentsRail(featureNav(f, doc, board, opts), f.name, isOverview), main));
-  featureView = { name, doc, board, opts, overview: isOverview, sig: decideSig(f) };
+  featureView = { name, doc, board, opts, overview: isOverview, sig: decideSig(f), asks: asksSig(name) };
   // What is drawn is what was read last time; it is read again behind the page, and the page is
   // redrawn if anything changed (a decision written, a session started).
   if (!doc && cached) refreshFeature(name);
@@ -877,6 +900,9 @@ async function renderFeature(name, doc, at, board, commit, suggestions, diff, de
 // What the feature page on screen is showing: { name, doc, board, opts (commit, suggestions, diff, decide), overview
 // (the overview, which is redrawn when the feature changes), sig (the decisions it was drawn with) }.
 let featureView = null;
+// The ids of the unanswered questions sessions of a feature have asked (they are not in what the server sends, so a page
+// drawn from it must be drawn again when they change).
+const asksSig = name => asksFor(name).map(a => a.id).join(",");
 const decideSig = f => `${((f.decide || {}).open || 0) + ((f.validate || {}).open || 0)}/${((f.decide || {}).apply || 0) + ((f.validate || {}).apply || 0)}`;
 
 // Reads the feature again and, when it has changed, redraws what shows it: the rail always, the overview too
@@ -890,7 +916,7 @@ async function refreshFeature(name) {
   featureCache.set(name, fresh);
   const v = featureView;
   if (seq !== routeSeq || !v || v.name !== name || !pageEls.feature.classList.contains("on")) return;
-  if (old && JSON.stringify(old) === JSON.stringify(fresh) && v.sig === decideSig(fresh)) return;
+  if (old && JSON.stringify(old) === JSON.stringify(fresh) && v.sig === decideSig(fresh) && v.asks === asksSig(name)) return;
   const nav = pageEls.feature.querySelector(".fnav");
   if (nav) {
     const top = nav.scrollTop, next = featureNav(fresh, v.doc, v.board, { ...v.opts, notesOpen: !!(nav.querySelector(".fnav-notes") || {}).open });
@@ -905,6 +931,7 @@ async function refreshFeature(name) {
     main.scrollTop = top;
   }
   v.sig = decideSig(fresh);
+  v.asks = asksSig(name);
 }
 
 // A workflow session writes its questions into the feature's documents while its page is open. Asking whether
@@ -920,7 +947,7 @@ async function pollDecisions() {
   try { items = (await api("/api/decide?name=" + encodeURIComponent(name))).items || []; } catch { return; }
   const open = items.filter(i => i.state === "open").length;
   const sig = `${open}/${items.length - open}`;
-  if (onFeature) { if (featureView && featureView.name === name && featureView.sig !== sig) refreshFeature(name); }
+  if (onFeature) { if (featureView && featureView.name === name && (featureView.sig !== sig || featureView.asks !== asksSig(name))) refreshFeature(name); }
   // (a workflow tab's rail: against what it was drawn with, not the cache, which may be newer than the rail)
   else { const nav = rail.querySelector(".fnav"); if (!nav || nav.dataset.sig !== sig) refreshRail(); }
 }
@@ -1021,6 +1048,37 @@ function markRail() {
   }
 }
 
+// The Needs-you banner on a workflow tab. What it holds is drawn again only when what waits has changed: its parts have
+// state (the commit card reads git, a button may be mid-click), so a read that found the same is left alone.
+function needsSig(f) {
+  const m = f.merge || {}, mr = m.mr || {}, r = f.review || {}, g = f.gate;
+  return JSON.stringify([(f.decide || {}).open || 0, (f.validate || {}).open || 0, r.phase, r.total, r.decided, g ? [g.label, g.step, !!g.answer, g.skippable] : 0,
+    f.unitGate ? [f.unitGate.unit, f.unitGate.committed || ""] : 0, sectionState(f, "build"), sectionState(f, "review"), m.state, m.url || "", mr.open, mr.failed, mr.changes,
+    asksFor(f.name).map(a => a.id), !!(sectionAsk && sectionAsk.name === f.name)]);
+}
+function paintSessionNeeds(f) {
+  const slot = document.getElementById("session-needs");
+  if (!slot || !f || slot.dataset.feature !== f.name) return;
+  const sig = needsSig(f);
+  if (slot.dataset.sig === sig) return;
+  slot.dataset.sig = sig;
+  slot.replaceChildren(needsBanner(f).banner); // overview.js (its calm line is not wanted here)
+}
+// What waits on the person in a feature changed behind the page (a question asked or answered, a break recorded): whatever
+// shows it is drawn again, by the one read of the feature the page already makes.
+let engBoardRedraw = null; // set by the Engineering home's board (overview.js)
+function needsChanged(name) {
+  if (!name) return;
+  if (document.getElementById("session-needs") && document.getElementById("session-needs").dataset.feature === name) {
+    if (featureCache.get(name)) paintSessionNeeds(featureCache.get(name)); // (the question is known at once)
+    refreshRail(); // (the feature read again: a break or a decision may be behind the event)
+  }
+  if (pageEls.feature.classList.contains("on") && featureView && featureView.name === name) refreshFeature(name);
+  if (engBoardRedraw) engBoardRedraw();
+  if (typeof onFeatureList === "function" && onFeatureList()) { clearTimeout(needsListSoon); needsListSoon = setTimeout(() => { if (onFeatureList()) renderHome(true); }, 400); }
+}
+let needsListSoon = null;
+
 // A workflow tab's rail is read again now and then: the workflow writes documents. A call made while a read is
 // going is not dropped: it runs again once that read is back (the tab may have been drawn again meanwhile, from a
 // cache older than the read). What is read goes into the rail on screen then, if it is still that feature's.
@@ -1041,6 +1099,7 @@ async function refreshRail() {
     fresh.scrollTop = top;
     markRail();
   }
+  if (f) paintSessionNeeds(f);
   if (railAgain) { railAgain = false; refreshRail(); }
 }
 
@@ -1399,7 +1458,7 @@ const hasPlanDoc = f => planDocs(f).some(d => d.doc === "Tech Plan" || d.doc ===
 // Going back to Planning: revise the plan that is there, or start a fresh one (the old plan set is kept).
 function backDialog(f, close) {
   const run = (sectionByKey(f, "plan") || {}).running;
-  const why = run ? `${run.name || "A session"} is already running: open it or stop it` : "";
+  const why = run ? `${run.name || "A session"} is already running: open it from Active sessions, or stop it` : "";
   const msg = el("div", { class: "st missing" });
   const revise = el("button", { type: "button", class: "primary", id: "plan-revise", title: why }, "Revise this plan");
   const fresh = el("button", { type: "button", id: "plan-fresh", title: why }, "Start a fresh plan");
@@ -1461,7 +1520,7 @@ function sectionBody(f, s, open) {
       body.append(b);
     }
   }
-  if (run) body.append(el("div", { class: "sec-why" }, `${run.name || "A session"} is already running: open it or stop it.`));
+  if (run) body.append(el("div", { class: "sec-why" }, `${run.name || "A session"} is already running: open it from Active sessions, or stop it.`));
   if (s.key === "build") body.append(unitPanel(f));
   return body;
 }
@@ -1473,10 +1532,10 @@ function sectionButtons(f, s, slot, clear, open) {
   const primary = s.next || chain[0];
   const run = s.running;
   const acts = el("div", { class: "sec-acts" });
-  if (run) acts.append(el("span", { class: "sec-run" }, "running"), el("a", { href: "#workflows/" + encodeURIComponent(run.tag) }, "Open session"));
+  if (run) acts.append(el("span", { class: "sec-run" }, "running"));
   const btns = el("div", { class: "sec-btns" });
   const reason = s.canStart ? "" : s.state === "blocked" ? (s.missing || "Can't start yet") : s.state === "skipped" ? ["Marked not needed", s.why].filter(Boolean).join(": ")
-    : run ? `${run.name || "A session"} is already running: open it or stop it` : "It can't be started now";
+    : run ? `${run.name || "A session"} is already running: open it from Active sessions, or stop it` : "It can't be started now";
   const lite = s.key === "plan" ? el("select", { class: "sec-variant", id: "plan-variant", "aria-label": "Full plan or lite brief", title: "Full plan is the default" },
     el("option", { value: "" }, "Full plan"), el("option", { value: "lite" }, "Lite brief")) : null;
   const noBreakdown = s.key === "build" && !((sectionByKey(f, "breakdown") || {}).docs || []).length;
@@ -1549,7 +1608,8 @@ const sessionEvents = new Map(); // tag -> [activity / ask / say events]
 const sessionInfo = new Map();   // tag -> the latest "session" event
 const LIVE = new Set(["starting", "running", "lost", "unseen"]);
 const livePanels = new Map();    // tag -> the panel on screen: { tag, update(ev) }
-const statusViews = new Map();   // tag -> a status shown elsewhere (the feature page's line): { update() }
+const statusViews = new Map();   // tag -> the statuses shown elsewhere (the feature page's lines): [{ update() }]
+const addStatusView = (tag, view) => { if (!statusViews.has(tag)) statusViews.set(tag, []); statusViews.get(tag).push(view); };
 const usageViews = new Map();    // tag -> the usage widget on screen: { tag, update(usage) }
 
 document.addEventListener("tt-event", e => {
@@ -1569,8 +1629,7 @@ document.addEventListener("tt-event", e => {
   }
   const panel = ev.closed ? null : livePanels.get(ev.tag); // (a closed tab is going: nothing to redraw)
   if (panel) panel.update(ev);
-  const line = ev.closed ? null : statusViews.get(ev.tag);
-  if (line) line.update();
+  if (!ev.closed) for (const line of statusViews.get(ev.tag) || []) line.update();
   if (ev.type !== "session") return;
   // The tabs: a closed one goes (here or in another window), a new one comes, a dot changes.
   if (ev.closed) {
@@ -1903,7 +1962,7 @@ function sessionPanel(f, s, showWhere, quiet, whereLabel = "Where it stands") {
   const ended = () => (sessionInfo.get(tag) || s).status === "ended";
   const panel = el("section", { class: "card live" }, bar,
     el("div", { class: "live-head" }, el("span", { class: "pulse" }), el("h4", {}, s.name), status,
-      el("button", { type: "button", class: "right", title: "The feature's steps, to start another", onclick: showWhere }, whereLabel)),
+      el("button", { type: "button", class: "right", title: whereLabel === "Overview" ? "Back to the feature's Overview, to start another step" : "The feature's steps, to start another", onclick: showWhere }, whereLabel)),
     agents, doing, recover, ended() ? "" : decide, questions,
     // the message box under the current question, then the history, newest first
     ended() ? "" : el("div", { class: "live-say" }, say, el("button", { type: "button", onclick: send }, "Send"), sent),
@@ -2047,6 +2106,12 @@ function attentionStrip(f) {
   const lines = [];
   // label: the section the line is about, drawn as a tag before it (overview.css) and not part of its text
   const line = (label, ...kids) => lines.push(el("div", { class: "sec-attn-line", "data-label": label }, ...kids));
+  // a question a session has asked and is stopped on: Answer goes to its card on the session's tab
+  for (const a of asksFor(f.name)) {
+    const here = parseRoute().tag === a.tag;
+    line("Session", el("span", {}, `${a.session} is waiting for your answer: `, el("em", {}, a.headline)), " ",
+      el("a", { class: "ask-waiting", href: a.href, onclick: here ? e => { e.preventDefault(); focusAsk(a.id); } : null }, "Answer"));
+  }
   const w = waitingOn(f);
   if (w) {
     const kinds = ((f.decide || {}).kinds || []).map(k => k + "s").join(", ");
@@ -2078,7 +2143,7 @@ function attentionStrip(f) {
       if (!s.canStart) continue;
       row.append(" ", el("button", { type: "button", class: s.suggested ? "primary" : "", onclick: () => {
         sectionAsk = null;
-        startFromOverview(s.key); // overview.js: the section's card, then its Start panel
+        startSectionOf(f.name, s.key); // overview.js: the section's card, then its Start panel (from another page, the Overview first)
       } }, `Start ${s.label || SECTION_LABELS[s.key] || s.key}`));
     }
     lines.push(row);

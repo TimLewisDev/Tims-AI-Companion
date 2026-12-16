@@ -43,10 +43,16 @@ function sectionsNeedingYou(f) {
   if (((sectionByKey(f, "breakdown") || {}).stale || []).some(e => (e.units || []).length) && !featureMerged(f)) keys.add("build");
   const n = (f.merge || {}).mr || {};
   if ((n.open || n.failed || n.changes) && (f.merge || {}).state !== "merged") keys.add("merge");
+  // a session stopped on a question: the section it is running (it stays under Needs you, not Running, until answered)
+  keys.asking = new Set();
+  for (const a of asksFor(f.name)) {
+    const sec = (f.sections || []).find(x => x.running && x.running.tag === a.tag);
+    if (sec) { keys.add(sec.key); keys.asking.add(sec.key); }
+  }
   return keys;
 }
 function sectionGroup(s, needs) {
-  if (s.running) return "running";
+  if (s.running && !(needs.asking && needs.asking.has(s.key))) return "running";
   if (needs.has(s.key)) return "needs";
   if (s.state === "skipped") return "skipped";
   if (s.state === "blocked") return "blocked";
@@ -59,6 +65,7 @@ function sectionGroup(s, needs) {
 // [{ key, text, href }], for the Features table's count and the Engineering home's inbox.
 function featureWaits(f) {
   const out = [];
+  for (const a of asksFor(f.name)) out.push({ key: "ask", text: `${a.session} is waiting for your answer: ${a.headline}`, href: a.href, go: "Answer" });
   const d = (f.decide || {}).open || 0, v = (f.validate || {}).open || 0;
   if (d) out.push({ key: "plan", text: `${d} ${d === 1 ? "question waits" : "questions wait"} for your decision`, href: featureDecideHref(f.name), go: "Decide" });
   if (v) out.push({ key: "build", text: `${v} ${v === 1 ? "check waits" : "checks wait"} for your result`, href: featureValidateHref(f.name), go: "Validate" });
@@ -156,6 +163,21 @@ function startFromOverview(key) {
   if (b && !b.disabled) b.click();
 }
 
+// The same from any page: when the section's Start button is not on screen, the feature's Overview is opened first.
+function startSectionOf(name, key) {
+  // (a hidden page keeps the Overview it last drew, with the same button: only the one on a page shown counts)
+  const buttons = () => [...document.querySelectorAll("#start-" + key)];
+  const shown = b => { const page = b.closest('[id^="page-"]'); return !page || page.classList.contains("on"); };
+  if (buttons().some(shown)) { startFromOverview(key); return; }
+  const stale = buttons();
+  location.hash = featureHref(name);
+  let tries = 0;
+  const wait = setInterval(() => {
+    if (buttons().some(b => shown(b) && !stale.includes(b))) { clearInterval(wait); startFromOverview(key); }
+    else if (++tries > 25) clearInterval(wait);
+  }, 200);
+}
+
 // A feature started from a stack: "Stack of N" and a chip for each of its cards, in work order, each a link back
 // to its card (a Tasks board's) or its ticket in Jira.
 function stackLine(f) {
@@ -167,6 +189,47 @@ function stackLine(f) {
     el("span", { class: "ag-tag ag-stack", title: f.task ? `Started from the stack ${f.task.id} on the ${f.task.board} board` : "Started from a stack of Jira tickets" },
       taskTypeIcon("Stack"), ` ${bugs ? "Bug stack" : "Stack"} of ${cards.length}`),
     cards.map(c => el("a", { class: "ag-tag ag-stack-card", href: link(c), title: c.title }, taskTypeIcon(c.type), " ", c.id)));
+}
+
+// The Needs-you banner: the attention strip (features.js) and the way to the merge request in a glowing box, and a calm
+// line for when nothing waits. Both are kept right as the strip fills in (the commit card comes late, once git has
+// answered). The Overview draws both; a workflow tab draws only the banner (paintSessionNeeds, features.js).
+function needsBanner(f, merged = featureMerged(f)) {
+  const strip = attentionStrip(f);
+  const mrGate = typeof mrGateButton === "function" ? mrGateButton(f) : ""; // mr.js: the way to the Merge request page
+  const count = el("span", { class: "ag-needs-n" });
+  // (a merged feature's request is only somewhere to look: it goes in the calm line, not the banner)
+  const needsList = el("div", { class: "ag-needs-list" }, strip, merged ? "" : mrGate);
+  const banner = el("section", { class: "ag-needs", "aria-label": "Needs you" }, el("div", { class: "ag-needs-glow" }),
+    el("div", { class: "ag-needs-h" }, count, el("b", {}, "Needs you")), needsList);
+  const calm = el("section", { class: "ag-calm" }, el("span", { class: "ag-calm-i" }, "✓"), merged ? "Merged. Nothing waits on you." : "Nothing waits on you right now.", merged ? mrGate : "");
+  const paintNeeds = () => {
+    const lines = [...(strip ? strip.children : []), ...(mrGate && !merged ? [mrGate] : [])].filter(n => n.childElementCount || n.textContent.trim());
+    count.textContent = String(lines.length);
+    banner.hidden = !lines.length;
+    calm.hidden = !!lines.length;
+  };
+  paintNeeds();
+  if (strip) new MutationObserver(paintNeeds).observe(strip, { childList: true, subtree: true });
+  return { banner, calm, strip };
+}
+
+// Every session that is going, as a row: its name, and under it its status (what it is doing, with the time), which is
+// itself the button that opens its tab. The status is repainted as the session's events arrive (statusViews).
+function activeSessionsPanel(going) {
+  if (!going.length) return "";
+  const rows = going.map(s => {
+    const chip = el("span", { class: "chip" });
+    const bar = stateBar();
+    const link = el("a", { class: "ag-sess-go", href: "#workflows/" + encodeURIComponent(s.tag), role: "button", title: "Open this session's tab" },
+      bar, chip, el("span", { class: "ag-sess-open" }, "Open session →"));
+    const paint = () => paintStatus(chip, bar, sessionStatus(sessionInfo.get(s.tag) || s, sessionEvents.get(s.tag) || []));
+    paint();
+    addStatusView(s.tag, { update: paint });
+    return el("div", { class: "ag-sess", "data-tag": s.tag }, el("div", { class: "ag-sess-name" }, el("i", { class: "ag-pulse" }), s.name || "A session"), link);
+  });
+  return el("section", { class: "ag-sessions ag-glass", id: "active-sessions", "aria-label": "Active sessions" },
+    el("h3", { class: "ag-sess-h" }, "Active sessions", el("span", {}, String(going.length))), rows);
 }
 
 function overview(f) {
@@ -252,23 +315,10 @@ function overview(f) {
     progressCard(f));
 
   // ---- needs you: the attention strip in a glowing banner, or a calm line when nothing waits
-  const strip = attentionStrip(f);
-  const mrGate = typeof mrGateButton === "function" ? mrGateButton(f) : ""; // mr.js: the way to the Merge request page
-  const count = el("span", { class: "ag-needs-n" });
-  // (a merged feature's request is only somewhere to look: it goes in the calm line, not the banner)
-  const needsList = el("div", { class: "ag-needs-list" }, strip, merged ? "" : mrGate);
-  const banner = el("section", { class: "ag-needs", "aria-label": "Needs you" }, el("div", { class: "ag-needs-glow" }),
-    el("div", { class: "ag-needs-h" }, count, el("b", {}, "Needs you")), needsList);
-  const calm = el("section", { class: "ag-calm" }, el("span", { class: "ag-calm-i" }, "✓"), merged ? "Merged. Nothing waits on you." : "Nothing waits on you right now.", merged ? mrGate : "");
-  // (the commit card fills its slot later, once git has answered: the count follows)
-  const paintNeeds = () => {
-    const lines = [...(strip ? strip.children : []), ...(mrGate && !merged ? [mrGate] : [])].filter(n => n.childElementCount || n.textContent.trim());
-    count.textContent = String(lines.length);
-    banner.hidden = !lines.length;
-    calm.hidden = !!lines.length;
-  };
-  paintNeeds();
-  if (strip) new MutationObserver(paintNeeds).observe(strip, { childList: true, subtree: true });
+  const { banner, calm, strip } = needsBanner(f, merged);
+
+  // ---- the sessions that are going: each one's status is the way into it
+  const sessionsPanel = activeSessionsPanel(going);
 
   // ---- the list and the cards
   const list = el("nav", { class: "ag-list ag-glass", "aria-label": "Sections" });
@@ -310,7 +360,7 @@ function overview(f) {
     el("div", { class: "ag-page" },
       hero,
       f.toolbox ? "" : el("p", { class: "st missing" }, "Tatty can't find the TT toolbox, so it can't say where this feature stands."),
-      banner, calm,
+      banner, calm, sessionsPanel,
       el("div", { class: "ag-split" }, list, cards)),
     scrim, sheet);
 
@@ -431,7 +481,7 @@ function sectionCard(f, s, needs, going) {
     const words = el("span", {});
     const paint = () => { const now = sessionInfo.get(sess.tag) || sess; words.textContent = sessionStatus(now, sessionEvents.get(sess.tag) || [])[0]; };
     paint();
-    statusViews.set(sess.tag, { update: paint });
+    addStatusView(sess.tag, { update: paint });
     live = el("div", { class: "ag-live" }, el("i", { class: "ag-pulse" }), el("b", {}, s.running.name || "A session"), words);
   }
   const waits = needs.has(s.key) ? el("div", { class: "ag-mine" }, "Something here waits on you: see Needs you above.") : "";
@@ -519,7 +569,10 @@ function engineeringBoard() {
       ? el("div", { class: "ag-docs" }, docs.map(({ f, d }) => docRow({ name: f.name, folder: f.folder, sections: [], docList: [] }, d, { from: f.name })))
       : el("p", { class: "ag-dim" }, "No documents yet."));
   };
+  let latest = homeData;
+  const drawn = data => { latest = data; draw(data); };
   if (homeData) draw(homeData); // (the Features page's last answer, while this one is read)
-  api("/api/features").then(draw).catch(() => {});
+  api("/api/features").then(drawn).catch(() => {});
+  engBoardRedraw = () => { if (!inbox.isConnected) { engBoardRedraw = null; return; } if (latest) draw(latest); }; // (a question asked or answered: features.js's needsChanged)
   return { summary, grid };
 }

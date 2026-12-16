@@ -441,11 +441,24 @@ through a feature, so most of it is in how it looks and sounds.
       title in big type with the ticket under it; the drawer pills; and beside it the
       **progress card** (`#overview-progress`): needed sections done as a big numeral
       (skipped ones left out), documents made, work units, tasks and the last event.
-    - **The Needs-you banner** (`.ag-needs`) holds the attention strip (`#attention`:
-      decisions, the break, review, the unit gate, Commit, each line tagged with the section
-      it belongs to) and the merge request's line. It glows while it holds something and
-      gives way to a calm line when it is empty; a MutationObserver keeps its count true as
-      the strip redraws. For a merged feature only the calm line shows.
+    - **The Needs-you banner** (`.ag-needs`, built by `needsBanner`) holds the attention strip
+      (`#attention`: a question a session has asked and is stopped on (Answer), decisions, the
+      break, review, the unit gate, Commit, each line tagged with the section it belongs to)
+      and the merge request's line. It glows while it holds something and gives way to a calm
+      line when it is empty; a MutationObserver keeps its count true as the strip redraws.
+      For a merged feature only the calm line shows. A session's question is an `ask` event
+      the server knows nothing of as a wait, so `asksFor(feature)` reads the page's unanswered
+      asks; `featureWaits` (the Features table's count, the Engineering home's inbox) and
+      `sectionsNeedingYou` (the running section moves under Needs you) read it too, and
+      `needsChanged(feature)` redraws them when a question is asked or answered or a break
+      recorded. The same banner is drawn above the session on a **workflow tab**
+      (`#session-needs`, `paintSessionNeeds`, redrawn only when `needsSig` changes), so the
+      Continue / Skip / Stop of a break the skill is paused at are on the page the person is
+      looking at. A section choice made there goes to the Overview (`startSectionOf`).
+    - **Active sessions** (`#active-sessions`, below the banner): a row per session going, its
+      name and, under it, its live status (`sessionStatus`, with the time), which is itself
+      the button that opens the session's tab. It is kept current through `statusViews`
+      (a list of views per session tag).
     - **The list** (`.ag-list`): Quick start (only when the server allows it), the Ticket
       (the feature's source document), then a row per section under Needs you, Running,
       Ready to start, In progress, Can't start yet, Done and Not needed. A row shows its
@@ -457,8 +470,8 @@ through a feature, so most of it is in how it looks and sounds.
     - **The card** (`#sections`, one `section.sec-row#sec-<key>` per section, only the
       picked one shown): the state glyph and word, why, the Suggested mark, the Needed
       toggle (`POST /api/stages`, disabled with the server's reason for Requirements,
-      Technical Design and Sign-off inside a plan and for a legacy skip), a live line with
-      Open session, what waits on the person, the stale reasons with the units "possibly
+      Technical Design and Sign-off inside a plan and for a legacy skip), a live line (the
+      running session's status), what waits on the person, the stale reasons with the units "possibly
       affected", for a blocked section what it needs and a button that starts the section
       that supplies it, the plan's stages, the build's units, the section's documents as
       chips (with revision and a stale flag) and a Start button per skill in its chain (the
@@ -797,7 +810,7 @@ folders and Claude Code's own install records; see
   above it: open decisions and validation checks (**Decisions Needed**, the Decide
   page), the break (Continue, Skip and Stop; Continue with no session open shows the
   choice of section and starts nothing), the unit gate on Build, the Commit sub-step of
-  Review, and Open session for a live session. Tatty does not run `/tt-workflow` or
+  Review, and a session's own question (Answer). Tatty does not run `/tt-workflow` or
   `/tt-workflow-lite`: a Start opens the section's skill in a new session. Before a
   Start it runs the toolbox's `tt-event.sh reconcile` in the feature's project, which
   `tt-workflow` did on every read of the state. The toolbox's records are changed only
@@ -824,7 +837,7 @@ folders and Claude Code's own install records; see
   - Before it opens, the work is put on a branch of its own (`ensure_branch`,
     "Branches and merging", below).
   - The page then opens that session's tab (see Workflow tabs, below). The
-    section list shows the section as running, with Open session pointing to the tab.
+    section list shows the section as running, and the Active sessions panel has the way to the tab.
 - **Updates and restarts:** an installed update isn't live until Tatty restarts,
   so after Check or Update now Settings says what needs it (`restart_needs`):
   this server, when Tatty itself was updated, and the sessions going, with the

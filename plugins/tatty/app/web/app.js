@@ -772,9 +772,11 @@ document.addEventListener("tt-expanded", toastsSeen);
 
 function feedEvent(ev) {
   alertFrom(ev);
-  if (ev.type === "ask") { feed.append(questionCard(ev)); ring(); toastAsk(ev); if (compactQuestions) compactQuestions.ask(ev); }
+  if (ev.type === "ask") { feed.append(questionCard(ev)); ring(); toastAsk(ev); if (compactQuestions) compactQuestions.ask(ev); if (typeof needsChanged === "function") needsChanged(ev.feature); }
   else if (ev.type === "answered") {
+    const was = asks.get(ev.id); // (answered() drops it)
     answered(ev);
+    if (typeof needsChanged === "function" && was) needsChanged(was.ev.feature);
     if (compactQuestions) compactQuestions.answered(ev.id);
     dropAlert(ev.id);
     dropToast(ev.id);

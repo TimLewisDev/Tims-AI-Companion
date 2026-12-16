@@ -73,4 +73,5 @@ function gateSeen(ev) {
   if (!ev.feature) return;
   featureCache.delete(ev.feature);
   if (pageEls.feature.classList.contains("on") && featureView && featureView.name === ev.feature) refreshFeature(ev.feature);
+  else needsChanged(ev.feature); // (a workflow tab of it, or the lists: the break shows there too)
 }

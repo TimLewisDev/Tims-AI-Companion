@@ -7,8 +7,8 @@ the production mode's Jira board (from a sample board) and task boards
 (check_tasks), and the design mode's User Stories board (check_stories). Uses
 page-check.py's DevTools client. Standard library only.
 
-usage: features-check.py <browser exe> <page url> [feature | --stories | --tasks | --export | --whiteboard | --notepad | --diagram | --tabs | --actions | --sections | --split | --chats | --settings | --archive | --stages | --review | --commit | --mr | --pool | --suggestions | --decide | --loading | --launcher | --modes | --debug | --diff | --documents | --brainstorm | --jira | --validate | --intake | --qa | --mrs | --viewers]
-       features-check.py attach <devtools port> [feature | --stories | --tasks | --export | --whiteboard | --notepad | --diagram | --tabs | --actions | --sections | --split | --chats | --settings | --archive | --stages | --review | --commit | --mr | --pool | --suggestions | --decide | --loading | --launcher | --modes | --debug | --diff | --documents | --brainstorm | --jira | --validate | --intake | --qa | --mrs | --viewers]
+usage: features-check.py <browser exe> <page url> [feature | --stories | --tasks | --export | --whiteboard | --notepad | --diagram | --tabs | --needs | --actions | --sections | --split | --chats | --settings | --archive | --stages | --review | --commit | --mr | --pool | --suggestions | --decide | --loading | --launcher | --modes | --debug | --diff | --documents | --brainstorm | --jira | --validate | --intake | --qa | --mrs | --viewers]
+       features-check.py attach <devtools port> [feature | --stories | --tasks | --export | --whiteboard | --notepad | --diagram | --tabs | --needs | --actions | --sections | --split | --chats | --settings | --archive | --stages | --review | --commit | --mr | --pool | --suggestions | --decide | --loading | --launcher | --modes | --debug | --diff | --documents | --brainstorm | --jira | --validate | --intake | --qa | --mrs | --viewers]
 --settings only the Settings page's connections, session and step models, and a model picker; it
 changes a step's model and puts it back, so run it on a server with a throwaway TT_CONFIG_DIR;
 --tabs only the workflow tabs on the Features page, from sample sessions (nothing is started);
@@ -16,6 +16,10 @@ changes a step's model and puts it back, so run it on a server with a throwaway 
 started): a Start button per section, Quick start, Revise or start fresh, the units a plan revision may affect with Reopen
 and Accept, a running section, going back from Review and Merge, and the attention strip (Decisions Needed, the break's
 Continue, Skip and Stop and the section choice that follows, the unit gate, Commit);
+--needs only what waits on the person, on a workflow tab and on the Overview (the page's api() stood in for: nothing is started or
+written): the Needs-you banner above the session (a break's Continue, Skip and Stop, a question the session asked, gone when
+answered), the Overview counting that question and putting its section under Needs you, the Active sessions panel whose status
+opens the session, and the session's button back to the Overview;
 --sections only the Features page's table, from sample live states (the page's api() stood in for: nothing is started);
 --split only the documents split beside a workflow tab: it starts two sessions (no terminal opens), uses real mouse input and
 writes nothing to the features, so a throwaway home is still best;
@@ -1859,6 +1863,104 @@ def check_stages(p):
     res["reviewGroupBack"] = p.js("(() => { const r = document.querySelector('.overview .ag-row[data-key=\"review\"]'); return r ? r.closest('.ag-grp').querySelector('.ag-grp-h').firstChild.textContent : null; })()")
     res["reviewRowBack"] = p.js(review_row)
     p.call("Emulation.clearDeviceMetricsOverride")
+    return res
+
+
+def check_needs(p):
+    """What waits on the person, from a stand-in feature and session in the page (the page's api() stood in for: nothing is
+    started or written): the Needs-you banner above a workflow tab's session, hidden while nothing waits, showing a break's
+    Continue, Skip and Stop and the question the session asked (its Answer link, gone once answered); the Overview counting
+    the same question, putting its running section under Needs you, and its Active sessions panel, whose status is the
+    button that opens the session (the section card keeps only "running"); and the tab's button back to the Overview."""
+    res, problems = {}, []
+    def need(ok, what):
+        if not ok:
+            problems.append(what)
+    install_section_helpers(p)
+    p.js("""(() => {
+      window.__real = { api, confirm };
+      window.__sent = [];
+      window.__sample = [{ tag: 's-n1', feature: 'Demo', name: 'Demo : Plan', status: 'running', started: Date.now() / 1000 - 60, project: 'p', command: '/tt-workflow', usage: null }];
+      window.__feat = { name: 'Demo', title: 'Demo feature', folder: 'C:/f/Demo', project: 'C:/work/proj', projectFrom: 'chosen', stages: [], profile: null, merge: {}, review: {},
+        gate: null, unitGate: null, decide: null, validate: null, sessions: window.__sample, toolbox: true, unitList: [], events: [], docList: [], notes: [],
+        tasks: { done: 0, total: 0 }, units: { done: 0, total: 0 }, updated: Date.now() / 1000, suggested: 'plan',
+        sections: window.__secs({ explore: 'done', plan: 'doing' }, { plan: { canStart: false, running: { tag: 's-n1', name: 'Demo : Plan' } } }) };
+      api = async (path, body) => {
+        if (path === '/api/sessions') return window.__sample;
+        if (path.startsWith('/api/feature?')) return window.__feat;
+        if (path.startsWith('/api/decide')) return { items: [] };
+        if (path === '/api/gate') { window.__sent.push({ path, ...body }); window.__feat = { ...window.__feat, gate: { ...window.__feat.gate, answer: body.choice } }; return { ok: true, choice: body.choice, ask: true, sections: window.__feat.sections.filter(s => s.canStart) }; }
+        return window.__real.api(path, body);
+      };
+      sessionInfo.set('s-n1', window.__sample[0]);
+      featureCache.set('Demo', window.__feat);
+      location.hash = '#workflows/s-n1'; return 1; })()""")
+    wait(p, "!!document.querySelector('#page-home #session-needs') && !!document.querySelector('#page-home .live-head')")
+    shown = "(n => !!n && getComputedStyle(n).display !== 'none')(document.querySelector('#session-needs'))"
+    res["quiet"] = p.js(shown)
+    need(res["quiet"] is False, "the banner shows while nothing waits")
+    res["button"] = p.js("(document.querySelector('#page-home .live-head button.right') || {}).textContent || null")
+    need(res["button"] == "Overview", "the session's button back is not called Overview")
+
+    # a break the workflow waits at: the banner appears (the gate event), above the session
+    p.js("window.__feat = { ...window.__feat, gate: { label: 'Scope', step: 'scope', skippable: true, why: '', answer: '' } }; gateSeen({ type: 'gate', feature: 'Demo' }); 1")
+    wait(p, "!!document.querySelector('#session-needs #gate-continue')")
+    res["gate"] = p.js("""({ shown: %s, continue: !!document.querySelector('#session-needs #gate-continue'), skip: !!document.querySelector('#session-needs #gate-skip'),
+        stop: !!document.querySelector('#session-needs #gate-stop'), above: document.querySelector('#session-needs').compareDocumentPosition(document.querySelector('#page-home .card.live')) & 4 ? true : false,
+        text: document.querySelector('#session-needs').innerText.replace(/\\s+/g, ' ').trim() })""" % shown)
+    need(res["gate"]["shown"] and res["gate"]["continue"] and res["gate"]["skip"] and res["gate"]["stop"] and res["gate"]["above"], "the break's buttons are not above the session")
+    p.js("document.querySelector('#session-needs #gate-continue').click(); 1")
+    wait(p, "window.__sent.length === 1")
+    # (the answer sets which section starts next: the banner asks, and a choice goes to the Overview and opens that section's Start panel)
+    wait(p, "!!document.querySelector('#session-needs #section-ask')")
+    res["continued"] = {"sent": p.js("(({ path, name, choice }) => ({ path, name, choice }))(window.__sent[0])"),
+                        "ask": p.js("[...document.querySelectorAll('#session-needs #section-ask button')].map(b => b.textContent)")}
+    need(res["continued"]["sent"].get("choice") == "continue" and res["continued"]["ask"], "Continue is not sent from the tab, or the section choice does not follow")
+    p.js("document.querySelector('#session-needs #section-ask button').click(); 1")
+    wait(p, "location.hash === '#feature/Demo' && !!document.querySelector('#page-feature .start-panel')")
+    res["continued"]["opened"] = p.js("({ hash: location.hash, panel: (document.querySelector('#page-feature .start-panel .start-title') || {}).textContent || null })")
+    p.js("sectionAsk = null; location.hash = '#workflows/s-n1'; 1")
+    wait(p, "!!document.querySelector('#page-home #session-needs') && !document.querySelector('#session-needs #section-ask')")
+
+    # a question the session asked
+    p.js("""onEvent({ type: 'ask', id: 'q9', tag: 's-n1', feature: 'Demo', source: 'Demo : Plan', ts: Date.now() / 1000, link: '#workflows/s-n1/ask/q9',
+        questions: [{ question: 'Which approach?', options: [{ label: 'A', description: '' }, { label: 'B', description: '' }] }] }); 1""")
+    wait(p, "!!document.querySelector('#session-needs .ask-waiting')")
+    res["ask"] = p.js("""({ shown: %s, text: document.querySelector('#session-needs').innerText.replace(/\\s+/g, ' ').trim(),
+        href: document.querySelector('#session-needs .ask-waiting').getAttribute('href') })""" % shown)
+    need(res["ask"]["shown"] and "waiting for your answer" in res["ask"]["text"] and res["ask"]["href"] == "#workflows/s-n1/ask/q9", "the question is not in the tab's banner")
+    # the Overview counts it too
+    p.js("""(() => { document.querySelectorAll('.overview').forEach(n => n.remove()); const o = overview(window.__feat); document.body.append(o); return 1; })()""")
+    res["overviewAsk"] = p.js("""({ attention: (document.querySelector('#attention') || {}).innerText || null, calm: !!document.querySelector('.ag-calm:not([hidden])'),
+        groups: [...document.querySelectorAll('.overview .ag-grp')].map(g => g.querySelector('.ag-grp-h').firstChild.textContent + ': ' + [...g.querySelectorAll('.ag-row')].map(r => r.dataset.key).join(',')),
+        waits: featureWaits(window.__feat).map(w => w.key + ':' + w.go) })""")
+    need("waiting for your answer" in (res["overviewAsk"]["attention"] or "") and not res["overviewAsk"]["calm"], "the Overview's Needs you leaves out the question")
+    need("Needs you: plan" in res["overviewAsk"]["groups"], "the section that asked is not under Needs you")
+    need("ask:Answer" in res["overviewAsk"]["waits"], "the Features list's count leaves out the question")
+    # the Active sessions panel: the status is the way in, and the section card keeps only "running"
+    res["sessions"] = p.js("""(() => { const a = document.querySelector('#active-sessions a.ag-sess-go');
+        return { panel: !!document.querySelector('#active-sessions'), href: a ? a.getAttribute('href') : null, text: a ? a.innerText.replace(/\\s+/g, ' ').trim() : null,
+                 name: (document.querySelector('#active-sessions .ag-sess-name') || {}).textContent || null,
+                 sectionRun: (document.querySelector('#sec-plan .sec-run') || {}).textContent || null, sectionLink: !!document.querySelector('#sec-plan .sec-acts a') }; })()""")
+    need(res["sessions"]["href"] == "#workflows/s-n1" and "Open session" in (res["sessions"]["text"] or ""), "the status is not a button to the session")
+    need(res["sessions"]["sectionRun"] == "running" and not res["sessions"]["sectionLink"], "the section card still has its own Open session link")
+    # answered: gone everywhere
+    p.js("onEvent({ type: 'answered', id: 'q9', tag: 's-n1', declined: false, answers: { 'Which approach?': 'A' } }); 1")
+    wait(p, "!document.querySelector('#session-needs .ask-waiting')")
+    res["answered"] = {"shown": p.js(shown), "waits": p.js("featureWaits(window.__feat).length")}
+    need(res["answered"]["shown"] is False and res["answered"]["waits"] == 0, "the question stays in Needs you after it is answered")
+    # no session going: no panel
+    p.js("""(() => { document.querySelectorAll('.overview').forEach(n => n.remove());
+        const o = overview({ ...window.__feat, sessions: [], sections: window.__secs({ explore: 'done', plan: 'doing' }) }); document.body.append(o); return 1; })()""")
+    res["none"] = p.js("!document.querySelector('#active-sessions')")
+    need(res["none"] is True, "the Active sessions panel shows with no session going")
+    p.js("document.querySelectorAll('.overview').forEach(n => n.remove()); 1")
+    # the button back goes to the Overview
+    p.js("document.querySelector('#page-home .live-head button.right').click(); 1")
+    wait(p, "location.hash === '#feature/Demo'")
+    res["back"] = p.js("location.hash")
+    p.js("api = window.__real.api; location.hash = '#home'; 1")
+    res["problems"] = problems
     return res
 
 
@@ -4097,12 +4199,12 @@ def main(argv):
         time.sleep(0.5)
         leave_hub(p)
         out = {}
-        if feature in ("--stories", "--tasks", "--jira", "--export", "--whiteboard", "--notepad", "--diagram", "--tabs", "--actions", "--sections", "--split", "--chats", "--settings", "--archive", "--stages", "--review", "--commit", "--mr", "--mrs", "--pool", "--suggestions", "--decide", "--validate", "--intake", "--loading", "--launcher", "--modes", "--debug", "--diff", "--qa", "--documents", "--brainstorm", "--viewers"):
+        if feature in ("--stories", "--tasks", "--jira", "--export", "--whiteboard", "--notepad", "--diagram", "--tabs", "--needs", "--actions", "--sections", "--split", "--chats", "--settings", "--archive", "--stages", "--review", "--commit", "--mr", "--mrs", "--pool", "--suggestions", "--decide", "--validate", "--intake", "--loading", "--launcher", "--modes", "--debug", "--diff", "--qa", "--documents", "--brainstorm", "--viewers"):
             out[feature[2:]] = {"--stories": check_stories, "--tasks": check_tasks, "--jira": check_jira, "--export": check_export,
-                                "--whiteboard": check_whiteboard, "--notepad": check_notepad, "--diagram": check_diagram, "--tabs": check_tabs, "--actions": check_actions, "--sections": check_sections, "--split": check_split,
+                                "--whiteboard": check_whiteboard, "--notepad": check_notepad, "--diagram": check_diagram, "--tabs": check_tabs, "--needs": check_needs, "--actions": check_actions, "--sections": check_sections, "--split": check_split,
                                 "--chats": check_chats, "--settings": check_settings, "--archive": check_archive, "--stages": check_stages, "--review": check_review, "--commit": check_commit, "--mr": check_mr, "--mrs": check_mrs, "--pool": check_pool, "--suggestions": check_suggestions, "--decide": check_decide, "--validate": check_validate, "--intake": check_intake, "--loading": check_loading, "--launcher": check_launcher, "--modes": check_modes, "--debug": check_debug, "--diff": check_diff, "--qa": check_qa, "--documents": check_documents, "--brainstorm": check_brainstorm, "--viewers": check_viewers}[feature](p)
             print(json.dumps(out, indent=1))
-            return 1 if (out.get("actions", {}).get("problems") or out.get("settings", {}).get("sectionSkills", {}).get("problems")
+            return 1 if (out.get("actions", {}).get("problems") or out.get("needs", {}).get("problems") or out.get("settings", {}).get("sectionSkills", {}).get("problems")
                          or out.get("viewers", {}).get("problems")) else 0
         wait(p, "document.querySelectorAll('#page-home .ag-frow, #page-hub .hub-card, #page-hub .hub-new').length > 0")
         leave_hub(p)

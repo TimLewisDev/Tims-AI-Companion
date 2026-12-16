@@ -347,3 +347,23 @@
 .ag-stack { color: var(--accent); border-color: color-mix(in srgb, var(--accent) 40%, transparent); }
 .ag-stack .ttype svg, .ag-stack-card .ttype svg { width: 13px; height: 13px; }
 a.ag-stack-card:hover { border-color: var(--accent); }
+
+/* ---------------------------------------------------------------- Needs you on a workflow tab */
+/* The Overview's banner, above the session. It is a .ag box only for its glass colours: it takes no more room than the
+   banner, and none at all while nothing waits. */
+.wf-needs { min-height: 0; width: auto; font-size: inherit; }
+.wf-needs:not(:has(> .ag-needs:not([hidden]))) { display: none; }
+.ag-needs .sec-attn-line em { font-style: normal; font-weight: 600; }
+
+/* ---------------------------------------------------------------- Active sessions */
+/* One row per session that is going: its name, and under it its status, which is the button that opens it. */
+.ag-sessions { display: flex; flex-direction: column; gap: 8px; padding: 12px 14px; align-self: stretch; }
+.ag-sess-h { margin: 0; display: flex; align-items: center; gap: 8px; font-size: 15px; font-weight: 700; letter-spacing: -.01em; }
+.ag-sess-h span { font-size: 11.5px; font-weight: 600; padding: 1px 8px; border-radius: 99px; background: var(--glass-soft); border: 1px solid var(--glass-line); color: var(--glass-dim); }
+.ag-sess { display: flex; flex-direction: column; gap: 4px; min-width: 0; }
+.ag-sess-name { display: flex; align-items: center; gap: 8px; font-size: 13.5px; font-weight: 650; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.ag a.ag-sess-go { position: relative; overflow: hidden; display: flex; align-items: center; gap: 10px; flex-wrap: wrap; padding: 11px 14px 9px; border-radius: 11px; text-decoration: none; color: var(--glass-ink);
+  background: var(--glass-soft); border: 1px solid var(--glass-line2); cursor: pointer; transition: background .15s, border-color .15s; }
+.ag a.ag-sess-go:hover, .ag a.ag-sess-go:focus-visible { background: color-mix(in srgb, var(--accent) 14%, var(--glass-soft)); border-color: color-mix(in srgb, var(--accent) 55%, transparent); }
+.ag a.ag-sess-go .chip { flex: 0 1 auto; min-width: 0; font-size: 12.5px; }
+.ag-sess-open { margin-left: auto; font-size: 12.5px; font-weight: 650; color: var(--accent); white-space: nowrap; }
