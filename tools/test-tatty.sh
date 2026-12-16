@@ -64,8 +64,8 @@ cat >"$T/claude.sh" <<'EOS'
 [ "${1:-}" = -p ] && case "$*" in *"reading a class diagram"*|*"You draw the class diagram"*) exec bash "$(dirname "$0")/claude-dg.sh" "$@" ;; esac
 # the task panel's "Write it for me" (it names its job in the system prompt): the stand-in is claude-tw.sh, made with its tests
 [ "${1:-}" = -p ] && case "$*" in *"You write up a task"*) exec bash "$(dirname "$0")/claude-tw.sh" "$@" ;; esac
-# the merge request page's agent (it names its job in the system prompt): the stand-in is claude-mr.sh, made with its tests
-[ "${1:-}" = -p ] && case "$*" in *"review comment on their merge request"*) exec bash "$(dirname "$0")/claude-mr.sh" "$@" ;; esac
+# the agent that looks into a merge request comment (it names its job in the system prompt): the stand-in is claude-mr.sh, made with its tests
+[ "${1:-}" = -p ] && case "$*" in *"review comment on a merge request"*) exec bash "$(dirname "$0")/claude-mr.sh" "$@" ;; esac
 # the Merge requests page's review of a colleague's request (it names its job in the system prompt): the stand-in is claude-mrs.sh, made with its tests
 [ "${1:-}" = -p ] && case "$*" in *"You review a colleague"*) exec bash "$(dirname "$0")/claude-mrs.sh" "$@" ;; esac
 # the same page's second look at the comments the person made (it names its job in the system prompt): the stand-in is claude-again.sh, made with its tests
@@ -1863,7 +1863,7 @@ gate_status Done "In Progress"
 
 fi
 if section mr; then
-echo "# the merge request page"
+echo "# a feature's merge request: shown on the Merge requests page"
 [ "$(code "$U/static/mr.js")" = 200 ] && ok "mr.js served" || bad "mr.js served"
 [ "$(code "$U/static/mr.css")" = 200 ] && ok "mr.css served" || bad "mr.css served"
 MR="$T/mrrepo"
@@ -1873,10 +1873,11 @@ git -C "$MR" remote add origin https://gitlab.example.com/group/proj.git
 git -C "$MR" switch -q -c feature/Mr-Demo; printf 'a\nB\nc\nd\n' >"$MR/src/widget.txt"; git -C "$MR" add -A; git -C "$MR" commit -q -m "feat: widget [KEY-2]"
 MRW=$(cd "$MR" && { pwd -W 2>/dev/null || pwd; })
 MD="$FX/features/Mr Demo"; mkdir -p "$MD"; printf '# Ticket\n' >"$MD/Mr Demo - Ticket.md"
-$PY -c "import json,os,sys; p=sys.argv[1]+'/branches.json'; d=json.load(open(p)) if os.path.exists(p) else {}; d['mr demo']={'repo':sys.argv[2],'branch':'feature/Mr-Demo','base':'main','created':1,'merge':{'state':'opened','url':'https://gitlab.example.com/group/proj/-/merge_requests/7','number':7,'host':'gitlab'}}; json.dump(d,open(p,'w'))" "$TATTY_HOME" "$MRW"
+$PY -c "import json,os,sys; p=sys.argv[1]+'/branches.json'; d=json.load(open(p)) if os.path.exists(p) else {}; d['mr demo']={'repo':sys.argv[2],'branch':'feature/Mr-Demo','base':'main','created':1,'merge':{'state':'opened','url':'https://gitlab.example.com/group/proj/-/merge_requests/17','number':17,'host':'gitlab'}}; json.dump(d,open(p,'w'))" "$TATTY_HOME" "$MRW"
 post /api/project "{\"name\":\"Mr Demo\",\"path\":\"$MRW\"}" >/dev/null
-# the host's CLI stands in: glab answers with canned JSON by what it is asked, and keeps what it was asked
-printf '%s' '{"iid":7,"title":"Add the widget","description":"Adds a widget.","state":"opened","draft":false,"web_url":"https://gitlab.example.com/group/proj/-/merge_requests/7","source_branch":"feature/Mr-Demo","target_branch":"main","sha":"abc123","author":{"username":"alex"},"head_pipeline":{"id":99,"status":"failed","web_url":"https://gitlab.example.com/p/1"},"assignees":[{"username":"alex"}],"reviewers":[{"username":"sam"},{"username":"robin"}],"labels":["bug","ui"],"milestone":{"title":"Sprint 4"},"created_at":"2026-10-30T10:00:00Z","updated_at":"2026-11-02T10:00:00Z","detailed_merge_status":"discussions_not_resolved","has_conflicts":false}' >"$T/mr-mr.json"
+post /api/mr/host '{"host":""}' >/dev/null
+# the host's CLI stands in: glab answers with canned JSON by what it is asked, and keeps every write apart (glab.writes)
+printf '%s' '{"iid":17,"title":"Add the widget","description":"Adds a widget.","state":"opened","draft":false,"web_url":"https://gitlab.example.com/group/proj/-/merge_requests/17","source_branch":"feature/Mr-Demo","target_branch":"main","sha":"abc123","diff_refs":{"base_sha":"b1","start_sha":"s1","head_sha":"abc123"},"author":{"username":"alex"},"head_pipeline":{"id":99,"status":"failed","web_url":"https://gitlab.example.com/p/1"},"assignees":[{"username":"alex"}],"reviewers":[{"username":"sam"},{"username":"robin"}],"labels":["bug","ui"],"milestone":{"title":"Sprint 4"},"created_at":"2026-10-30T10:00:00Z","updated_at":"2026-11-02T10:00:00Z","detailed_merge_status":"discussions_not_resolved","has_conflicts":false}' >"$T/mr-mr.json"
 printf '%s' '{"approvals_required":2,"approved_by":[{"user":{"username":"robin"}}]}' >"$T/mr-approvals.json"
 printf '%s' '[{"name":"lint","status":"success","web_url":"https://gitlab.example.com/j/1","stage":"check"},{"name":"unit-tests","status":"failed","web_url":"https://gitlab.example.com/j/2","stage":"test"},{"name":"build","status":"running","web_url":"","stage":"build"}]' >"$T/mr-jobs.json"
 printf '%s' '[{"id":"d1","notes":[{"id":11,"system":false,"body":"Please guard against null here.","author":{"username":"sam"},"created_at":"2026-11-01T10:00:00Z","resolvable":true,"resolved":false,"position":{"new_path":"src/widget.txt","new_line":2}},{"id":12,"system":false,"body":"Thanks.","author":{"username":"alex"},"created_at":"2026-11-01T11:00:00Z","resolvable":true,"resolved":false}]},{"id":"d2","notes":[{"id":21,"system":false,"body":"Looks good overall.","author":{"username":"sam"},"created_at":"2026-11-02T10:00:00Z","resolvable":false}]},{"id":"d3","notes":[{"id":31,"system":true,"body":"added 1 commit","author":{"username":"alex"}}]},{"id":"d4","notes":[{"id":41,"system":false,"body":"Typo.","author":{"username":"sam"},"created_at":"2026-11-03T10:00:00Z","resolvable":true,"resolved":true,"position":{"new_path":"docs/a.md","new_line":1}}]},{"id":"d5","notes":[{"id":61,"system":false,"body":"Rename this?","author":{"username":"sam"},"created_at":"2026-11-04T10:00:00Z","resolvable":true,"resolved":false,"position":{"new_path":"src/widget.txt","new_line":3}}]},{"id":"bad id;","notes":[{"id":51,"system":false,"body":"x"}]}]' >"$T/mr-disc.json"
@@ -1885,9 +1886,15 @@ cat >"$T/glab.sh" <<'EOS'
 #!/usr/bin/env bash
 d=$(dirname "$0")
 echo "$*" >>"$d/glab.log"
-for a in "$@"; do case $a in body=@*) cat "${a#body=@}" >"$d/glab-posted.txt" ;; esac; done
+body=""; case "$*" in *"--input -"*) body=$(cat) ;; esac
 case "$*" in
-*"-X POST"*) [ -f "$d/glab-post-fail" ] && { echo "403 Forbidden" >&2; exit 1; }; echo '{"id":99}' ;;
+*"--method POST"*|*"--method PUT"*)
+  [ -f "$d/glab-post-fail" ] && { echo "403 Forbidden" >&2; exit 1; }
+  { echo "$*"; [ -n "$body" ] && echo "BODY $body"; } >>"$d/glab.writes"; echo '{"id":99}' ;;
+*"users?username=sam"*) echo '[{"id":41,"username":"sam"}]' ;;
+*"users?username=kim"*) echo '[{"id":42,"username":"kim"}]' ;;
+*"users?username=robin"*) echo '[{"id":43,"username":"robin"}]' ;;
+*"users?username="*) echo '[]' ;;
 *"mr list"*) cat "$d/glab-answer" ;;
 */discussions*) cat "$d/mr-disc.json" ;;
 */changes*) cat "$d/mr-changes.json" ;;
@@ -1896,10 +1903,27 @@ case "$*" in
 *"api projects/"*) cat "$d/mr-mr.json" ;;
 esac
 EOS
-echo '[]' >"$T/glab-answer"; : >"$T/glab.log"
-get "/api/mr?name=Mr%20Demo" >"$T/j"
+echo '[]' >"$T/glab-answer"; : >"$T/glab.log"; rm -f "$T/glab.writes"
+# what the feature's own page kept before there was one page: carried over the first time the request is opened
+OLDST=$($PY - "$SRV" "$MD" 2>/dev/null <<'EOF'
+import importlib.util, pathlib, sys
+spec = importlib.util.spec_from_file_location("srv", sys.argv[1]); m = importlib.util.module_from_spec(spec)
+sys.dont_write_bytecode = True; spec.loader.exec_module(m)
+print(m.mr_old_file(pathlib.Path(sys.argv[2]), "state").as_posix())
+EOF
+)
+mkdir -p "$(dirname "$OLDST")"
+printf '%s' '{"threads":{"d4":{"recommendation":{"action":"rebut","summary":"From before.","points":["It was fine."],"change":{"steps":[],"files":[]},"draftReply":"No change."},"selected":false,"draft":{"text":"Kept from before.","edited":true,"commit":""},"result":null}}}' >"$OLDST"
+K17="gitlab-group_proj-17"
+get "/api/mr/key?name=Mr%20Demo" >"$T/j"
+[ "$(pick "$T/j" "(d['key'], d['why'])")" = "('$K17', '')" ] && ok "a feature's request is found by its key on the Merge requests page" || bad "the feature's key" "$(cat "$T/j")"
+[ "$(code -H "X-TT-Token: $K" "$U/api/mr/key?name=Nope")" = 404 ] && ok "no such feature" || bad "no such feature"
+LINKS=$(find "$T/home" -path "*mrs/links.json" 2>/dev/null | head -1)
+[ -n "$LINKS" ] && [ "$(pick "$LINKS" "(d['$K17']['feature'], d['$K17']['repo'].lower() == '$MRW'.replace(chr(92), '/').lower(), d['$K17']['carried'])")" = "('Mr Demo', True, True)" ] && ok "which repository it is in and which feature made it are kept" || bad "the link" "$(cat "$LINKS" 2>/dev/null)"
+get "/api/mrs/one?key=$K17" >"$T/j"
 pick "$T/j" "(d['mr']['provider'], d['mr']['title'], d['mr']['id'], d['mr']['state'], d['mr']['author'], d['mr']['source'], d['mr']['target'], d['mr']['pipeline']['status'])" >"$T/f"
-has "the request is read from GitLab" "$T/f" "('gitlab', 'Add the widget', '7', 'opened', 'alex', 'feature/Mr-Demo', 'main', 'failed')"
+has "the request is read from GitLab, in the feature's repository" "$T/f" "('gitlab', 'Add the widget', '17', 'opened', 'alex', 'feature/Mr-Demo', 'main', 'failed')"
+[ "$(pick "$T/j" "(d['roles'], d['feature'])")" = "(['author'], 'Mr Demo')" ] && ok "it is the person's own, because their feature made it (the list never named it)" || bad "roles of a feature's request" "$(pick "$T/j" "(d['roles'], d['feature'])")"
 pick "$T/j" "(d['mr']['assignees'], d['mr']['labels'], d['mr']['milestone'], d['mr']['created'][:10], d['mr']['stats'])" >"$T/f"
 has "who is assigned, its labels, milestone, dates and size" "$T/f" "(['alex'], ['bug', 'ui'], 'Sprint 4', '2026-10-30', {'add': 3, 'del': 1, 'files': 2})"
 [ "$(pick "$T/j" "[(r['name'], r['state']) for r in d['mr']['reviewers']]")" = "[('sam', 'pending'), ('robin', 'approved')]" ] && ok "its reviewers, and who has approved" || bad "its reviewers" "$(pick "$T/j" "d['mr']['reviewers']")"
@@ -1909,27 +1933,26 @@ has "who is assigned, its labels, milestone, dates and size" "$T/f" "(['alex'], 
 [ "$(pick "$T/j" "[t['id'] for t in d['mr']['threads']]")" = "['d1', 'd2', 'd4', 'd5']" ] && ok "its threads: system notes and odd ids left out" || bad "its threads" "$(pick "$T/j" "[t['id'] for t in d['mr']['threads']]")"
 pick "$T/j" "(d['mr']['threads'][0]['path'], d['mr']['threads'][0]['line'], len(d['mr']['threads'][0]['notes']), d['mr']['threads'][0]['resolved'])" >"$T/f"
 has "a thread knows its file, line and notes" "$T/f" "('src/widget.txt', 2, 2, False)"
-[ "$(pick "$T/j" "(d['mr']['threads'][1]['path'], d['mr']['threads'][2]['resolved'])")" = "('', True)" ] && ok "a general comment has no file; a resolved thread says so" || bad "general and resolved"
 [ "$(pick "$T/j" "[(f['path'], f['add'], f['del']) for f in d['mr']['files']]")" = "[('src/widget.txt', 2, 1), ('docs/a.md', 1, 0)]" ] && ok "its files, with their counts" || bad "its files" "$(pick "$T/j" "d['mr']['files']")"
-[ "$(pick "$T/j" "(d['state'], d['busy'], d['onSource'])")" = "({}, [], True)" ] && ok "nothing looked into yet, and the repo is on its branch" || bad "state, busy, onSource"
-hasnt "the host was only read, never written to" "$T/glab.log" " -X"
+pick "$T/j" "(d['state']['replies']['d4']['text'], d['state']['replies']['d4']['edited'], d['state']['replies']['d4']['recommendation']['summary'])" >"$T/f"
+has "what the feature's old page kept is carried over" "$T/f" "('Kept from before.', True, 'From before.')"
+[ "$(pick "$T/j" "(d['work']['branch'], d['work']['can'], bool(d['work']['dir']))")" = "('feature/Mr-Demo', True, True)" ] && ok "a session can work on it: the repository is on its branch" || bad "the work strip" "$(pick "$T/j" "d['work']")"
+[ ! -e "$T/glab.writes" ] && ok "the host was only read, never written to" || bad "nothing written" "$(cat "$T/glab.writes")"
 mv "$T/mr-approvals.json" "$T/mr-approvals.off"; mv "$T/mr-jobs.json" "$T/mr-jobs.off"
-get "/api/mr?name=Mr%20Demo&force=1" >"$T/j3"
+get "/api/mrs/one?key=$K17&force=1" >"$T/j3"
 pick "$T/j3" "(d['mr']['title'], d['mr']['approvals'], d['mr']['checks'], [r['state'] for r in d['mr']['reviewers']])" >"$T/f"
 has "a host that refuses approvals and jobs still gives the request" "$T/f" "('Add the widget', {'have': 0, 'need': 0}, [], ['pending', 'pending'])"
 mv "$T/mr-approvals.off" "$T/mr-approvals.json"; mv "$T/mr-jobs.off" "$T/mr-jobs.json"
-get "/api/mr?name=Mr%20Demo&force=1" >"$T/j3"
-hasnt "(nor with a field)" "$T/glab.log" " -f "
+get "/api/mrs/one?key=$K17&force=1" >"$T/j3"
 N1=$(wc -l <"$T/glab.log")
-get "/api/mr?name=Mr%20Demo" >"$T/j2"
+get "/api/mrs/one?key=$K17" >"$T/j2"
 [ "$(wc -l <"$T/glab.log")" = "$N1" ] && ok "a second look within a minute doesn't ask the host again" || bad "a second look within a minute doesn't ask the host again"
-get "/api/mr?name=Mr%20Demo&force=1" >"$T/j2"
-[ "$(wc -l <"$T/glab.log")" -gt "$N1" ] && ok "Refresh does" || bad "Refresh does"
-get "/api/mr/diff?name=Mr%20Demo&path=src/widget.txt" >"$T/j"
+N2=$(wc -l <"$T/glab.log")
+get "/api/mrs/state?key=$K17" >"$T/j2"
+[ "$(pick "$T/j2" "sorted(d)")" = "['busy', 'state', 'step']" ] && ok "the light read gives only what changes while the page is open" || bad "the light read" "$(head -c 200 "$T/j2")"
+[ "$(wc -l <"$T/glab.log")" = "$N2" ] && ok "and never asks the host" || bad "the light read asks the host"
+get "/api/mrs/diff?key=$K17&path=src/widget.txt" >"$T/j"
 [ "$(pick "$T/j" "[l for h in d['hunks'] for l in h['lines'] if l[0] in '+-']")" = "['-b', '+B', '+d']" ] && ok "a file's diff, lazily" || bad "a file's diff" "$(head -c 300 "$T/j")"
-[ "$(pick "$T/j" "d['threads']")" = "['d1', 'd5']" ] && ok "with the threads on it" || bad "with the threads on it"
-[ "$(code -H "X-TT-Token: $K" "$U/api/mr/diff?name=Mr%20Demo&path=nope.txt")" = 404 ] && ok "a file that isn't in it" || bad "a file that isn't in it"
-[ "$(code -H "X-TT-Token: $K" "$U/api/mr?name=Nope")" = 404 ] && ok "no such feature" || bad "no such feature"
 get "/api/feature?name=Mr%20Demo" >"$T/j"
 [ "$(pick "$T/j" "(d['merge']['mr']['open'], d['merge']['mr']['total'])")" = "(2, 3)" ] && ok "the rail is told how many comments are open" || bad "the rail's count" "$(pick "$T/j" "d['merge']")"
 [ "$(pick "$T/j" "(d['merge']['mr']['failed'], d['merge']['mr']['changes'], d['merge']['mr']['merge'])")" = "(1, 0, 'blocked')" ] && ok "and the Overview's button how many checks fail, who asked for changes, and if it can merge" || bad "the button's numbers" "$(pick "$T/j" "d['merge']['mr']")"
@@ -1946,137 +1969,158 @@ case "$prompt" in
 esac
 printf '{"type":"result","subtype":"success","is_error":false,"result":"","structured_output":{"action":"%s","summary":"The null guard is missing.","points":["Line 2 of `widget.txt` calls `Widget.Get()` with no null check.","Nothing else guards it."],"change":{"steps":["Return early in `Widget.Get()` when it is null."],"files":["src/widget.txt"]},"draftReply":"%s"},"total_cost_usd":0.02}\n' "$act" "$reply"
 EOS
-mrpost() { curl -s -o "$T/mj" -w '%{http_code}' -H "X-TT-Token: $K" -H 'Content-Type: application/json' -d "$2" "$U/api/mr/$1"; }
-mrwait() { local i; for i in $(seq 1 60); do get "/api/mr?name=Mr%20Demo" >"$T/mw"; [ "$(pick "$T/mw" "len(d['busy'])")" = 0 ] && return 0; sleep 0.3; done; return 1; }
+mrq() { curl -s -o "$T/mj" -w '%{http_code}' -H "X-TT-Token: $K" -H 'Content-Type: application/json' -d "$2" "$U/api/mrs/$1"; }
+mrwait() { local i; for i in $(seq 1 100); do get "/api/mrs/state?key=$K17" >"$T/mw"; [ "$(pick "$T/mw" "len(d['busy'])")" = 0 ] && return 0; sleep 0.3; done; return 1; }
 [ "$(code -H "X-TT-Token: $K" -H 'Content-Type: application/json' -d '{"host":"nonsense"}' "$U/api/mr/host")" = 400 ] && ok "a host kind is one of the known ones" || bad "a host kind is checked"
-[ "$(mrpost recommend '{"name":"Mr Demo","thread":"nope"}')" = 400 ] && ok "a comment that isn't there" || bad "a comment that isn't there"
-[ "$(mrpost recommend '{"name":"No Such","thread":"d1"}')" = 404 ] && ok "no such feature" || bad "no such feature"
-[ "$(mrpost recommend '{"name":"Mr Demo","thread":"d1"}')" = 202 ] && ok "Recommend action starts the agent" || bad "Recommend action starts the agent" "$(cat "$T/mj")"
+[ "$(mrq recommend "{\"key\":\"$K17\",\"tid\":\"nope\"}")" = 400 ] && ok "a comment that isn't there" || bad "a comment that isn't there"
+[ "$(mrq recommend "{\"key\":\"$K17\",\"tid\":\"d1\"}")" = 202 ] && ok "Recommend action starts the agent" || bad "Recommend action starts the agent" "$(cat "$T/mj")"
 mrwait && ok "and it finishes" || bad "and it finishes"
-pick "$T/mw" "(d['state']['d1']['recommendation']['action'], d['state']['d1']['recommendation']['summary'], d['state']['d1']['recommendation']['change']['files'], d['state']['d1']['draft']['text'])" >"$T/f"
+pick "$T/mw" "(d['state']['replies']['d1']['recommendation']['action'], d['state']['replies']['d1']['recommendation']['summary'], d['state']['replies']['d1']['recommendation']['change']['files'], d['state']['replies']['d1']['text'])" >"$T/f"
 has "its recommendation is kept" "$T/f" "('act', 'The null guard is missing.', ['src/widget.txt'], '')"
-[ "$(pick "$T/mw" "(len(d['state']['d1']['recommendation']['points']), 'Widget.Get()' in d['state']['d1']['recommendation']['points'][0], d['state']['d1']['recommendation']['change']['steps'])")" = "(2, True, ['Return early in \`Widget.Get()\` when it is null.'])" ] && ok "the answer comes as points and steps, to be laid out" || bad "points and steps" "$(pick "$T/mw" "d['state']['d1']['recommendation']")"
-[ "$(pick "$T/mw" "(d['state']['d1']['recommendation']['reasoning'].startswith('- '), d['state']['d1']['recommendation']['change']['description'].startswith('1. '))")" = "(True, True)" ] && ok "and the plain text the session reads is made from them" || bad "plain text from points and steps"
-N2=$(wc -l <"$T/glab.log")
-get "/api/mr/state?name=Mr%20Demo" >"$T/j2"
-[ "$(pick "$T/j2" "sorted(d)")" = "['busy', 'state', 'step']" ] && ok "the light read gives only what changes while the page is open" || bad "the light read" "$(head -c 200 "$T/j2")"
-[ "$(wc -l <"$T/glab.log")" = "$N2" ] && ok "and never asks the host" || bad "the light read asks the host"
-[ "$(code -H "X-TT-Token: $K" "$U/api/mr/state?name=Nope")" = 404 ] && ok "(no such feature)" || bad "the light read of no such feature"
+[ "$(pick "$T/mw" "(len(d['state']['replies']['d1']['recommendation']['points']), d['state']['replies']['d1']['recommendation']['change']['steps'])")" = "(2, ['Return early in \`Widget.Get()\` when it is null.'])" ] && ok "the answer comes as points and steps, to be laid out" || bad "points and steps" "$(pick "$T/mw" "d['state']['replies']['d1']['recommendation']")"
 has "the agent was given the comment" "$T/mr.prompt" "Please guard against null here."
 has "and the diff around it" "$T/mr.prompt" "+B"
 has "it may only read" "$T/mr.args" "Read,Glob,Grep"
 has "and answers in a shape" "$T/mr.args" "--json-schema"
-[ "$(pick "$T/mw" "d['state']['d1']['draft']['text']")" = "" ] && ok "(an act's reply isn't put in the draft until it is ticked)" || bad "an act's reply waits for the tick"
-[ "$(mrpost recommend '{"name":"Mr Demo","thread":"d2"}')" = 202 ] && ok "another comment" || bad "another comment"
+[ "$(mrq recommend "{\"key\":\"$K17\",\"tid\":\"d2\"}")" = 202 ] && ok "another comment" || bad "another comment"
 mrwait
-pick "$T/mw" "(d['state']['d2']['recommendation']['action'], d['state']['d2']['draft']['text'])" >"$T/f"
-has "a rebut's reply is drafted at once (not sent)" "$T/f" "('rebut', 'Thanks, nothing to change.')"
+pick "$T/mw" "(d['state']['replies']['d2']['recommendation']['action'], d['state']['replies']['d2']['text'])" >"$T/f"
+has "a rebut's reply is drafted at once (not sent); an act's waits for the tick" "$T/f" "('rebut', 'Thanks, nothing to change.')"
 touch "$T/mr-slow"
-[ "$(mrpost recommend '{"name":"Mr Demo","thread":"d4"}')" = 202 ] && ok "a slow one" || bad "a slow one"
-[ "$(mrpost recommend '{"name":"Mr Demo","thread":"d4"}')" = 409 ] && ok "the same comment twice is refused" || bad "the same comment twice is refused"
+[ "$(mrq recommend "{\"key\":\"$K17\",\"tid\":\"d4\"}")" = 202 ] && ok "a slow one" || bad "a slow one"
+[ "$(mrq recommend "{\"key\":\"$K17\",\"tid\":\"d4\"}")" = 409 ] && ok "the same comment twice is refused" || bad "the same comment twice is refused"
 mrwait; rm -f "$T/mr-slow"
-touch "$T/mr-fail"; mrpost recommend '{"name":"Mr Demo","thread":"d5"}' >/dev/null; mrwait; rm -f "$T/mr-fail"
-get "/api/mr?name=Mr%20Demo" >"$T/mw"
+[ "$(pick "$T/mw" "d['state']['replies']['d4']['text']")" = "Kept from before." ] && ok "a new recommendation never writes over the person's own draft" || bad "the person's draft" "$(pick "$T/mw" "d['state']['replies']['d4']")"
+touch "$T/mr-fail"; mrq recommend "{\"key\":\"$K17\",\"tid\":\"d5\"}" >/dev/null; mrwait; rm -f "$T/mr-fail"
 has "a failed run says why" "$T/mw" "network is down"
-[ "$(pick "$T/mw" "d['state']['d5']['recommendation'].get('action')")" = "None" ] && ok "and keeps no recommendation it didn't make" || bad "no recommendation kept"
-touch "$T/mr-fail"; mrpost recommend '{"name":"Mr Demo","thread":"d4"}' >/dev/null; mrwait; rm -f "$T/mr-fail"
-get "/api/mr?name=Mr%20Demo" >"$T/mw"
-[ "$(pick "$T/mw" "(d['state']['d4']['recommendation']['action'], 'network is down' in d['state']['d4']['recommendation']['error'])")" = "('act', True)" ] && ok "a failed second look keeps the earlier recommendation, and says why" || bad "a failed second look"
+[ "$(pick "$T/mw" "d['state']['replies']['d5']['recommendation'].get('action')")" = "None" ] && ok "and keeps no recommendation it didn't make" || bad "no recommendation kept"
 # ticking Make this change
-[ "$(mrpost select '{"name":"Mr Demo","thread":"d1","on":true}')" = 200 ] && ok "Make this change is ticked" || bad "Make this change is ticked" "$(cat "$T/mj")"
-get "/api/mr?name=Mr%20Demo" >"$T/mw"
-pick "$T/mw" "(d['state']['d1']['selected'], d['state']['d1']['draft']['text'], d['state']['d1']['draft']['edited'])" >"$T/f"
-has "the reply is drafted for it, and is only a draft" "$T/f" "(True, 'Good catch: I will guard it.', False)"
-hasnt "nothing was sent to the host" "$T/glab.log" " -X"
-[ "$(mrpost draft '{"name":"Mr Demo","thread":"d1","text":"Good catch, fixed."}')" = 200 ] && ok "an edited reply is kept" || bad "an edited reply is kept"
-get "/api/mr?name=Mr%20Demo" >"$T/mw"
-[ "$(pick "$T/mw" "(d['state']['d1']['draft']['text'], d['state']['d1']['draft']['edited'])")" = "('Good catch, fixed.', True)" ] && ok "marked as the person's own" || bad "marked as the person's own"
-[ "$(mrpost select '{"name":"Mr Demo","thread":"d5","on":true}')" = 200 ] && ok "ticking a comment nobody has looked into starts that" || bad "ticking a comment nobody has looked into"
+[ "$(mrq select "{\"key\":\"$K17\",\"tid\":\"d1\",\"on\":true}")" = 200 ] && ok "Make this change is ticked" || bad "Make this change is ticked" "$(cat "$T/mj")"
+pick "$T/mj" "(d['reply']['selected'], d['reply']['text'], d['reply']['edited'], d['waiting'])" >"$T/f"
+has "the reply is drafted for it, and is only a draft (the page is given it at once)" "$T/f" "(True, 'Good catch: I will guard it.', False, False)"
+[ ! -e "$T/glab.writes" ] && ok "nothing was sent to the host" || bad "nothing sent" "$(cat "$T/glab.writes")"
+[ "$(mrq select "{\"key\":\"$K17\",\"tid\":\"nope\",\"on\":true}")" = 400 ] && ok "a comment that isn't there can't be ticked" || bad "tick of nothing"
+[ "$(mrq select "{\"key\":\"$K17\",\"tid\":\"d5\",\"on\":true}")" = 200 ] && ok "ticking a comment nobody has looked into starts that" || bad "ticking a comment nobody has looked into"
 has "(and says it is waiting)" "$T/mj" '"waiting": true'
-mrwait; get "/api/mr?name=Mr%20Demo" >"$T/mw"
-[ "$(pick "$T/mw" "d['state']['d5']['recommendation']['action']")" = act ] && ok "and its recommendation arrives" || bad "its recommendation arrives"
-[ "$(pick "$T/mw" "d['state']['d5']['draft']['text']")" = "Good catch: I will guard it." ] && ok "and fills the draft, because it was ticked" || bad "fills the draft"
-mrpost select '{"name":"Mr Demo","thread":"d5","on":false}' >/dev/null
-# making the changes
-[ "$(mrpost change '{"name":"Mr Demo"}')" = 200 ] && ok "Make 1 change starts a session" || bad "Make 1 change starts a session" "$(cat "$T/mj")"
-has "it runs the skill for it" "$T/mj" "Prompt: /tatty:mr-change"
-has "with the facts after it" "$T/mj" "Changes: "
-has "naming the state file and the script" "$T/mj" "mrstate.sh"
-has "named for the stage" "$T/mj" '"name": "Mr Demo : MR changes"'
-has "the comment is in the changes file" "$MD/.tt/MR Changes.md" "Please guard against null here."
-has "with what was recommended, as steps" "$MD/.tt/MR Changes.md" "1. Return early in"
-STATE=$(grep -o 'State: [^\\"]*state.json' "$T/mj" | head -1 | sed 's/^State: //')
-[ -f "$STATE" ] && ok "the state file is where it said" || bad "the state file is where it said" "$STATE"
-MRS="$root/plugins/tatty/scripts/mrstate.sh"
-expect_rc() { local n=$1 want=$2; shift 2; "$@" >"$T/o" 2>&1; local rc=$?; [ "$rc" = "$want" ] && ok "$n" || bad "$n" "exit $rc: $(head -c 200 "$T/o")"; }
-expect_rc "a comment that wasn't chosen can't be given a result" 1 bash "$MRS" result "$STATE" d2 applied "x"
-expect_rc "a result must be applied, skipped or blocked" 2 bash "$MRS" result "$STATE" d1 done "x"
-expect_rc "the session records what it did" 0 bash "$MRS" result "$STATE" d1 applied "guarded the null"
-bash "$MRS" show "$STATE" >"$T/o"; has "and it is listed" "$T/o" "d1	act	applied	guarded the null"
-[ "$(mrpost change '{"name":"Mr Demo"}')" = 409 ] && ok "with every ticked change made, there is nothing to start" || bad "nothing left to start" "$(cat "$T/mj")"
+mrwait
+[ "$(pick "$T/mw" "(d['state']['replies']['d5']['recommendation']['action'], d['state']['replies']['d5']['text'])")" = "('act', 'Good catch: I will guard it.')" ] && ok "and its recommendation arrives and fills the draft, because it was ticked" || bad "d5 after the tick" "$(pick "$T/mw" "d['state']['replies']['d5']")"
+mrq select "{\"key\":\"$K17\",\"tid\":\"d5\",\"on\":false}" >/dev/null
+# making the changes: the ticked comments go to the Work with Claude session
+[ "$(mrq work/changes "{\"key\":\"$K17\"}")" = 200 ] && ok "Make 1 change is ready for the working session" || bad "Make 1 change" "$(cat "$T/mj")"
+has "with the message the page sends it" "$T/mj" "review comment I ticked"
+CHF=$(find "$T/home" -path "*mrs/$K17.changes.md" 2>/dev/null | head -1)
+[ -n "$CHF" ] && ok "the changes file is written" || bad "the changes file"
+has "the comment is in the changes file" "$CHF" "Please guard against null here."
+has "with what was recommended, as steps" "$CHF" "1. Return early in"
+hasnt "and only the ticked comment" "$CHF" "Rename this?"
+get "/api/mrs/state?key=$K17" >"$T/mw"
+[ "$(pick "$T/mw" "d['state']['changes']['tids']")" = "['d1']" ] && ok "what was asked for is kept until it is committed" || bad "changes kept" "$(pick "$T/mw" "d['state']['changes']")"
 # after the commit, the reply says where
 printf 'x\n' >"$MR/src/guard.txt"
-sha_before=$(git -C "$MR" rev-parse --short HEAD)
-[ "$(curl -s -o "$T/fc" -w '%{http_code}' -H "X-TT-Token: $K" -H 'Content-Type: application/json' -d '{"name":"Mr Demo","files":["src/guard.txt"],"message":"fix: guard it"}' "$U/api/commit")" = 200 ] && ok "the change is committed from the Commit page" || bad "the change is committed" "$(cat "$T/fc")"
+[ "$(curl -s -o "$T/fc" -w '%{http_code}' -H "X-TT-Token: $K" -H 'Content-Type: application/json' -d '{"name":"Mr Demo","files":["src/guard.txt"],"message":"fix: guard it"}' "$U/api/commit")" = 200 ] && ok "the change is committed (here from the Commit page)" || bad "the change is committed" "$(cat "$T/fc")"
 SHA=$(git -C "$MR" rev-parse --short HEAD)
-get "/api/mr?name=Mr%20Demo" >"$T/mw"
-pick "$T/mw" "(d['state']['d1']['draft']['commit'], d['state']['d1']['draft']['text'])" >"$T/f"
-has "the reply is told the commit" "$T/f" "('$SHA', 'Good catch, fixed. (Fixed in $SHA.)')"
-[ "$(pick "$T/mw" "d['state']['d2']['draft']['commit']")" = "" ] && ok "a comment that wasn't changed isn't" || bad "a comment that wasn't changed isn't"
-hasnt "and still nothing was written to the host" "$T/glab.log" " -X"
-# Post reply: the one write, and only when asked
-[ "$(mrpost reply '{"name":"Mr Demo","thread":"d1","text":"   "}')" = 400 ] && ok "an empty reply isn't posted" || bad "an empty reply isn't posted"
-[ "$(mrpost reply '{"name":"Mr Demo","thread":"nope","text":"x"}')" = 400 ] && ok "nor to a comment that isn't there" || bad "nor to a comment that isn't there"
-[ "$(mrpost reply '{"name":"No Such","thread":"d1","text":"x"}')" = 404 ] && ok "nor for no such feature" || bad "nor for no such feature"
-hasnt "(so far: no write to the host)" "$T/glab.log" " -X"
+get "/api/mrs/state?key=$K17" >"$T/mw"
+pick "$T/mw" "(d['state']['replies']['d1']['commit'], d['state']['replies']['d1']['text'], d['state']['replies']['d1']['result']['status'], d['state']['changes'])" >"$T/f"
+has "the reply is told the commit, and the comment is marked made" "$T/f" "('$SHA', 'Good catch: I will guard it. (Fixed in $SHA.)', 'applied', None)"
+[ "$(pick "$T/mw" "d['state']['replies']['d2'].get('commit', '')")" = "" ] && ok "a comment that wasn't ticked isn't" || bad "a comment that wasn't changed isn't"
+[ "$(mrq work/changes "{\"key\":\"$K17\"}")" = 409 ] && ok "with every ticked change made, there is nothing to start" || bad "nothing left to start" "$(cat "$T/mj")"
+[ ! -e "$T/glab.writes" ] && ok "and still nothing was written to the host" || bad "nothing written yet" "$(cat "$T/glab.writes")"
+# a reply goes from the confirm sheet, as on any request
+[ "$(mrq preview "{\"key\":\"$K17\",\"items\":[{\"kind\":\"reply\",\"tid\":\"d1\"}]}")" = 200 ] && ok "the reply is shown before it goes" || bad "reply preview" "$(cat "$T/mj")"
+DIG=$(pick "$T/mj" "d['digest']")
+has "word for word" "$T/mj" "(Fixed in $SHA.)"
+[ "$(mrq post "{\"key\":\"$K17\",\"items\":[{\"kind\":\"reply\",\"tid\":\"d1\"}],\"confirm\":\"0123456789abcdef01234567\"}")" = 409 ] && ok "not under a hash that wasn't shown" || bad "wrong hash"
 touch "$T/glab-post-fail"
-[ "$(mrpost reply '{"name":"Mr Demo","thread":"d1","text":"Will not go"}')" = 502 ] && ok "a host that refuses is reported" || bad "a host that refuses is reported" "$(cat "$T/mj")"
+[ "$(mrq post "{\"key\":\"$K17\",\"items\":[{\"kind\":\"reply\",\"tid\":\"d1\"}],\"confirm\":\"$DIG\"}")" = 200 ] && [ "$(pick "$T/mj" "(d['ok'], d['results'][0]['note'][:60])")" != "(True, '')" ] && ok "a host that refuses is reported" || bad "a refusal" "$(cat "$T/mj")"
 has "with what it said" "$T/mj" "403 Forbidden"
-get "/api/mr?name=Mr%20Demo" >"$T/mw"
-[ "$(pick "$T/mw" "d['state']['d1']['draft']['text']")" = "Good catch, fixed. (Fixed in $SHA.)" ] && ok "and the draft is kept" || bad "the draft is kept after a refusal" "$(pick "$T/mw" "d['state']['d1']['draft']")"
+get "/api/mrs/state?key=$K17" >"$T/mw"
+[ "$(pick "$T/mw" "d['state']['replies']['d1']['text']")" = "Good catch: I will guard it. (Fixed in $SHA.)" ] && ok "and the draft is kept" || bad "the draft is kept after a refusal"
 rm -f "$T/glab-post-fail"
-[ "$(mrpost reply '{"name":"Mr Demo","thread":"d1","text":"Good catch, fixed. (Fixed in abc.)\n\nThanks."}')" = 200 ] && ok "Post reply posts what is in the box" || bad "Post reply" "$(cat "$T/mj")"
-has "into the thread's discussion" "$T/glab.log" "api -X POST projects/group%2Fproj/merge_requests/7/discussions/d1/notes -F body=@"
-[ "$(cat "$T/glab-posted.txt" | tr -d '\r')" = "$(printf 'Good catch, fixed. (Fixed in abc.)\n\nThanks.')" ] && ok "word for word, read from a file (no quoting)" || bad "the posted text" "$(cat "$T/glab-posted.txt")"
-[ "$(pick "$T/mj" "(d['ok'], d['draft']['text'], bool(d['draft']['posted']), d['draft']['edited'])")" = "(True, '', True, False)" ] && ok "the draft is cleared and marked posted" || bad "the draft after posting" "$(cat "$T/mj")"
-get "/api/mr?name=Mr%20Demo&force=1" >"$T/mw"
-[ "$(pick "$T/mw" "bool(d['state']['d1']['draft']['posted'])")" = "True" ] && ok "and that is kept" || bad "posted is kept"
-[ "$(mrpost reply '{"name":"Mr Demo","thread":"d2","text":"Thanks all."}')" = 200 ] && ok "a plain comment (not a thread) is answered too" || bad "a plain comment" "$(cat "$T/mj")"
-has "as a note on the request" "$T/glab.log" "api -X POST projects/group%2Fproj/merge_requests/7/notes -F body=@"
-[ "$(grep -c -- '-X POST' "$T/glab.log")" = 3 ] && ok "and nothing else was posted (one refused, two sent)" || bad "the posts made" "$(grep -- '-X' "$T/glab.log")"
-hasnt "never a resolve" "$T/glab.log" "-X PUT"
-hasnt "nor a merge" "$T/glab.log" "merge_requests/7/merge"
-# no command for the host: the link and the branch's own diff
+mrq preview "{\"key\":\"$K17\",\"items\":[{\"kind\":\"reply\",\"tid\":\"d1\"}]}" >/dev/null; DIG=$(pick "$T/mj" "d['digest']")
+[ "$(mrq post "{\"key\":\"$K17\",\"items\":[{\"kind\":\"reply\",\"tid\":\"d1\"}],\"confirm\":\"$DIG\"}")" = 200 ] && [ "$(pick "$T/mj" "d['ok']")" = True ] && ok "Post reply sends it" || bad "Post reply" "$(cat "$T/mj")"
+has "into the thread's discussion" "$T/glab.writes" "merge_requests/17/discussions/d1/notes"
+has "word for word" "$T/glab.writes" "(Fixed in $SHA.)"
+# editing the request: the person's own only, through the same confirm sheet
+EDITS='[{"kind":"edit","field":"title","value":"Add the widget, guarded"},{"kind":"edit","field":"draft","value":true},{"kind":"edit","field":"labels","value":["bug"]},{"kind":"edit","field":"reviewers","value":["sam","robin","kim"]},{"kind":"edit","field":"assignees","value":["alex"]}]'
+[ "$(mrq preview "{\"key\":\"$K17\",\"items\":$EDITS}")" = 200 ] && ok "an edit of the request is shown before it goes" || bad "edit preview" "$(cat "$T/mj")"
+pick "$T/mj" "[(a['label'], a['body']) for a in d['actions']]" >"$T/f"
+has "the new title" "$T/f" "('Title', 'Add the widget, guarded')"
+has "the draft mark" "$T/f" "('Draft', 'Mark it as a draft.')"
+has "the labels, as what goes and what comes" "$T/f" "('Labels', '- ui')"
+has "the reviewers" "$T/f" "('Reviewers', '+ kim')"
+hasnt "a field that isn't changed isn't sent" "$T/f" "Assignees"
+DIG=$(pick "$T/mj" "d['digest']")
+W0=$(wc -l <"$T/glab.writes")
+[ "$(mrq post "{\"key\":\"$K17\",\"items\":$EDITS,\"confirm\":\"$DIG\"}")" = 200 ] && [ "$(pick "$T/mj" "d['ok']")" = True ] && ok "the confirmed edit is sent" || bad "the edit" "$(cat "$T/mj")"
+[ "$(tail -n +$((W0 + 1)) "$T/glab.writes" | grep -c -- '--method PUT projects/group%2Fproj/merge_requests/17 ')" = 1 ] && ok "GitLab: one PUT of the request" || bad "one PUT" "$(tail -n +$((W0 + 1)) "$T/glab.writes")"
+has "the title with GitLab's draft mark" "$T/glab.writes" '"title": "Draft: Add the widget, guarded"'
+has "the labels, the whole list" "$T/glab.writes" '"labels": "bug"'
+has "the reviewers by their GitLab ids (robin, already approving, stays)" "$T/glab.writes" '"reviewer_ids": [41, 43, 42]'
+has "(looked up by name)" "$T/glab.log" "users?username=kim"
+sed -i 's/"title":"Add the widget"/"title":"Changed on the host"/' "$T/mr-mr.json"
+get "/api/mrs/one?key=$K17" >/dev/null
+mrq preview "{\"key\":\"$K17\",\"items\":[{\"kind\":\"edit\",\"field\":\"title\",\"value\":\"Mine\"}]}" >/dev/null; DIG=$(pick "$T/mj" "d['digest']")
+sed -i 's/"title":"Changed on the host"/"title":"Changed again on the host"/' "$T/mr-mr.json"
+W1=$(wc -l <"$T/glab.writes")
+[ "$(mrq post "{\"key\":\"$K17\",\"items\":[{\"kind\":\"edit\",\"field\":\"title\",\"value\":\"Mine\"}],\"confirm\":\"$DIG\"}")" = 409 ] && ok "an edit over a field changed on the host since it was shown isn't sent" || bad "an edit over a host change" "$(cat "$T/mj")"
+[ "$(wc -l <"$T/glab.writes")" = "$W1" ] && ok "(nothing reached the host)" || bad "nothing reached the host"
+sed -i 's/"title":"Changed again on the host"/"title":"Add the widget"/' "$T/mr-mr.json"
+get "/api/mrs/one?key=$K17&force=1" >/dev/null
+[ "$(mrq preview "{\"key\":\"$K17\",\"items\":[{\"kind\":\"edit\",\"field\":\"title\",\"value\":\"Add the widget\"}]}")" = 400 ] && ok "an edit that changes nothing is nothing to send" || bad "an edit of nothing" "$(cat "$T/mj")"
+[ "$(mrq preview "{\"key\":\"$K17\",\"items\":[{\"kind\":\"edit\",\"field\":\"title\",\"value\":\"  \"}]}")" = 400 ] && ok "a title can't be emptied" || bad "an empty title"
+[ "$(mrq preview "{\"key\":\"$K17\",\"items\":[{\"kind\":\"edit\",\"field\":\"assignees\",\"value\":[\"not a name!\"]}]}")" = 400 ] && ok "a user name is checked" || bad "a bad user name"
+[ "$(mrq preview "{\"key\":\"$K17\",\"items\":[{\"kind\":\"edit\",\"field\":\"milestone\",\"value\":\"x\"}]}")" = 400 ] && ok "only the fields that can be edited" || bad "an unknown field"
+mrq preview "{\"key\":\"$K17\",\"items\":[{\"kind\":\"edit\",\"field\":\"reviewers\",\"value\":[\"nobody\"]}]}" >/dev/null; DIG=$(pick "$T/mj" "d['digest']")
+mrq post "{\"key\":\"$K17\",\"items\":[{\"kind\":\"edit\",\"field\":\"reviewers\",\"value\":[\"nobody\"]}],\"confirm\":\"$DIG\"}" >/dev/null
+[ "$(pick "$T/mj" "(d['ok'], 'no user called nobody' in d['results'][0]['note'])")" = "(False, True)" ] && ok "a name GitLab doesn't know: nothing is changed, and it says which" || bad "an unknown user" "$(cat "$T/mj")"
+hasnt "never a merge" "$T/glab.log" "merge_requests/17/merge"
+# no command for the host: it says so and links to it
 post /api/mr/host '{"host":"bitbucket"}' >/dev/null
-get "/api/mr?name=Mr%20Demo&force=1" >"$T/j"
-pick "$T/j" "(d['mr'].get('local'), 'src/widget.txt' in [f['path'] for f in d['mr']['files']], d['mr']['threads'])" >"$T/f"
-has "another host: the branch's own diff, no comments" "$T/f" "(True, True, [])"
-has "and it says why" "$T/j" "has no command Tatty can use here"
+get "/api/mr/key?name=Mr%20Demo" >"$T/j"
+[ "$(pick "$T/j" "(d['key'], 'only GitLab and GitHub' in d['why'], d['link'])")" = "('', True, 'https://gitlab.example.com/group/proj/-/merge_requests/17')" ] && ok "another host: no key, why, and the link" || bad "another host" "$(cat "$T/j")"
 # GitHub, through gh
 post /api/mr/host '{"host":"github"}' >/dev/null
-printf '%s' '{"number":7,"title":"Add the widget","body":"Adds it.","state":"OPEN","isDraft":true,"author":{"login":"alex"},"headRefName":"feature/Mr-Demo","baseRefName":"main","url":"https://github.example.com/group/proj/pull/7","headRefOid":"abc","statusCheckRollup":[{"name":"build","conclusion":"FAILURE","detailsUrl":"https://github.example.com/runs/1"},{"name":"lint","conclusion":"SUCCESS"}],"assignees":[{"login":"alex"}],"labels":[{"name":"bug"}],"milestone":{"title":"Sprint 4"},"reviewRequests":[{"__typename":"User","login":"kim"}],"latestReviews":[{"author":{"login":"sam"},"state":"CHANGES_REQUESTED","submittedAt":"2026-11-01T10:00:00Z"},{"author":{"login":"robin"},"state":"APPROVED","submittedAt":"2026-11-01T11:00:00Z"}],"reviewDecision":"CHANGES_REQUESTED","mergeable":"MERGEABLE","mergeStateStatus":"BLOCKED","createdAt":"2026-10-30T10:00:00Z","updatedAt":"2026-11-02T10:00:00Z","commits":[{"oid":"1"},{"oid":"2"}]}' >"$T/gh-pr.json"
-printf '%s' '{"data":{"repository":{"pullRequest":{"reviewThreads":{"nodes":[{"id":"PRRT_1","isResolved":false,"isOutdated":false,"path":"src/widget.txt","line":2,"originalLine":2,"comments":{"nodes":[{"id":"C1","author":{"login":"sam"},"body":"Guard this.","createdAt":"2026-11-01T10:00:00Z","url":"https://github.example.com/group/proj/pull/7#r1","diffHunk":"@@ -1,3 +1,4 @@\n a\n-b\n+B"}]}}]},"comments":{"nodes":[{"id":"IC_1","author":{"login":"sam"},"body":"Nice.","createdAt":"2026-11-02T10:00:00Z","url":"https://github.example.com/group/proj/pull/7#c1"}]}}}}}' >"$T/gh-gql.json"
+printf '%s' '{"number":17,"title":"Add the widget","body":"Adds it.","state":"OPEN","isDraft":true,"author":{"login":"alex"},"headRefName":"feature/Mr-Demo","baseRefName":"main","url":"https://github.example.com/group/proj/pull/17","headRefOid":"abc","statusCheckRollup":[{"name":"build","conclusion":"FAILURE","detailsUrl":"https://github.example.com/runs/1"},{"name":"lint","conclusion":"SUCCESS"}],"assignees":[{"login":"alex"}],"labels":[{"name":"bug"}],"milestone":{"title":"Sprint 4"},"reviewRequests":[{"__typename":"User","login":"kim"}],"latestReviews":[{"author":{"login":"sam"},"state":"CHANGES_REQUESTED","submittedAt":"2026-11-01T10:00:00Z"},{"author":{"login":"robin"},"state":"APPROVED","submittedAt":"2026-11-01T11:00:00Z"}],"reviewDecision":"CHANGES_REQUESTED","mergeable":"MERGEABLE","mergeStateStatus":"BLOCKED","createdAt":"2026-10-30T10:00:00Z","updatedAt":"2026-11-02T10:00:00Z","commits":[{"oid":"1"},{"oid":"2"}]}' >"$T/gh-pr.json"
+printf '%s' '{"data":{"repository":{"pullRequest":{"reviewThreads":{"nodes":[{"id":"PRRT_1","isResolved":false,"isOutdated":false,"path":"src/widget.txt","line":2,"originalLine":2,"comments":{"nodes":[{"id":"C1","author":{"login":"sam"},"body":"Guard this.","createdAt":"2026-11-01T10:00:00Z","url":"https://github.example.com/group/proj/pull/17#r1","diffHunk":"@@ -1,3 +1,4 @@\n a\n-b\n+B"}]}}]},"comments":{"nodes":[{"id":"IC_1","author":{"login":"sam"},"body":"Nice.","createdAt":"2026-11-02T10:00:00Z","url":"https://github.example.com/group/proj/pull/17#c1"}]}}}}}' >"$T/gh-gql.json"
 printf 'diff --git a/src/widget.txt b/src/widget.txt\nindex 1..2 100644\n--- a/src/widget.txt\n+++ b/src/widget.txt\n@@ -1,3 +1,4 @@\n a\n-b\n+B\n c\n+d\n' >"$T/gh-diff.txt"
-printf '#!/usr/bin/env bash\necho "$*" >>"%s/gh.log"\ncase "$*" in\n"pr view"*) cat "%s/gh-pr.json" ;;\n"api graphql"*) cat "%s/gh-gql.json" ;;\n"pr diff"*) cat "%s/gh-diff.txt" ;;\nesac\n' "$T" "$T" "$T" "$T" >"$T/gh.sh"
+cat >"$T/gh.sh" <<'EOS'
+#!/usr/bin/env bash
+d=$(dirname "$0")
+echo "$*" >>"$d/gh.log"
+case "$*" in *"--body-file -"*|*"--input -"*) echo "BODY $(cat)" >>"$d/gh.log" ;; esac
+case "$*" in
+"pr view"*) cat "$d/gh-pr.json" ;;
+"api graphql"*mutation*) echo '{"data":{}}' ;;
+"api graphql"*) cat "$d/gh-gql.json" ;;
+"pr diff"*) cat "$d/gh-diff.txt" ;;
+"pr edit"*|"pr ready"*) echo "https://github.example.com/group/proj/pull/17" ;;
+esac
+EOS
 : >"$T/gh.log"
-get "/api/mr?name=Mr%20Demo&force=1" >"$T/j"
-pick "$T/j" "(d['mr']['provider'], d['mr']['id'], d['mr']['state'], d['mr']['draft'], d['mr']['pipeline']['status'])" >"$T/f"
-has "GitHub: the pull request" "$T/f" "('github', '7', 'opened', True, 'failed')"
+KG="github-group_proj-17"
+get "/api/mr/key?name=Mr%20Demo" >"$T/j"
+[ "$(pick "$T/j" "d['key']")" = "$KG" ] && ok "GitHub: the feature's pull request has its own key" || bad "the GitHub key" "$(cat "$T/j")"
+get "/api/mrs/one?key=$KG&force=1" >"$T/j"
+pick "$T/j" "(d['mr']['provider'], d['mr']['id'], d['mr']['state'], d['mr']['draft'], d['mr']['pipeline']['status'], d['roles'])" >"$T/f"
+has "GitHub: the pull request, the person's own" "$T/f" "('github', '17', 'opened', True, 'failed', ['author'])"
 pick "$T/j" "[(t['id'], t['path'], t['line'], t['hunk'][:7]) for t in d['mr']['threads']]" >"$T/f"
 has "its review threads and general comments" "$T/f" "[('PRRT_1', 'src/widget.txt', 2, '@@ -1,3'), ('IC_1', '', 0, '')]"
-[ "$(pick "$T/j" "[(f['path'], f['add'], f['del']) for f in d['mr']['files']]")" = "[('src/widget.txt', 2, 1)]" ] && ok "and its files from the diff" || bad "GitHub files"
 [ "$(pick "$T/j" "[(r['name'], r['state']) for r in d['mr']['reviewers']]")" = "[('sam', 'changes'), ('robin', 'approved'), ('kim', 'pending')]" ] && ok "GitHub: what each reviewer decided, and who is still asked" || bad "GitHub reviewers" "$(pick "$T/j" "d['mr']['reviewers']")"
 pick "$T/j" "(d['mr']['assignees'], d['mr']['labels'], d['mr']['milestone'], d['mr']['commits'], d['mr']['approvals']['have'])" >"$T/f"
 has "GitHub: assigned, labels, milestone, commits, approvals" "$T/f" "(['alex'], ['bug'], 'Sprint 4', 2, 1)"
 [ "$(pick "$T/j" "(d['mr']['mergeable']['status'], [(c['name'], c['status']) for c in d['mr']['checks']])")" = "('blocked', [('build', 'failed'), ('lint', 'passed')])" ] && ok "GitHub: why it is blocked, and its checks" || bad "GitHub mergeable and checks" "$(pick "$T/j" "(d['mr']['mergeable'], d['mr']['checks'])")"
 hasnt "gh was only asked to read, so far" "$T/gh.log" "--method"
-[ "$(mrpost reply '{"name":"Mr Demo","thread":"PRRT_1","text":"Fixed."}')" = 200 ] && ok "GitHub: a reply in a review thread" || bad "GitHub reply" "$(cat "$T/mj")"
-has "through the reply mutation" "$T/gh.log" "addPullRequestReviewThreadReply"
-[ "$(mrpost reply '{"name":"Mr Demo","thread":"IC_1","text":"Thanks."}')" = 200 ] && ok "GitHub: a general comment is a pull request comment" || bad "GitHub comment" "$(cat "$T/mj")"
-has "with its text read from a file" "$T/gh.log" "pr comment 7 -R group/proj --body-file"
+mrq draft "{\"key\":\"$KG\",\"tid\":\"PRRT_1\",\"text\":\"Fixed.\"}" >/dev/null
+GE='[{"kind":"reply","tid":"PRRT_1"},{"kind":"edit","field":"title","value":"Add the widget (ready)"},{"kind":"edit","field":"draft","value":false},{"kind":"edit","field":"labels","value":["bug","ui"]},{"kind":"edit","field":"description","value":"Adds it, guarded."}]'
+mrq preview "{\"key\":\"$KG\",\"items\":$GE}" >/dev/null; DIG=$(pick "$T/mj" "d['digest']")
+[ "$(mrq post "{\"key\":\"$KG\",\"items\":$GE,\"confirm\":\"$DIG\"}")" = 200 ] && [ "$(pick "$T/mj" "d['ok']")" = True ] && ok "GitHub: a reply and an edit, confirmed, are sent" || bad "GitHub reply and edit" "$(cat "$T/mj")"
+has "the reply through the review thread mutation" "$T/gh.log" "addPullRequestReviewThreadReply"
+has "the fields through gh pr edit" "$T/gh.log" "pr edit 17 -R group/proj --title Add the widget (ready)"
+has "a label added" "$T/gh.log" "--add-label ui"
+has "the description read from standard input" "$T/gh.log" "BODY Adds it, guarded."
+has "and ready for review" "$T/gh.log" "pr ready 17 -R group/proj"
+hasnt "nothing was merged" "$T/gh.log" "pr merge"
 hasnt "no review was submitted" "$T/gh.log" "submitPullRequestReview"
-hasnt "no thread was resolved" "$T/gh.log" "resolveReviewThread"
-hasnt "and nothing was merged" "$T/gh.log" "mergePullRequest"
 rm -f "$T/gh.sh"
 post /api/mr/host '{"host":""}' >/dev/null
 fi
@@ -2261,6 +2305,9 @@ mrswait
 pick "$T/mw" "(d['state']['replies']['d2']['recommendation']['action'], d['state']['replies']['d2']['text'])" >"$T/f"
 has "its recommendation is kept and the reply drafted (not sent)" "$T/f" "('act', 'Good catch: I will guard it.')"
 [ "$(mrsp recommend "{\"key\":\"$K7\",\"tid\":\"nope\"}")" = 400 ] && ok "a thread that isn't there" || bad "no such thread"
+[ "$(mrsp select "{\"key\":\"$K7\",\"tid\":\"d1\",\"on\":true}")" = 403 ] && ok "a colleague's comment can't be ticked to change" || bad "a tick on a colleague's request" "$(cat "$T/mj")"
+[ "$(mrsp work/changes "{\"key\":\"$K7\"}")" = 403 ] && ok "nor can changes be made on their request" || bad "changes on a colleague's request" "$(cat "$T/mj")"
+[ "$(mrsp preview "{\"key\":\"$K7\",\"items\":[{\"kind\":\"edit\",\"field\":\"title\",\"value\":\"Mine now\"}]}")" = 400 ] && ok "and only its author edits a request" || bad "an edit of a colleague's request" "$(cat "$T/mj")"
 [ "$(wc -l <"$T/glab.writes")" = "$W1" ] && ok "and still nothing was written to the host" || bad "still nothing written"
 # looking again at the comments the person made: only their threads, only what changed in those files
 cat >"$T/claude-again.sh" <<'EOS'

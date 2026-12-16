@@ -1,11 +1,14 @@
 #!/usr/bin/env python3
-"""mr-perf.py: measure how smooth the merge request pages are (web/mr.js, web/mrs.js, web/chat.js) in a headless
+"""mr-perf.py: measure how smooth the merge request page is (web/mrs.js, web/mr.js, web/chat.js) in a headless
 browser at this machine's 4K-at-200% pixel load (1920x1080 CSS px, device scale 2, software raster, so the numbers
 are pessimistic but compare run to run). It starts Tatty's own server on throwaway state, loads the page, stands the
 page's api() in for a made-up request (many comment threads, recommendations, failing checks, a long working chat),
 then runs scripted scenarios and reports, for each: main-thread time (script / layout / style recalc), frames the page
 asked for, the longest gap between frames, how long a click took to reach a frame, and what the trace says was
 painted and rastered. Nothing is written outside a temp folder; nothing is sent anywhere. Standard library only.
+
+There is one page (#mrs/<key>); `mr` is it reached from a feature (its route finds the key), as the request's author,
+with Make this change ticks; `mrs` is it from the Merge requests list, with the work session.
 
 usage: mr-perf.py <browser exe> [--page mrs|mr|both] [--only a,b] [--threads 24] [--messages 80]
                   [--inject-css preset,...] [--out file.json] [--list]
@@ -84,11 +87,12 @@ FIXTURE = r"""
   window.__perf.chat = { id: 'c-work', kind: 'mrwork', mr: KEY, feature: '', project: 'C:/work/repo', branch: 'feature/x', title: 'Working', busy: false, step: '', cost: 0, context: null, messages: msgs };
   window.__perf.listBox = { groups: { needs: [], mine: [], watching: [] }, counts: { total: 0, needsMe: 0, unread: 0 }, kind: 'gitlab', host: 'h', path: 'group/proj', repo: 'C:/work/repo', me: 'me', fetched: 1, unsupported: false, why: '', poll: 5, alerts: true, model: '', read: true };
 
-  // ---- the feature's Merge request page (mr.js)
+  // ---- reached from a feature (mr.js finds the key): the same request with rich recommendations to tick
   const mstate = {};
-  for (let i = 0; i < N; i += 2) mstate['d' + i] = { recommendation: { action: 'act', seen: 2, summary: 'The null guard is missing.', points: ['Line 2 of `widget.cs` calls `Widget.Get()` with no null check.', 'Nothing else guards it: see WidgetFactory.Build.'],
-      change: { steps: ['Return early in `Widget.Get()`.', 'Add a test in tests/widget_test.cs.'], files: ['src/widget.cs', 'tests/widget_test.cs'] }, draftReply: 'Good catch.' }, selected: false, draft: { text: '', edited: false, commit: '' }, result: null };
-  window.__perf.mrData = { mr: { ...mr, threads: threads.map(t => ({ ...t })) }, why: '', state: mstate, busy: [], step: {}, branch: 'feature/x', onSource: true, repo: 'C:/work/repo', link: '' };
+  for (let i = 0; i < N; i += 2) mstate['d' + i] = { text: '', edited: false, selected: false, result: null, recommendation: { action: 'act', seen: 2, summary: 'The null guard is missing.', points: ['Line 2 of `widget.cs` calls `Widget.Get()` with no null check.', 'Nothing else guards it: see WidgetFactory.Build.'],
+      change: { steps: ['Return early in `Widget.Get()`.', 'Add a test in tests/widget_test.cs.'], files: ['src/widget.cs', 'tests/widget_test.cs'] }, draftReply: 'Good catch.' } };
+  window.__perf.featureOne = { ...window.__perf.one, feature: 'Demo', state: { replies: mstate, pending: [], review: null, rereview: null, chats: [], changes: null } };
+  window.__perf.useFeature = () => { window.__perf.one = window.__perf.featureOne; };
 
   window.__perf.real = window.api;
   window.api = async (path, body) => {
@@ -98,14 +102,13 @@ FIXTURE = r"""
     if (path.startsWith('/api/mrs/diff?') || path.startsWith('/api/mr/diff?')) return { path: 'x', binary: false, cut: false, threads: [], hunks: [{ oldStart: 1, oldLines: 3, newStart: 1, newLines: 4, lines: [' a', '-b', '+B', ' c', '+d'] }] };
     if (path === '/api/mrs/work/chat') return { chat: JSON.parse(JSON.stringify(p.chat)), reused: true };
     if (path.startsWith('/api/chat?')) { p.chatCalls = (p.chatCalls || 0) + 1; return JSON.parse(JSON.stringify(p.chat)); }
-    if (path.startsWith('/api/mrs/')) { p.sent.push([path, body]); return { ok: true }; }
-    if (path.startsWith('/api/mr?')) return JSON.parse(JSON.stringify(p.mrData));
-    if (path.startsWith('/api/mr/state?')) { p.lights = (p.lights || 0) + 1; return { state: JSON.parse(JSON.stringify(p.mrData.state)), busy: [], step: {} }; }
-    if (path === '/api/mr/select') {
-      const st = p.mrData.state[body.thread] || (p.mrData.state[body.thread] = { recommendation: null, selected: false, draft: { text: '', edited: false, commit: '' }, result: null });
-      st.selected = body.on; return { ok: true, waiting: false };
+    if (path.startsWith('/api/mr/key?')) return { key: KEY, why: '', link: '' };
+    if (path.startsWith('/api/mrs/state?')) { p.lights = (p.lights || 0) + 1; return { state: JSON.parse(JSON.stringify(p.one.state)), busy: [], step: {} }; }
+    if (path === '/api/mrs/select') {
+      const st = p.one.state.replies[body.tid] || (p.one.state.replies[body.tid] = { text: '', edited: false, selected: false, result: null, recommendation: null });
+      st.selected = body.on; return { ok: true, waiting: false, reply: JSON.parse(JSON.stringify(st)) };
     }
-    if (path.startsWith('/api/mr/')) { p.sent.push([path, body]); return { ok: true }; }
+    if (path.startsWith('/api/mrs/')) { p.sent.push([path, body]); return { ok: true }; }
     return p.real(path, body);
   };
   return 1;
@@ -383,33 +386,36 @@ def scenarios_mrs(rig, phase):
 def scenarios_mr(rig, phase):
     p = rig.p
     res = {}
-    p.js("""(() => { location.hash = '#home'; const h = document.createElement('div'); h.id = 'mr-host'; document.body.append(h);
-        window.__f = { name: 'Demo', merge: { branch: 'feature/x' } }; window.mrPage(window.__f, h); return 1; })()""")
-    if not ready(p, "!!document.querySelector('#mr-host .mr-hero')"):
+    # the feature's route: it asks for the key and goes to the one page, as the request's author
+    p.js("""(() => { window.__perf.useFeature(); location.hash = '#home'; const h = document.createElement('div'); h.id = 'mr-host'; document.body.append(h);
+        window.mrPage({ name: 'Demo', merge: { branch: 'feature/x' } }, h); return 1; })()""")
+    if not ready(p, "location.hash.startsWith('#mrs/') && !!document.querySelector('.mrs-detail .mr-hero')"):
         return {"error": "the page never drew"}
-    p.js("document.querySelector('#mr-host .mr-tabs [data-tab=discussion]').click(); window.__h.sleep(700)")
+    p.js("document.querySelector('#mr-host') && document.querySelector('#mr-host').remove(); document.querySelector('.mr-tabs [data-tab=discussion]').click(); window.__h.sleep(700)")
+    if not ready(p, "!!document.querySelector('.mrs-detail .mr-thread .mrs-tick')"):
+        return {"error": "the discussion never drew"}
     if phase == "idle":
         res["idle"] = dict(zip(("v", "main", "trace"), idle(p)))
         res["idle"].pop("v")
         return res
-    res["hover"] = hover(p, "#mr-host .mr-thread")
+    res["hover"] = hover(p, ".mrs-detail .mr-thread")
     v, m = untraced(p, SCROLL)
     res["scroll"] = {**v, "main": m}
     p.js("document.scrollingElement.scrollTop = 0; window.__h.sleep(200)")
-    tabs = ["#mr-host .mr-tabs [data-tab=diff]", "#mr-host .mr-tabs [data-tab=overview]", "#mr-host .mr-tabs [data-tab=discussion]"] * 3
+    tabs = [".mr-tabs [data-tab=files]", ".mr-tabs [data-tab=overview]", ".mr-tabs [data-tab=discussion]"] * 3
     v, m = untraced(p, CLICK_ALL % {"tabs": json.dumps(tabs)})
     res["tabs"] = {"clicks": v, "main": m, "totalP50": sorted(x["total"] for x in v if "total" in x)[len(v) // 2], "totalMax": max(x.get("total", 0) for x in v)}
     # ticking Make this change on five comments, one after another
+    p.js("window.__perf.lights = 0; window.__perf.oneCalls = 0; 1")
     v, m = untraced(p, """(async () => {
         const h = window.__h, out = [];
-        const ticks = [...document.querySelectorAll('#mr-host .mr-thread #mr-tick')].slice(0, 5);
+        const ticks = [...document.querySelectorAll('.mrs-detail .mr-thread .mrs-tick')].slice(0, 5);
         for (const t of ticks) { out.push(await h.timed(() => t.click())); await h.sleep(250); }
         return out; })()""")
-    res["tick"] = {"clicks": v, "main": m, "totalMax": max(x["total"] for x in v) if v else None, "lights": p.js("window.__perf.lights")}
+    res["tick"] = {"clicks": v, "main": m, "totalMax": max(x["total"] for x in v) if v else None, "lights": p.js("window.__perf.lights"), "oneCalls": p.js("window.__perf.oneCalls")}
     # Show the resolved ones
-    v, m = untraced(p, "(async () => window.__h.timed(() => document.querySelector('#mr-all') && document.querySelector('#mr-all').click()))()")
+    v, m = untraced(p, "(async () => window.__h.timed(() => document.querySelector('#mrs-all') && document.querySelector('#mrs-all').click()))()")
     res["showResolved"] = {**v, "main": m}
-    p.js("document.querySelector('#mr-host').remove(); 1")
     return res
 
 

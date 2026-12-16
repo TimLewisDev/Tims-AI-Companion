@@ -85,5 +85,19 @@ Nothing else will run.
    for the person, and how many commits are not pushed. The page shows a Push
    button when there are some.
 
+## Review comments to change
+
+When the person ticks comments and presses Make N changes, the message names a
+changes file. It has a `## Comment` section for each comment: the reviewers'
+words, what was recommended (act, rebut or ask), the steps and the files. Read
+it, then for each comment check the claim against the code before you change
+anything. Make the change in the smallest way that answers the comment, in the
+style of the code around it. If you find a comment shouldn't be changed (it is
+wrong, or it needs the reviewer's answer first), don't change it: say which and
+why. Run the checks you can, then commit the changes together in the
+repository's commit style, and finish as in step 6, one line per comment
+(made, or not and why). When that commit lands, Tatty adds "Fixed in <sha>" to
+the ticked comments' reply drafts; the person sends the replies themselves.
+
 Ask one clear question at a time when you need the person's call, and wait for
 the answer. Keep replies short and in plain words.

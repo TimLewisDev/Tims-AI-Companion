@@ -767,21 +767,20 @@ are therefore Tatty's own, outside the workflow's records:
   git writes a step at a time, after asking, as the person's own Claude session.
 - Tatty finds the request with `glab` or `gh` when they are installed and signed
   in, read-only; otherwise the person says it by hand.
-- The feature's **Merge request** page (rail item, `#feature/<name>/merge-request`) reads the request
-  the same way: `glab api projects/<path>/merge_requests/<n>`, `.../discussions` and
+- The feature's **Merge request** rail item (`#feature/<name>/merge-request`) opens the request on the
+  Merge requests page (`#mrs/<key>`), the one page for every request: Tatty works out the request's key
+  from the feature's repository and branch and records, in `<project home>/mrs/links.json`, the repository
+  it is in and that the feature made it (so it is the person's own, whatever the inbox lists). It is read
+  the same way as any request there: `glab api projects/<path>/merge_requests/<n>`, `.../discussions` and
   `.../changes` (GitLab), `gh pr view`, `gh api graphql` (review threads and comments) and `gh pr diff`
-  (GitHub), all as argv with no shell. Reading is all it does until the person presses **Post reply** on a comment:
-  then that one reply (whatever is in its box) is posted as them, `glab api -X POST .../discussions/<id>/notes -F body=@<file>`
-  (or `.../notes` for a plain comment) on GitLab, `gh api graphql` with `addPullRequestReviewThreadReply` (or `gh pr comment
-  --body-file`) on GitHub, with the text read from a temporary file so nothing is ever quoted into a command line. Tatty never
-  resolves a thread, approves or merges. The page's Overview also shows who is assigned, the reviewers and what each decided,
-  labels, the milestone, approvals, whether it can be merged and why not, and the checks (GitLab: `.../approvals` and
-  `.../pipelines/<id>/jobs`, each optional and tolerated when the host refuses; GitHub: more `gh pr view --json` fields). A reply is a draft in Tatty's own state (`<project home>/mr/<feature>.state.json`) for the person to post or copy. A host
-  with no such command (Bitbucket, a self-hosted server named oddly: Settings has a Host choice) shows the
-  link and the branch's own `git diff` only. "Recommend action" runs a headless `claude -p` that may
-  read the repository (Read, Glob, Grep); "Make N changes" starts a session on this plugin's own skill
-  `/tatty:mr-change`, which edits the working tree and never commits (the Commit page does), and records
-  each outcome through `scripts/mrstate.sh`. The toolbox is not involved.
+  (GitHub), all as argv with no shell. On a request the person opened, "Recommend action" runs a headless
+  `claude -p` that may read the request's changed files (Read, Glob, Grep); ticking "Make this change" on
+  comments and pressing "Make N changes" writes them to `<project home>/mrs/<key>.changes.md` and sends the
+  Work with Claude session (`/tatty:mr-work`) a message to make and commit them; once the branch has that
+  commit, the ticked comments' reply drafts say "Fixed in <sha>". Every write to the host (a reply, a
+  resolve, an edit of the request's title, description, draft mark, labels, assignees or reviewers) goes
+  only from the confirm sheet, as for any request there. Only GitLab and GitHub are read; another host
+  says so and links to the request. The toolbox is not involved.
 
 ## What Tatty keeps of its own
 

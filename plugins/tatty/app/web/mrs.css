@@ -1,4 +1,4 @@
-/* The Merge requests page (mrs.js): an inbox in three groups and a detail page with a chat beside it. Colour comes only
+/* The Merge requests page (mrs.js): an inbox in three groups and the one page for any request, with a chat beside it. Colour comes only
    from the app's variables, so every theme and the dark mode work. Motion is on whatever the system says (this machine
    reports reduced motion with its animations off); the shop's Motion switch turns it off with `.still`. */
 .pnav a[data-badge]::after, .mode-tile[data-badge]::after { content: attr(data-badge); margin-left: 6px; font-size: 10px; line-height: 14px; padding: 0 5px; border-radius: 8px; background: var(--accent); color: var(--on-accent); display: inline-block; vertical-align: middle; }
@@ -82,3 +82,22 @@ tr.mrs-inline > td { padding: 6px 10px; background: var(--bg); white-space: norm
 .mrs-work-chips { display: flex; flex-wrap: wrap; gap: 6px; }
 .mrs-work-files code { margin-right: 2px; }
 .mrs-work-strip .start-actions { flex-wrap: wrap; }
+
+/* ---- one page for every request: kept tabs, the way back, the person's own request (ticks, the change bar, Edit) */
+.mrs-back { display: flex; align-items: center; gap: 2px; flex-wrap: wrap; }
+.mrs-panel[hidden] { display: none; }
+.mrs-page .linkish { background: none; border: none; color: var(--accent); padding: 4px 0; cursor: pointer; font-size: 12px; }
+.mrs-copy { margin-left: auto; }
+.mrs-discussion .mr-bar { z-index: 2; }
+.mrs-edit { display: flex; flex-direction: column; gap: 10px; }
+.mrs-edit-row { display: flex; flex-direction: column; gap: 4px; }
+.mrs-edit-row input[type="text"], .mrs-edit-row textarea { width: 100%; box-sizing: border-box; font: inherit; }
+.mrs-edit-check { flex-direction: row; align-items: center; gap: 8px; }
+.mrs-edit-label { font-size: 11px; text-transform: uppercase; letter-spacing: .08em; color: var(--dim); }
+/* The comment cards on this page keep still: no pulse, no sweep, no big blurred shadow (a large card's shadow is a repaint of
+   all of it whenever its look changes). A chosen card is told by its edge and a 1px ring; a spinner shows an agent at work. */
+.mrs-page .mr-thread.chosen { box-shadow: 0 0 0 1px var(--accent); }
+.mrs-page .mr-bar { box-shadow: none; }
+.mrs-page .mr-bar.lit { box-shadow: 0 0 0 1px var(--accent); }
+.mrs-page .mr-thread { transition: none; }  /* (a card changing look is instant; the knob still slides: one small transform, nothing laid out again) */
+.mrs-page.still *, .mrs-page.still *::before, .mrs-page.still *::after { animation: none !important; transition: none !important; }

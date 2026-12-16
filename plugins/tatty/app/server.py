@@ -66,7 +66,6 @@ if str(HERE) not in sys.path:
     sys.path.insert(0, str(HERE))
 import reviewdoc  # noqa: E402  the Review Suggestions document
 import mrhost  # noqa: E402  a merge request read from its host
-import mrstate  # noqa: E402  what Tatty keeps about a feature's merge request
 import mrpost  # noqa: E402  the only writer to a merge request's host, after a confirm
 import brainstorm  # noqa: E402  a design-mode brainstorm's files, and their only writer
 import compact_chat  # noqa: E402  the compact window's chat, one per project
@@ -331,7 +330,6 @@ class State:
         self.docreview_runs = {}  # document name -> its tt-design-review run (see "documents (design review)")
         self.qa_runs = {}  # run id -> a QA draft the model is writing (see "QA")
         self.diagram_runs = {}  # run id -> a diagram being made (see "diagrams")
-        self.mr_runs = {}  # "<feature>|<thread id>" -> the agent looking into a merge request comment (see "the merge request page")
         self.mrs_runs = {}  # "<request key>|<thread id or review>" -> an agent on a colleague's request (see "the merge request inbox")
         self.mrs_lock = threading.Lock()  # one read of the inbox, and one send to a host, at a time
         self.task_writes = {}  # run id -> the "Write it for me" run on a task's description (see "tasks: write it for me")
@@ -785,7 +783,7 @@ def restart_needs(state):
                 going.append({"tag": s["tag"], "name": s.get("name", ""), "feature": s.get("feature", ""),
                               "status": v["status"], "stale": bool(updated and s.get("started", 0) < updated)})
         asks = sum(1 for q in state.questions.values() if q.get("answers") is None and not q.get("declined"))
-        busy = len(state.chat_runs) + len(state.compact.runs) + len(state.jira_busy) + (1 if state.stories_run and state.stories_run.get("status") == "running" else 0) + sum(1 for r in state.docreview_runs.values() if r.get("status") == "running") + len(state.task_writes) + len(state.qa_runs) + len(state.diagram_runs) + len(state.mr_runs) + len(state.mrs_runs)
+        busy = len(state.chat_runs) + len(state.compact.runs) + len(state.jira_busy) + (1 if state.stories_run and state.stories_run.get("status") == "running" else 0) + sum(1 for r in state.docreview_runs.values() if r.get("status") == "running") + len(state.task_writes) + len(state.qa_runs) + len(state.diagram_runs) + len(state.mrs_runs)
     return {"server": server, "sessions": going, "stale": sum(1 for s in going if s["stale"]), "openQuestions": asks,
             "busy": busy, "cached": sessions_cache_file().exists()}
 
@@ -4342,7 +4340,9 @@ def feature_commit(state, folder, body):
             pass
     own = not info["picked"] or same_folder(info["repo"], info["ownRepo"])  # (a commit to a repo or branch picked elsewhere answers nothing of the feature's)
     if own:
-        mr_after_commit(state, folder, sha.strip())  # the comments this commit answers get "Fixed in <sha>" in their reply drafts
+        mr_key_now = mrs_key_of_feature(folder.name)
+        if mr_key_now:
+            mrs_changes_check(state, mr_key_now)  # the comments this commit answers get "Fixed in <sha>" in their reply drafts
     review, _ = review_load(folder) if own else (None, None)
     reviewed = bool(review and review.status == "Applied")
     if reviewed:  # the changes the review led to are committed: the review is done
@@ -5439,21 +5439,15 @@ def merge_skill_view(folder=None):
     return {"skill": merge_skill_get(), "mrHost": mr_override(), "skills": skill_list(list(dict.fromkeys(r for r in repos if r)))}
 
 
-# ---------------------------------------------------------------- the merge request page
-# A feature's merge / pull request, read from its host and shown on its Merge request page (web/mr.js):
-# the request, its comment threads and its diff, a recommended action for a comment (an agent that reads the
-# code), and the comments chosen to change, made in a session of their own and committed from the Commit page.
-# Reads, and writes one thing: a reply the person typed in a draft and pressed Post reply on (mr_reply). Nothing here
-# resolves, approves or merges, and nothing is ever posted that the person did not press the button for. The host is
-# read through glab or gh (as the Merge step already does); the
-# normalised record is mrhost.py's. Kept in <project home>/mr/: <key>.json (the request as last read),
-# <key>.diff.json (its diffs by file) and <key>.state.json (recommendations, chosen threads, drafts, results:
-# written only by mrstate.py).
+# ---------------------------------------------------------------- a feature's merge request
+# A feature's merge / pull request is shown on the Merge requests page (web/mrs.js; "the merge request inbox" below),
+# the one page for every request, the person's own and their colleagues': #feature/<name>/merge-request asks
+# /api/mr/key for the request's key and goes there. Everything kept about a request (as last read, its diff, reply
+# drafts, recommendations, ticked comments) is the inbox's, under that key. <project home>/mrs/links.json says, for a
+# key, the repository its request is in and the feature that made it, so a request in another repository than the one
+# the inbox lists still reads, and a request a feature made is always the person's own.
 
 MR_FRESH = 60  # seconds a request read from the host is shown before the host is asked again
-MR_RUNS_MAX = 3  # recommendations running at once, all features
-MR_TIMEOUT = float(os.environ.get("TATTY_MR_TIMEOUT", "600"))
-SKILL_MRCHANGE = "tatty:mr-change"
 MR_ACTIONS = ("act", "rebut", "ask")
 MR_SCHEMA = {"type": "object", "properties": {
     "action": {"type": "string", "enum": list(MR_ACTIONS)}, "summary": {"type": "string"},
@@ -5462,7 +5456,7 @@ MR_SCHEMA = {"type": "object", "properties": {
                "required": ["steps", "files"]},
     "draftReply": {"type": "string"}}, "required": ["action", "summary", "points", "change", "draftReply"]}
 MR_SYSTEM = (
-    "You help an engineer decide what to do about one review comment on their merge request. You can read the repository "
+    "You help an engineer decide what to do about one review comment on a merge request. You can read the repository "
     "(Read, Glob, Grep) but not change it. First check what the comment claims against the code: open the file and the "
     "lines it points at, and look at how the same thing is done elsewhere in the repository. Then choose one action. "
     "act: the comment is right and a change is needed. rebut: the code is right or the comment is mistaken (say why, with "
@@ -5474,21 +5468,6 @@ MR_SYSTEM = (
     "in `backticks`. change.steps: the edits to make, one short imperative step each (empty for rebut and ask), names in "
     "`backticks`. change.files: the repository paths they touch. Never name a file or line you did not read. "
     "Answer with the JSON asked for and nothing else.")
-
-
-def mr_key(folder):
-    h = hashlib.sha1(folder.resolve().as_posix().lower().encode("utf-8")).hexdigest()[:8]
-    return re.sub(r"[^A-Za-z0-9._-]+", "_", folder.name)[:60] + "-" + h
-
-
-def mr_file(folder, kind=""):
-    return project_home() / "mr" / (mr_key(folder) + {"": ".json", "diff": ".diff.json", "state": ".state.json"}[kind])
-
-
-def mr_cached(folder):
-    """The request as last read from the host, or None."""
-    got = read_json(mr_file(folder), {})
-    return got or None
 
 
 def mr_origin(repo):
@@ -5533,87 +5512,40 @@ def mr_number(state, folder):
     return str(v["number"] or (m.group(1) if m else ""))
 
 
-def mr_local(folder, repo, rec, why):
-    """With no CLI for the host: the request's link and the branch's own diff against its base."""
-    v = merge_view(folder.name)
-    base = rec.get("base") or default_branch(repo) or "main"
-    head = rec.get("branch") or current_branch(repo) or "HEAD"
-    code, out, _ = git_run(repo, ["diff", "--no-color", "--no-ext-diff", "--no-renames", "-U3", f"{base}...{head}"], timeout=120)
-    files, diffs = mrhost.files_from_git(out) if code == 0 else ([], {})
-    mr = mrhost.normal("", v["number"] or "", v["url"], feature_title(folder.name, folder) or folder.name, "", v["state"] or "",
-                       False, "", head, base, "", {"status": "", "url": ""}, files, [])
-    mr["local"] = True
-    return mr, diffs, why
+def mr_old_file(folder, kind=""):
+    """Where the feature's own Merge request page kept its copy before the two pages were one (read only, to carry over)."""
+    h = hashlib.sha1(folder.resolve().as_posix().lower().encode("utf-8")).hexdigest()[:8]
+    return project_home() / "mr" / (re.sub(r"[^A-Za-z0-9._-]+", "_", folder.name)[:60] + "-" + h + {"": ".json", "state": ".state.json"}[kind])
 
 
-def mr_load(state, folder, force=False):
-    """(the request as last read or None, why it couldn't be read now or ''). Reads the host when the copy is old."""
-    cache = mr_cached(folder)
-    if isinstance(cache, dict) and not force and time.time() - float(cache.get("fetched") or 0) < MR_FRESH:
-        return cache, ""
+def mr_feature_key(state, folder):
+    """(the key of the feature's request, or "" and why there is none). Records which repository it is in and that the
+    feature made it, and carries over what the feature's old page kept (drafts, recommendations, ticks), once."""
     rec, repo = commit_repo(folder)
     if not repo:
-        return cache, "No repository is known for this feature yet."
+        return "", "No repository is known for this feature yet."
     info = mrhost.detect(mr_origin(repo), mr_override())
-    tool = {"gitlab": "glab", "github": "gh"}.get(info["kind"], "")
+    if not info["path"]:
+        return "", "This repository has no origin remote to read merge requests from."
+    if info["kind"] not in ("gitlab", "github"):
+        return "", f"{(info['kind'] or 'This host').title()} isn't supported yet: only GitLab and GitHub are. Open the request on its host."
     number = mr_number(state, folder) if rec.get("branch") else ""
     if not number:
-        return cache, "No merge request is recorded for this feature's branch yet."
-    run, have = mr_runner(state, repo, tool) if tool else (None, False)
-    try:
-        if not tool or not have:
-            why = (f"{info['kind'] or 'This host'} has no command Tatty can use here" if not tool else f"{tool} isn't installed")
-            mr, diffs, why = mr_local(folder, repo, rec, why + ": showing the branch's own diff only.")
-        elif tool == "glab":
-            mr, diffs = mrhost.gitlab(run, info["path"], number)
-            why = ""
-        else:
-            owner, _, name = info["path"].partition("/")
-            mr, diffs = mrhost.github(run, owner, name, number)
-            why = ""
-    except (mrhost.HostError, ValueError) as e:
-        return cache, str(e)
-    mr["fetched"] = time.time()
-    mr["kind"] = info["kind"]
-    write_json(mr_file(folder, "diff"), diffs)
-    write_json(mr_file(folder), mr)
-    return mr, why
-
-
-def mr_state(folder):
-    return mrstate.load(mr_file(folder, "state"))
-
-
-def mr_runs_of(state, folder):
-    """{thread id: what its agent is doing now} for the feature's running recommendations."""
-    with state.cond:
-        return {k.split("|", 1)[1]: r.get("step", "") for k, r in state.mr_runs.items() if k.split("|", 1)[0] == folder.name.lower()}
-
-
-def mr_state_view(state, folder):
-    """GET /api/mr/state: only what the page changes while it is open (recommendations, ticks, drafts, who is working),
-    from Tatty's own files: it never asks the host, so it is quick enough to follow every tick."""
-    runs = mr_runs_of(state, folder)
-    return {"state": mr_state(folder)["threads"], "busy": list(runs), "step": runs}
-
-
-def mr_view(state, folder, force=False):
-    """What GET /api/mr answers: {mr, why, state, busy, branch, onSource, repo}."""
-    rec, repo = commit_repo(folder)
-    mr, why = mr_load(state, folder, force)
-    here = current_branch(repo) if repo else ""
-    runs = mr_runs_of(state, folder)
-    busy = list(runs)
-    return {"mr": mr, "why": why, "state": mr_state(folder)["threads"], "busy": busy, "step": runs, "branch": here,
-            "onSource": bool(mr and mr.get("source") and here == mr["source"]) if mr and mr.get("source") else None,
-            "repo": repo, "link": merge_view(folder.name)["url"]}
+        return "", "No merge request is recorded for this feature's branch yet."
+    key = mrs_key(info["kind"], info["path"], number)
+    mrs_link_set(key, repo, folder.name)
+    mrs_carry_over(key, folder)
+    return key, ""
 
 
 def mr_counts(folder):
-    """The request as last read, in numbers, for the rail and the Overview's merge request button: open and total
+    """The feature's request as last read, in numbers, for the rail and the Overview's merge request button: open and total
     threads, failed checks, reviewers asking for changes, and whether it can be merged. None when it hasn't been read."""
-    mr = mr_cached(folder)
-    if not isinstance(mr, dict):
+    key = mrs_key_of_feature(folder.name)
+    mr = read_json(mrs_file(key), {}) if key else {}
+    if not mr:
+        mr = read_json(mr_old_file(folder), {})  # (read by the feature's old page, and not opened since)
+    if not isinstance(mr, dict) or not mr:
         return None
     threads = [t for t in mr.get("threads") or [] if t.get("resolvable", True)]
     checks = mr.get("checks") or []
@@ -5621,25 +5553,6 @@ def mr_counts(folder):
     return {"open": sum(1 for t in threads if not t.get("resolved")), "total": len(threads), "failed": failed,
             "changes": sum(1 for r in mr.get("reviewers") or [] if r.get("state") == "changes"),
             "merge": (mr.get("mergeable") or {}).get("status", "")}
-
-
-def mr_diff(folder, path):
-    """(http code, answer): one file's hunks from the request's last-read diff."""
-    mr = mr_cached(folder)
-    if not isinstance(mr, dict):
-        return 404, {"error": "The merge request hasn't been read yet."}
-    if not any(f["path"] == path for f in mr.get("files") or []):
-        return 404, {"error": "No such file in the merge request."}
-    text = read_json(mr_file(folder, "diff"), {}).get(path, "")
-    hunks, binary = mrhost.parse_unified(text)
-    total = sum(len(h["lines"]) for h in hunks)
-    return 200, {"path": path, "binary": binary, "hunks": clean_hunks(hunks), "cut": total > DIFF_LINES,
-                 "threads": [t["id"] for t in mr.get("threads") or [] if t.get("path") == path]}
-
-
-def mr_thread(folder, tid):
-    mr = mr_cached(folder)
-    return next((t for t in (mr or {}).get("threads") or [] if t.get("id") == tid), None), mr
 
 
 def mr_hunk_text(thread, diff_text):
@@ -5665,7 +5578,7 @@ def mr_prompt(mr, thread, diff_text):
     hunk = mr_hunk_text(thread, diff_text)
     if hunk:
         lines += ["The diff around it:", hunk, ""]
-    lines.append("You are in the repository, on the branch the comment was made on. Decide what to do about this comment.")
+    lines.append("You are in the merge request's changed files, as the request has them. Decide what to do about this comment.")
     return "\n".join(lines) + "\n"
 
 
@@ -5675,344 +5588,12 @@ def mr_clean_recommendation(got, seen):
     files = [str(f)[:300] for f in (change.get("files") or []) if isinstance(f, (str, int))][:12]
     points = [str(x).strip()[:700] for x in (got.get("points") or []) if isinstance(x, (str, int)) and str(x).strip()][:8]
     steps = [str(x).strip()[:500] for x in (change.get("steps") or []) if isinstance(x, (str, int)) and str(x).strip()][:10]
-    # (the older plain-text fields are still kept for the changes file the session reads, and for recommendations made before)
+    # (the plain-text fields are kept for the changes file the working session reads, and for recommendations made before)
     reasoning = str(got.get("reasoning") or "")[:3000] or "\n".join(f"- {x}" for x in points)
     description = str(change.get("description") or "")[:1500] or "\n".join(f"{i}. {x}" for i, x in enumerate(steps, 1))
     return {"action": got.get("action") if got.get("action") in MR_ACTIONS else "ask", "summary": str(got.get("summary") or "")[:300],
             "points": points, "reasoning": reasoning, "change": {"steps": steps, "description": description, "files": files},
             "draftReply": str(got.get("draftReply") or "")[:3000], "seen": seen, "ts": int(time.time())}
-
-
-def mr_recommend_start(state, folder, b):
-    """Start the agent that looks into one comment: (http code, answer). The answer is an "mr" event."""
-    tid = str(b.get("thread", ""))
-    thread, mr = mr_thread(folder, tid)
-    if not mrhost.good_id(tid) or not thread:
-        return 400, {"error": "No such comment: refresh the page."}
-    claude = claude_path()
-    if not claude:
-        return 501, {"error": NO_CLAUDE}
-    rec, repo = commit_repo(folder)
-    if not repo:
-        return 400, {"error": "No repository is known for this feature yet."}
-    diff_text = read_json(mr_file(folder, "diff"), {}).get(thread.get("path") or "", "")
-    prompt = mr_prompt(mr, thread, diff_text)
-    model = os.environ.get("TATTY_MR_MODEL") or load_settings().get("mrModel") or "sonnet"
-    argv = [state.bash, claude] if claude.endswith(".sh") else [claude]
-    argv += ["-p", "--output-format", "stream-json", "--verbose", "--system-prompt", MR_SYSTEM, "--json-schema", json.dumps(MR_SCHEMA),
-             "--setting-sources", "user", "--no-session-persistence", "--disable-slash-commands", "--strict-mcp-config",
-             "--tools", "Read,Glob,Grep", "--allowedTools", "Read", "Glob", "Grep", "--permission-mode", "dontAsk",
-             "--max-budget-usd", os.environ.get("TATTY_MR_BUDGET", "1.5"), "--add-dir", Path(repo).as_posix(), "--model", model]
-    key = f"{folder.name.lower()}|{tid}"
-    with state.cond:
-        if key in state.mr_runs:
-            return 409, {"error": "That comment is being looked into already."}
-        if len(state.mr_runs) >= MR_RUNS_MAX:
-            return 409, {"error": f"{MR_RUNS_MAX} comments are being looked into already: wait for one to finish."}
-        r = state.mr_runs[key] = {"key": key, "status": "running", "step": "Starting", "started": time.time(), "proc": None, "cancelled": False}
-    threading.Thread(target=mr_recommend_work, args=(state, folder, tid, len(thread.get("notes") or []), r, argv, prompt, repo, model), daemon=True).start()
-    state.emit("mr", name=folder.name, thread=tid, busy=True)
-    return 202, {"ok": True}
-
-
-def mr_fill_draft(t, rec):
-    """The recommendation's reply into an empty, unedited draft (never over what the person wrote)."""
-    d = t["draft"]
-    if rec.get("draftReply") and not d.get("edited") and not d.get("text"):
-        d["text"] = rec["draftReply"]
-
-
-def mr_recommend_work(state, folder, tid, seen, r, argv, prompt, cwd, model):
-    env = claude_child_env(state)
-    if os.name == "nt" and not env.get("CLAUDE_CODE_GIT_BASH_PATH") and git_bash_path(state):
-        env["CLAUDE_CODE_GIT_BASH_PATH"] = git_bash_path(state)
-    final, error, got = None, "", None
-    try:
-        with tempfile.TemporaryFile("w+", encoding="utf-8", errors="replace") as errf:
-            p = subprocess.Popen(argv, cwd=cwd, stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=errf, encoding="utf-8",
-                                 errors="replace", env=env, creationflags=NO_WINDOW, start_new_session=os.name != "nt")
-            r["proc"] = p
-            if r.get("cancelled"):
-                kill_tree(p)
-            timer = threading.Timer(MR_TIMEOUT, lambda: (r.update(timedOut=True), kill_tree(p)))
-            timer.start()
-            try:
-                p.stdin.write(prompt)
-                p.stdin.close()
-            except OSError:
-                pass
-            for line in p.stdout:
-                state.touch()
-                try:
-                    msg = json.loads(line)
-                except ValueError:
-                    continue
-                if isinstance(msg, dict) and msg.get("type") == "assistant":
-                    for block in (msg.get("message") or {}).get("content") or []:
-                        if isinstance(block, dict) and block.get("type") == "tool_use":
-                            inp = block.get("input") or {}
-                            what = Path(str(inp.get("file_path") or inp.get("path") or "")).name
-                            r["step"] = {"Read": f"Reading {what or 'a file'}", "Glob": "Looking for files",
-                                         "Grep": "Searching the code"}.get(block.get("name", ""), "Working")
-                            state.emit("mr", name=folder.name, thread=tid, busy=True, step=r["step"])
-                elif isinstance(msg, dict) and msg.get("type") == "result":
-                    final = msg
-            p.wait()
-            timer.cancel()
-            errf.seek(0)
-            said = [ln.strip() for ln in errf.read().splitlines() if ln.strip()]
-        if r.get("cancelled"):
-            error = "Stopped."
-        elif r.get("timedOut"):
-            error = f"It took longer than {max(1, int(MR_TIMEOUT // 60))} minute(s) and was stopped."
-        elif final is None:
-            error = said[-1] if said else f"claude exited {p.returncode} saying nothing"
-        elif final.get("is_error") or final.get("subtype") != "success":
-            error = str(final.get("result") or final.get("subtype") or "the run failed")[:400]
-        else:
-            got = final.get("structured_output") if isinstance(final.get("structured_output"), dict) else qa_json(final.get("result"))
-            if not got:
-                error = "The agent's answer wasn't in the shape asked for."
-    except OSError as e:
-        error = f"couldn't run claude: {e}"
-    finally:
-        with state.cond:
-            state.mr_runs.pop(r["key"], None)
-    if not error:
-        rec = mr_clean_recommendation(got, seen)
-        rec["model"] = model
-        rec["cost"] = round(float(final.get("total_cost_usd") or 0), 4) if final else 0
-        rec["error"] = ""
-
-        def how(data):
-            t = mrstate.thread(data, tid)
-            t["recommendation"] = rec
-            if t.get("selected") or rec["action"] != "act":
-                mr_fill_draft(t, rec)
-        mrstate.change(mr_file(folder, "state"), how)
-    else:
-        def failed(data):
-            t = mrstate.thread(data, tid)
-            t["recommendation"] = {**(t.get("recommendation") or {}), "error": error}
-        mrstate.change(mr_file(folder, "state"), failed)
-    state.emit("mr", name=folder.name, thread=tid, done=True, ok=not error, error=error)
-
-
-MR_POSTING = set()  # "<feature>|<thread>" being posted now: a double click is one reply
-MR_POSTING_LOCK = threading.Lock()
-
-
-def mr_reply(state, folder, b):
-    """Post the reply in a comment's draft to the host, as the person (through their glab or gh). (http code, answer)
-    On success the draft is cleared, the request is read again and the thread comes back with the reply in it."""
-    tid, text = str(b.get("thread", "")), str(b.get("text", "")).replace("\r\n", "\n").strip()
-    thread, _ = mr_thread(folder, tid)
-    if not mrhost.good_id(tid) or not thread:
-        return 400, {"error": "No such comment: refresh the page."}
-    if not text:
-        return 400, {"error": "Write a reply first."}
-    if len(text) > 6000:
-        return 400, {"error": "Keep the reply under 6000 characters."}
-    rec, repo = commit_repo(folder)
-    if not repo:
-        return 400, {"error": "No repository is known for this feature yet."}
-    info = mrhost.detect(mr_origin(repo), mr_override())
-    tool = {"gitlab": "glab", "github": "gh"}.get(info["kind"], "")
-    if not tool:
-        return 409, {"error": f"Tatty can't post to {info['kind'] or 'this host'}: copy the reply and post it there."}
-    run, have = mr_runner(state, repo, tool)
-    if not have:
-        return 409, {"error": f"{tool} isn't installed, so Tatty can't post: copy the reply and post it on the host."}
-    number = mr_number(state, folder)
-    if not number:
-        return 409, {"error": "No merge request is recorded for this feature's branch yet."}
-    key = f"{folder.name.lower()}|{tid}"
-    with MR_POSTING_LOCK:
-        if key in MR_POSTING:
-            return 409, {"error": "That reply is being posted already."}
-        MR_POSTING.add(key)
-    fd, tmp = tempfile.mkstemp(prefix="tatty-reply-", suffix=".md", dir=str(home()) if home().is_dir() else None)
-    try:
-        with os.fdopen(fd, "w", encoding="utf-8", newline="\n") as fh:
-            fh.write(text + "\n")
-        single = not thread.get("resolvable", True)  # (a plain comment, not a thread)
-        try:
-            if tool == "glab":
-                mrhost.reply_gitlab(run, info["path"], number, tid, Path(tmp).as_posix(), single)
-            else:
-                owner, _, name = info["path"].partition("/")
-                mrhost.reply_github(run, owner, name, number, tid, Path(tmp).as_posix(), single)
-        except mrhost.HostError as e:
-            return 502, {"error": str(e)}
-    finally:
-        with MR_POSTING_LOCK:
-            MR_POSTING.discard(key)
-        try:
-            os.unlink(tmp)
-        except OSError:
-            pass
-
-    def how(data):
-        d = mrstate.thread(data, tid)["draft"]
-        d["text"], d["edited"], d["posted"] = "", False, int(time.time())
-    mrstate.change(mr_file(folder, "state"), how)
-    mr_load(state, folder, force=True)  # the reply is in the thread now
-    fresh, _ = mr_thread(folder, tid)
-    state.emit("mr", name=folder.name, thread=tid)
-    return 200, {"ok": True, "thread": fresh, "draft": mr_state(folder)["threads"].get(tid, {}).get("draft")}
-
-
-def mr_cancel(state, folder, b):
-    key = f"{folder.name.lower()}|{b.get('thread', '')}"
-    r = state.mr_runs.get(key)
-    if not r:
-        return 200, {"ok": False}
-    r["cancelled"] = True
-    if r.get("proc"):
-        kill_tree(r["proc"])
-    return 200, {"ok": True}
-
-
-def mr_draft_set(folder, b):
-    """Keep a draft reply the person edited. (http code, answer)"""
-    tid, text = str(b.get("thread", "")), str(b.get("text", ""))[:6000]
-    if not mrhost.good_id(tid) or not mr_thread(folder, tid)[0]:
-        return 400, {"error": "No such comment: refresh the page."}
-
-    def how(data):
-        d = mrstate.thread(data, tid)["draft"]
-        d["text"], d["edited"] = text, True
-    mrstate.change(mr_file(folder, "state"), how)
-    return 200, {"ok": True}
-
-
-def mr_select(state, folder, b):
-    """Tick or untick Make this change on a comment. Ticking fills its reply draft from the recommendation (never sent),
-    and looks into the comment first when nobody has. (http code, answer)"""
-    tid, on = str(b.get("thread", "")), bool(b.get("on"))
-    if not mrhost.good_id(tid) or not mr_thread(folder, tid)[0]:
-        return 400, {"error": "No such comment: refresh the page."}
-    need = []
-
-    def how(data):
-        t = mrstate.thread(data, tid)
-        t["selected"] = on
-        if on and (t.get("recommendation") or {}).get("action"):
-            mr_fill_draft(t, t["recommendation"])
-        elif on:
-            need.append(tid)
-    mrstate.change(mr_file(folder, "state"), how)
-    started = None
-    if need:
-        code, started = mr_recommend_start(state, folder, {"thread": tid})
-        if code not in (202, 409):
-            return code, started
-    state.emit("mr", name=folder.name, thread=tid)
-    return 200, {"ok": True, "waiting": bool(need)}
-
-
-def mr_changes_file(folder):
-    return folder / ".tt" / "MR Changes.md"
-
-
-def mr_write_changes(folder, mr, data, chosen):
-    """The comments to change and what was recommended for each, as the session reads them."""
-    out = [f"# {folder.name}: merge request comments to change", "",
-           f"Merge request: {mr.get('title', '')} ({mr.get('url', '')})", f"Branch {mr.get('source', '')} into {mr.get('target', '')}", ""]
-    for tid in chosen:
-        thread = next((t for t in mr.get("threads") or [] if t["id"] == tid), None)
-        if not thread:
-            continue
-        rec = (data["threads"].get(tid) or {}).get("recommendation") or {}
-        where = f"{thread['path']}:{thread['line']}" if thread.get("path") else "general comment"
-        out += [f"## Comment `{tid}`: {where}", ""]
-        for n in thread.get("notes") or []:
-            out += [f"**{n.get('author') or 'someone'}:**", "", str(n.get("body", "")), ""]
-        change = rec.get("change") or {}
-        out += [f"Recommended: **{rec.get('action', '')}**. {rec.get('summary', '')}", "", "Why:"]
-        out += [f"- {x}" for x in rec.get("points") or []] or [rec.get("reasoning", "")]
-        out += ["", "The change:"]
-        out += [f"{i}. {x}" for i, x in enumerate(change.get("steps") or [], 1)] or [change.get("description", "")]
-        out += ["", "Files: " + (", ".join(change.get("files") or []) or "(not named)"), ""]
-    p = lp(mr_changes_file(folder))
-    p.parent.mkdir(parents=True, exist_ok=True)
-    p.write_text("\n".join(out), encoding="utf-8")
-
-
-def mr_change_context(folder, repo, branch):
-    return "\n".join(["Context from Tatty:", f"Feature: {folder.name}", f"Folder: {folder.as_posix()}", f"Repository: {repo}",
-                      f"Branch: {branch or '(the branch that is checked out)'}", f"Changes: {mr_changes_file(folder).as_posix()}",
-                      f"State: {mr_file(folder, 'state').as_posix()}", f"Script: {(PLUGIN / 'scripts' / 'mrstate.sh').as_posix()}"])
-
-
-def mr_change_row(folder):
-    rec, repo = commit_repo(folder)
-    return {"prefix": "", "kind": "primary", "phase": "mr-change", "skill": SKILL_MRCHANGE, "verb": "", "arg": "",
-            "text": "Make the changes chosen from the merge request's comments.", "stage": "MR changes",
-            "hint": "\n" + mr_change_context(folder, repo, current_branch(repo) if repo else "")}
-
-
-def mr_change_session(folder):
-    """(the command, the repo, an error) for the session that makes the chosen changes."""
-    rec, repo = commit_repo(folder)
-    if not repo:
-        return "", "", "No repository is known for this feature yet."
-    return f"/{SKILL_MRCHANGE} \n" + mr_change_context(folder, repo, current_branch(repo)), repo, ""
-
-
-def mr_change(state, folder, b):
-    """Start the session that makes the changes for the ticked comments. (http code, answer)
-    A comment nobody has looked into yet is looked into first: the answer is 202 with who is being waited for."""
-    mr = mr_cached(folder)
-    if not isinstance(mr, dict):
-        return 409, {"error": "The merge request hasn't been read yet."}
-    data = mr_state(folder)
-    chosen = [tid for tid, t in data["threads"].items() if t.get("selected") and not (t.get("result") or {}).get("status") == "applied"]
-    if not chosen:
-        return 409, {"error": "Tick Make this change on a comment first."}
-    recs = {tid: data["threads"][tid].get("recommendation") or {} for tid in chosen}
-    failed = [tid for tid, r in recs.items() if not r.get("action") and r.get("error")]
-    if failed:  # (looked into and couldn't: say so rather than trying again for ever)
-        return 409, {"error": f"A comment couldn't be looked into: {recs[failed[0]]['error']} Press Recommend action on it to try again, or untick it."}
-    waiting = [tid for tid, r in recs.items() if not r.get("action")]
-    if waiting:
-        for tid in waiting:
-            mr_recommend_start(state, folder, {"thread": tid})
-        return 202, {"waiting": waiting}
-    if any(k.startswith(folder.name.lower() + "|") for k in state.mr_runs):
-        return 202, {"waiting": [k.split("|", 1)[1] for k in state.mr_runs if k.startswith(folder.name.lower() + "|")]}
-    if any(s["status"] in LIVE_SESSION and s["name"].split(" : ")[-1].startswith("MR changes") for s in sessions_of(state, folder)):
-        return 409, {"error": "The changes are being made already: see its tab."}
-
-    def how(d):
-        for tid in chosen:
-            d["threads"][tid]["result"] = None
-    mrstate.change(mr_file(folder, "state"), how)
-    mr_write_changes(folder, mr, mr_state(folder), chosen)
-    return start_session(state, folder, {"row": "mrchange"})
-
-
-def mr_after_commit(state, folder, sha):
-    """After a commit: the comments whose change was made get "Fixed in <sha>" added to their reply draft."""
-    path = mr_file(folder, "state")
-    if not path.is_file():
-        return
-
-    def how(data):
-        n = 0
-        for t in data["threads"].values():
-            if t.get("selected") and (t.get("result") or {}).get("status") == "applied" and not (t.get("draft") or {}).get("commit"):
-                d = t["draft"]
-                d["commit"] = sha
-                if not d.get("posted"):  # (a reply already sent can't be added to)
-                    d["text"] = (d.get("text", "").rstrip() + f" (Fixed in {sha}.)").strip()
-                n += 1
-        return n
-    try:
-        if mrstate.change(path, how):
-            state.emit("mr", name=folder.name)
-    except (OSError, reviewdoc.DocError):
-        pass
 
 
 # ---------------------------------------------------------------- the merge request inbox
@@ -6082,9 +5663,73 @@ def mrs_repo():
     return diagram_project_repo()
 
 
-def mrs_context(state):
-    """{repo, info, tool, run, unsupported, why}: where the requests are and how to ask the host."""
-    repo = mrs_repo()
+MRS_LINK_LOCK = threading.Lock()
+
+
+def mrs_links():
+    got = read_json(mrs_dir() / "links.json", {})
+    return got if isinstance(got, dict) else {}
+
+
+def mrs_link(key):
+    """{repo, feature, carried} recorded for a request a feature made (see "a feature's merge request"), or {}."""
+    v = mrs_links().get(key)
+    return v if isinstance(v, dict) else {}
+
+
+def mrs_link_set(key, repo, feature, **more):
+    with MRS_LINK_LOCK:
+        links = mrs_links()
+        old = links.get(key) if isinstance(links.get(key), dict) else {}
+        new = {**old, "repo": Path(repo).as_posix() if repo else old.get("repo", ""), "feature": feature or old.get("feature", ""), **more}
+        if new != old:
+            links[key] = new
+            mrs_dir().mkdir(parents=True, exist_ok=True)
+            write_json(mrs_dir() / "links.json", links)
+
+
+def mrs_key_of_feature(name):
+    """The key of the request a feature made, once its page has been opened, or ""."""
+    low = str(name or "").lower()
+    return next((k for k, v in mrs_links().items() if isinstance(v, dict) and str(v.get("feature", "")).lower() == low and MRS_KEY.match(k)), "")
+
+
+def mrs_key_repo(key):
+    """The repository a request is in: the one its feature recorded, else the one the page lists."""
+    r = mrs_link(key).get("repo", "") if key else ""
+    return r if r and os.path.isdir(r) else mrs_repo()
+
+
+def mrs_reply_blank():
+    return {"text": "", "edited": False, "recommendation": None}
+
+
+def mrs_carry_over(key, folder):
+    """What the feature's old Merge request page kept about each comment (a draft, a recommendation, a tick, what was
+    made), into the request's state, once; a comment the request's state already has is left as it is."""
+    if mrs_link(key).get("carried"):
+        return
+    old = read_json(mr_old_file(folder, "state"), {})
+    threads = old.get("threads") if isinstance(old, dict) and isinstance(old.get("threads"), dict) else {}
+
+    def how(data):
+        for tid, t in threads.items():
+            if not mrhost.good_id(tid) or not isinstance(t, dict) or tid in data["replies"]:
+                continue
+            d = t.get("draft") if isinstance(t.get("draft"), dict) else {}
+            data["replies"][tid] = {"text": str(d.get("text") or "")[:6000], "edited": bool(d.get("edited")),
+                                    "recommendation": t["recommendation"] if isinstance(t.get("recommendation"), dict) else None,
+                                    "selected": bool(t.get("selected")), "result": t["result"] if isinstance(t.get("result"), dict) else None,
+                                    "commit": str(d.get("commit") or "")[:40]}
+    if threads:
+        mrs_change(key, how)
+    mrs_link_set(key, "", "", carried=True)
+
+
+def mrs_context(state, key=""):
+    """{repo, info, tool, run, unsupported, why}: where the requests are (a request's own repository when a key is given)
+    and how to ask the host."""
+    repo = mrs_key_repo(key) if key else mrs_repo()
     out = {"repo": repo, "info": {"kind": "", "host": "", "path": ""}, "tool": "", "run": None, "unsupported": False, "why": ""}
     if not repo:
         out["why"] = "No repository is known yet: choose one here, or open a project."
@@ -6250,7 +5895,7 @@ def mrs_state_load(key):
     for k, empty in (("replies", {}), ("pending", []), ("chats", []), ("workChats", [])):
         if not isinstance(got.get(k), type(empty)):
             got[k] = empty
-    for k in ("review", "rereview"):
+    for k in ("review", "rereview", "changes"):  # (changes: what Make N changes asked the working session for, until it commits)
         if not isinstance(got.get(k), dict):
             got[k] = None
     return got
@@ -6262,7 +5907,9 @@ def mrs_change(key, how):
     with reviewdoc.Lock(path):
         data = mrs_state_load(key)
         got = how(data)
-        mrstate.save(path, data)
+        tmp = lp(path.with_name("." + path.name + ".tmp"))
+        tmp.write_text(json.dumps(data, indent=2), encoding="utf-8")
+        os.replace(tmp, lp(path))
         return got
 
 
@@ -6273,7 +5920,7 @@ def mrs_load(state, key, force=False):
     cache = read_json(mrs_file(key), {}) or None
     if cache and not force and time.time() - float(cache.get("fetched") or 0) < MR_FRESH:
         return cache, ""
-    ctx = mrs_context(state)
+    ctx = mrs_context(state, key)
     if not ctx["run"]:
         return cache, ctx["why"]
     info = ctx["info"]
@@ -6295,19 +5942,36 @@ def mrs_load(state, key, force=False):
     return mr, ""
 
 
-def mrs_one(state, key, force=False):
-    """What GET /api/mrs/one answers: {mr, why, state, busy, step, repo, kind, roles, snapshot}."""
-    mr, why = mrs_load(state, key, force)
+MRS_STATE_KEYS = ("replies", "pending", "review", "rereview", "chats", "changes")
+
+
+def mrs_runs_of(state, key):
     with state.cond:
-        runs = {k.split("|", 1)[1]: r.get("step", "") for k, r in state.mrs_runs.items() if k.split("|", 1)[0] == key}
+        return {k.split("|", 1)[1]: r.get("step", "") for k, r in state.mrs_runs.items() if k.split("|", 1)[0] == key}
+
+
+def mrs_one(state, key, force=False):
+    """What GET /api/mrs/one answers: {mr, why, state, busy, step, repo, kind, roles, feature, snapshot, work, again}."""
+    mr, why = mrs_load(state, key, force)
+    runs = mrs_runs_of(state, key)
     inbox = read_json(mrs_dir() / "inbox.json", {})
     it = next((i for i in inbox.get("items") or [] if i.get("key") == key), {})
     data = mrs_state_load(key)
     me = inbox.get("me", "") if inbox.get("path") and mr and inbox.get("kind") == mr.get("kind") else ""
-    return {"mr": mr, "why": why, "state": {k: data[k] for k in ("replies", "pending", "review", "rereview", "chats")}, "busy": list(runs), "step": runs,
-            "again": mrs_again(mr, data, me) if mr else [], "work": mrs_work_info(mr, it.get("roles", [])) if mr else None,
-            "repo": mrs_repo(), "kind": (mr or {}).get("kind", ""), "roles": it.get("roles", []), "asked": bool(it.get("asked")),
+    roles = mrs_roles(key, mr)
+    return {"mr": mr, "why": why, "state": {k: data[k] for k in MRS_STATE_KEYS}, "busy": list(runs), "step": runs,
+            "again": mrs_again(mr, data, me) if mr else [], "work": mrs_work_info(mr, roles, mrs_key_repo(key)) if mr else None,
+            "repo": mrs_key_repo(key), "kind": (mr or {}).get("kind", ""), "roles": roles, "asked": bool(it.get("asked")),
+            "feature": mrs_link(key).get("feature", ""), "me": me,
             "snapshot": mrs_file(key, "files").is_dir(), "link": (mr or {}).get("url", "") or it.get("url", "")}
+
+
+def mrs_state_view(state, key):
+    """GET /api/mrs/state: only what changes while the page is open (drafts, recommendations, ticks, who is working), from
+    Tatty's own files: it never asks the host or git, so it is quick enough to follow every event."""
+    runs = mrs_runs_of(state, key)
+    data = mrs_state_load(key)
+    return {"state": {k: data[k] for k in MRS_STATE_KEYS}, "busy": list(runs), "step": runs}
 
 
 def mrs_diff(key, path):
@@ -6482,14 +6146,14 @@ def mrs_work(state, key, tid, r, mr, ctx, prompt, system, tools, budget, model, 
                 error = "The agent's answer wasn't in the shape asked for."
     except Exception as e:  # (never leave the page waiting on a run that died)
         error = f"{type(e).__name__}: {e}"
-    finally:
-        with state.cond:
-            state.mrs_runs.pop(r["key"], None)
     cost = round(float(final.get("total_cost_usd") or 0), 4) if final else 0
     try:
         (fail(error) if error else accept(got, cost))
     except (OSError, reviewdoc.DocError) as e:
         error = error or str(e)
+    finally:  # (only once the answer is kept: a read that finds the run over finds its answer too)
+        with state.cond:
+            state.mrs_runs.pop(r["key"], None)
     state.emit("mrs", key=key, tid=tid, done=True, ok=not error, error=error)
 
 
@@ -6513,13 +6177,14 @@ def mrs_start(state, key, tid):
 
 
 def mrs_recommend_start(state, key, b):
-    """Start the agent that looks into one comment thread of a colleague's request. (http code, answer)"""
+    """Start the agent that looks into one comment thread (Recommend action on the person's own request, Help me reply on a
+    colleague's). (http code, answer)"""
     tid = str(b.get("tid", ""))
     mr, why = mrs_load(state, key)
     thread = next((t for t in (mr or {}).get("threads") or [] if t.get("id") == tid), None)
     if not mrhost.good_id(tid) or tid in ("review", "rereview") or not thread:
         return 400, {"error": "No such comment: refresh the page."}
-    ctx = mrs_context(state)
+    ctx = mrs_context(state, key)
     if not ctx["repo"]:
         return 400, {"error": ctx["why"]}
     code, answer, r = mrs_start(state, key, tid)
@@ -6527,20 +6192,23 @@ def mrs_recommend_start(state, key, b):
         return code, answer
     prompt = mr_prompt(mr, thread, read_json(mrs_file(key, "diff"), {}).get(thread.get("path") or "", ""))
     seen, model = len(thread.get("notes") or []), mrs_model()
+    own = "author" in mrs_roles(key, mr)
 
     def accept(got, cost):
         rec = {**mr_clean_recommendation(got, seen), "model": model, "cost": cost, "error": ""}
 
         def how(data):
-            d = data["replies"].setdefault(tid, {"text": "", "edited": False, "recommendation": None})
+            d = data["replies"].setdefault(tid, mrs_reply_blank())
             d["recommendation"] = rec
-            if rec.get("draftReply") and not d.get("edited") and not d.get("text"):
+            # (on the person's own request, a change to make is drafted "will fix" only once it is ticked to be made)
+            wait = own and rec["action"] == "act" and not d.get("selected")
+            if rec.get("draftReply") and not d.get("edited") and not d.get("text") and not wait:
                 d["text"] = rec["draftReply"]
         mrs_change(key, how)
 
     def fail(error):
         def how(data):
-            d = data["replies"].setdefault(tid, {"text": "", "edited": False, "recommendation": None})
+            d = data["replies"].setdefault(tid, mrs_reply_blank())
             d["recommendation"] = {**(d.get("recommendation") or {}), "error": error}
         mrs_change(key, how)
     threading.Thread(target=mrs_work, args=(state, key, tid, r, mr, ctx, prompt, MRS_SYSTEM_THREAD, ("Read", "Glob", "Grep"),
@@ -6595,7 +6263,7 @@ def mrs_review_start(state, key, b):
     mr, why = mrs_load(state, key)
     if not mr:
         return 404, {"error": why or "The merge request couldn't be read."}
-    ctx = mrs_context(state)
+    ctx = mrs_context(state, key)
     if not ctx["repo"]:
         return 400, {"error": ctx["why"]}
     code, answer, r = mrs_start(state, key, "review")
@@ -6734,7 +6402,7 @@ def mrs_again_start(state, key, b):
     mr = read_json(mrs_file(key), {}) if MRS_KEY.match(str(key)) else {}
     if not mr:
         return 404, {"error": "The merge request hasn't been read yet."}
-    ctx = mrs_context(state)
+    ctx = mrs_context(state, key)
     if not ctx["repo"]:
         return 400, {"error": ctx["why"]}
     me = read_json(mrs_dir() / "inbox.json", {}).get("me", "")
@@ -6849,10 +6517,40 @@ def mrs_draft_set(key, b):
         return 400, {"error": "No such comment: refresh the page."}
 
     def how(data):
-        d = data["replies"].setdefault(tid, {"text": "", "edited": False, "recommendation": None})
+        d = data["replies"].setdefault(tid, mrs_reply_blank())
         d["text"], d["edited"] = text, True
     mrs_change(key, how)
     return 200, {"ok": True}
+
+
+def mrs_select(state, key, b):
+    """Tick or untick Make this change on a comment of the person's own request. Ticking drafts its reply from the
+    recommendation (never sent), and looks into the comment first when nobody has. Nothing is told to the page: the page
+    that ticked has drawn it already. (http code, {ok, waiting, reply})"""
+    tid, on = str(b.get("tid", "")), bool(b.get("on"))
+    mr = read_json(mrs_file(key), {})
+    if not mrhost.good_id(tid) or not any(t.get("id") == tid for t in mr.get("threads") or []):
+        return 400, {"error": "No such comment: refresh the page."}
+    if "author" not in mrs_roles(key, mr):
+        return 403, {"error": "Changes are made only on a request you opened."}
+    need = []
+
+    def how(data):
+        d = data["replies"].setdefault(tid, mrs_reply_blank())
+        d["selected"] = on
+        rec = d.get("recommendation") or {}
+        if on and rec.get("action"):
+            if rec.get("draftReply") and not d.get("edited") and not d.get("text"):
+                d["text"] = rec["draftReply"]
+        elif on:
+            need.append(tid)
+        return dict(d)
+    reply = mrs_change(key, how)
+    if need:
+        code, answer = mrs_recommend_start(state, key, {"tid": tid})
+        if code not in (202, 409):
+            return code, answer
+    return 200, {"ok": True, "waiting": bool(need), "reply": reply}
 
 
 def mrs_whole(v):
@@ -6900,15 +6598,66 @@ def mrs_comment(key, b):
 
 # ---- preview and post
 
-def mrs_plan(mr, data, diffs, items):
+MRS_EDIT_FIELDS = ("title", "description", "draft", "labels", "assignees", "reviewers")
+MRS_PERSON = re.compile(r"^[A-Za-z0-9][A-Za-z0-9_.\-]{0,63}(?:/[A-Za-z0-9_.\-]{1,64})?\Z")  # a user name (GitHub: or org/team)
+
+
+def mrs_edit_action(mr, it):
+    """(an edit of the request's own fields as an action, or None and why). The action carries what the field was, so the
+    hash the person confirms covers both, and an edit made on the host since is never overwritten under it."""
+    field, v = it.get("field"), it.get("value")
+    if field not in MRS_EDIT_FIELDS:
+        return None, "field: " + ", ".join(MRS_EDIT_FIELDS)
+    if field == "title":
+        value = " ".join(str(v or "").split())[:255]
+        if not value:
+            return None, "A title can't be empty."
+        was = str(mr.get("title") or "")
+    elif field == "description":
+        value = str(v or "").replace("\r\n", "\n").strip()[:mrpost.MAX_BODY]
+        was = str(mr.get("description") or "")
+    elif field == "draft":
+        value, was = bool(v), bool(mr.get("draft"))
+    else:
+        if not isinstance(v, list):
+            return None, f"{field}: a list of names"
+        value = []
+        for x in v[:40]:
+            n = " ".join(str(x or "").split())[:100]
+            if not n:
+                continue
+            if field != "labels" and not MRS_PERSON.match(n):
+                return None, f"{n} isn't a user name."
+            if field == "labels" and ("," in n or any(ord(c) < 32 for c in n)):
+                return None, f"A label can't have a comma in it: {n}"
+            if n not in value:
+                value.append(n)
+        was = [r["name"] for r in mr.get("reviewers") or []] if field == "reviewers" else list(mr.get(field) or [])
+        if sorted(value) == sorted(was):
+            return None, ""
+    if value == was:
+        return None, ""
+    return {"type": "edit", "field": field, "value": value, "was": was}, ""
+
+
+def mrs_plan(mr, data, diffs, items, own=False):
     """(the actions for what the person ticked, an error). A comment on a line the diff doesn't show goes as a
-    general comment that starts with where it was meant."""
+    general comment that starts with where it was meant. An edit of the request itself is only for its author."""
     actions, byid = [], {t["id"]: t for t in mr.get("threads") or []}
     pend = {p["cid"]: p for p in data["pending"]}
     for it in (items if isinstance(items, list) else [])[:MRS_PENDING_MAX]:
         if not isinstance(it, dict):
             continue
         kind = it.get("kind")
+        if kind == "edit":
+            if not own:
+                return [], "Only the request's author edits it here."
+            a, why = mrs_edit_action(mr, it)
+            if why:
+                return [], why
+            if a:
+                actions.append(a)
+            continue
         if kind == "comment":
             p = pend.get(str(it.get("cid", "")))
             if not p or p["status"] == "posted":
@@ -6936,7 +6685,7 @@ def mrs_plan(mr, data, diffs, items):
             return [], "kind: comment, reply or resolve"
     if not actions:
         return [], "Nothing is ticked to send."
-    if len({(a["type"], a.get("cid") or a.get("tid")) for a in actions}) != len(actions):
+    if len({(a["type"], a.get("cid") or a.get("tid") or a.get("field")) for a in actions}) != len(actions):
         return [], "The same thing is ticked twice."
     return actions, ""
 
@@ -6947,6 +6696,17 @@ def mrs_show(a, mr):
         return {**a, "label": "Comment", "where": f"{a['path']}:{a['oldLine'] if a['side'] == 'old' else a['line']}"}
     if a["type"] == "note":
         return {**a, "label": "Comment", "where": "the conversation"}
+    if a["type"] == "edit":
+        word = {"title": "Title", "description": "Description", "draft": "Draft", "labels": "Labels", "assignees": "Assignees", "reviewers": "Reviewers"}[a["field"]]
+        if a["field"] == "draft":
+            body = "Mark it as a draft." if a["value"] else "Mark it as ready (not a draft)."
+        elif a["field"] in ("title", "description"):
+            body = a["value"] or "(empty)"
+        else:
+            add = [x for x in a["value"] if x not in a["was"]]
+            gone = [x for x in a["was"] if x not in a["value"]]
+            body = "\n".join([f"+ {x}" for x in add] + [f"- {x}" for x in gone])
+        return {**a, "label": word, "where": "the request itself", "body": body}
     thread = next((t for t in mr.get("threads") or [] if t.get("id") == a["tid"]), {})
     where = f"the thread on {thread['path']}:{thread.get('line') or ''}" if thread.get("path") else "a thread in the conversation"
     return {**a, "label": "Reply" if a["type"] == "reply" else ("Resolve" if a["on"] else "Reopen"), "where": where}
@@ -6957,7 +6717,7 @@ def mrs_preview(state, key, b):
     mr, why = mrs_load(state, key)
     if not mr:
         return 404, {"error": why or "The merge request couldn't be read."}
-    actions, error = mrs_plan(mr, mrs_state_load(key), read_json(mrs_file(key, "diff"), {}), b.get("items"))
+    actions, error = mrs_plan(mr, mrs_state_load(key), read_json(mrs_file(key, "diff"), {}), b.get("items"), "author" in mrs_roles(key, mr))
     if error:
         return 400, {"error": error}
     return 200, {"actions": [mrs_show(a, mr) for a in actions], "digest": mrpost.digest(actions), "host": mr.get("kind", ""), "url": mr.get("url", "")}
@@ -6970,7 +6730,8 @@ def mrs_post(state, key, b):
     if not mr:
         return 404, {"error": why or "The merge request couldn't be read."}
     data = mrs_state_load(key)
-    actions, error = mrs_plan(mr, data, read_json(mrs_file(key, "diff"), {}), b.get("items"))
+    own = "author" in mrs_roles(key, mr)
+    actions, error = mrs_plan(mr, data, read_json(mrs_file(key, "diff"), {}), b.get("items"), own)
     if error:
         return 400, {"error": error}
     if str(b.get("confirm", "")) != mrpost.digest(actions):
@@ -6980,7 +6741,12 @@ def mrs_post(state, key, b):
         return 502, {"error": why or "The merge request couldn't be read."}
     if fresh.get("sha") != mr.get("sha"):
         return 409, {"error": "The merge request has new commits since you looked: refresh and look again."}
-    ctx = mrs_context(state)
+    edits = [a for a in actions if a["type"] == "edit"]
+    if edits:  # (and an edit only over what the field was when it was shown: someone may have changed it on the host since)
+        now = [mrs_edit_action(fresh, {"field": a["field"], "value": a["value"]})[0] for a in edits]
+        if now != edits:
+            return 409, {"error": "The request was changed on the host since you looked: refresh and look again."}
+    ctx = mrs_context(state, key)
     if not ctx["run"]:
         return 502, {"error": ctx["why"]}
     info, run = ctx["info"], ctx["run"]
@@ -6989,11 +6755,11 @@ def mrs_post(state, key, b):
         return mr_post_run(state, ctx, args, stdin)
     with state.mrs_lock:
         if info["kind"] == "gitlab":
-            done = mrpost.gitlab_send(runner, info["path"], mrs_number(key), actions, mr.get("diffRefs") or {})
+            done = mrpost.gitlab_send(runner, info["path"], mrs_number(key), actions, mr.get("diffRefs") or {}, fresh)
         else:
             owner, _, name = info["path"].partition("/")
             done = mrpost.github_send(runner, owner, name, mrs_number(key), actions, mr.get("sha", ""),
-                                      {t["id"] for t in mr.get("threads") or [] if t.get("path")})
+                                      {t["id"] for t in mr.get("threads") or [] if t.get("path")}, fresh)
 
     def how(d):
         for a, ok, what in done:
@@ -7003,12 +6769,13 @@ def mrs_post(state, key, b):
                     p["status"], p["hostId"] = ("posted", what) if ok else ("failed", "")
                     p["error"] = "" if ok else what[:300]
             elif a["type"] == "reply" and ok:
-                rep = d["replies"].setdefault(a["tid"], {"text": "", "edited": False, "recommendation": None})
+                rep = d["replies"].setdefault(a["tid"], mrs_reply_blank())
                 rep.update(text="", edited=False, sent=a["body"], sentAt=int(time.time()))
     mrs_change(key, how)
     mrs_load(state, key, force=True)
     state.emit("mrs", key=key, posted=True)
-    results = [{"type": a["type"], "cid": a.get("cid", ""), "tid": a.get("tid", ""), "ok": ok, "note": "" if ok else what[:300]} for a, ok, what in done]
+    results = [{"type": a["type"], "cid": a.get("cid", ""), "tid": a.get("tid", ""), "field": a.get("field", ""), "ok": ok, "note": "" if ok else what[:300]}
+               for a, ok, what in done]
     return 200, {"ok": all(r["ok"] for r in results), "results": results}
 
 
@@ -7034,7 +6801,7 @@ def mrs_chat(state, key, b):
     mr, why = mrs_load(state, key)
     if not mr:
         return 404, {"error": why or "The merge request couldn't be read."}
-    ctx = mrs_context(state)
+    ctx = mrs_context(state, key)
     if not ctx["repo"]:
         return 400, {"error": ctx["why"]}
     if not b.get("new"):
@@ -7089,9 +6856,17 @@ def mrs_remote():
     return os.environ.get("TATTY_MRS_REMOTE") or "origin"
 
 
-def mrs_roles(key):
+def mrs_roles(key, mr=None):
+    """What the person is to a request: the list's roles, and author too when one of their features made it or the host
+    says they opened it (a request the list hasn't read, or one in another repository, is still known as theirs)."""
     inbox = read_json(mrs_dir() / "inbox.json", {})
-    return next((i.get("roles", []) for i in inbox.get("items") or [] if i.get("key") == key), [])
+    roles = list(next((i.get("roles", []) for i in inbox.get("items") or [] if i.get("key") == key), []))
+    if mr is None:
+        mr = read_json(mrs_file(key), {})
+    me = inbox.get("me", "") if isinstance(mr, dict) and inbox.get("kind") == mr.get("kind") else ""
+    if "author" not in roles and (mrs_link(key).get("feature") or (me and isinstance(mr, dict) and mr.get("author") == me)):
+        roles.insert(0, "author")
+    return roles
 
 
 def mrs_work_state(path):
@@ -7122,13 +6897,12 @@ def mrs_work_commits(path, branch):
     return mine, int(out) if code == 0 and out.isdigit() else 0, True
 
 
-def mrs_work_info(mr, roles):
+def mrs_work_info(mr, roles, repo):
     """Where a session could work on the person's own request, and what state the branch is in: None unless the
     person opened it. {branch, target, repo, dir (the checkout that has the branch, or ""), current (what the repo
     is on), can, why, switch (the repo could be switched to the branch), state, unpushed, behind, onRemote, remote}."""
     if "author" not in roles or not isinstance(mr, dict):
         return None
-    repo = mrs_repo()
     src, tgt = str(mr.get("source") or ""), str(mr.get("target") or "")
     out = {"branch": src, "target": tgt, "repo": repo or "", "dir": "", "current": "", "can": False, "why": "", "switch": False,
            "state": None, "unpushed": [], "behind": 0, "onRemote": False, "remote": mrs_remote()}
@@ -7161,7 +6935,7 @@ def mrs_work_facts(c):
     """The facts that go in front of the first message of a request's working session."""
     key = c.get("mr", "")
     mr = read_json(mrs_file(key), {}) if MRS_KEY.match(str(key)) else {}
-    info = mrs_work_info(mr, ["author"]) or {}
+    info = mrs_work_info(mr, ["author"], mrs_key_repo(key)) or {}
     st = info.get("state") or {}
     rows = [f"Merge request: {mr.get('title', '')} ({mr.get('url', '')})",
             f"Your branch: {c.get('branch', '')}, checked out in {c.get('project', '')}; the request merges it into {mr.get('target', '')}",
@@ -7183,7 +6957,7 @@ def mrs_work_chat(state, key, b):
     mr, why = mrs_load(state, key)
     if not mr:
         return 404, {"error": why or "The merge request couldn't be read."}
-    info = mrs_work_info(mr, mrs_roles(key))
+    info = mrs_work_info(mr, mrs_roles(key, mr), mrs_key_repo(key))
     if not info:
         return 403, {"error": "A working session is only for a request you opened."}
     if not info["dir"] or not info["can"]:
@@ -7201,6 +6975,105 @@ def mrs_work_chat(state, key, b):
     return 200, {"chat": view, "reused": False}
 
 
+def mrs_changes_file(key):
+    return mrs_dir() / (key + ".changes.md")
+
+
+def mrs_write_changes(key, mr, data, chosen):
+    """The ticked comments and what was recommended for each, as the working session reads them."""
+    out = ["# Merge request comments to change", "", f"Merge request: {mr.get('title', '')} ({mr.get('url', '')})",
+           f"Branch {mr.get('source', '')} into {mr.get('target', '')}", ""]
+    for tid in chosen:
+        thread = next((t for t in mr.get("threads") or [] if t["id"] == tid), None)
+        if not thread:
+            continue
+        rec = (data["replies"].get(tid) or {}).get("recommendation") or {}
+        where = f"{thread['path']}:{thread['line']}" if thread.get("path") else "general comment"
+        out += [f"## Comment `{tid}`: {where}", ""]
+        for n in thread.get("notes") or []:
+            out += [f"**{n.get('author') or 'someone'}:**", "", str(n.get("body", "")), ""]
+        change = rec.get("change") or {}
+        out += [f"Recommended: **{rec.get('action', '')}**. {rec.get('summary', '')}", "", "Why:"]
+        out += [f"- {x}" for x in rec.get("points") or []] or [rec.get("reasoning", "")]
+        out += ["", "The change:"]
+        out += [f"{i}. {x}" for i, x in enumerate(change.get("steps") or [], 1)] or [change.get("description", "")]
+        out += ["", "Files: " + (", ".join(change.get("files") or []) or "(not named)"), ""]
+    p = mrs_changes_file(key)
+    p.parent.mkdir(parents=True, exist_ok=True)
+    p.write_text("\n".join(out), encoding="utf-8")
+
+
+def mrs_work_changes(state, key, b):
+    """Make N changes: the ticked comments, written out for the working session, and the message the page sends it.
+    A ticked comment nobody has looked into yet is looked into first: 202 with who is waited for. (http code, answer)"""
+    mr = read_json(mrs_file(key), {})
+    if not mr:
+        return 409, {"error": "The merge request hasn't been read yet."}
+    info = mrs_work_info(mr, mrs_roles(key, mr), mrs_key_repo(key))
+    if not info:
+        return 403, {"error": "Changes are made only on a request you opened."}
+    data = mrs_state_load(key)
+    ids = {t["id"] for t in mr.get("threads") or []}
+    chosen = [tid for tid, d in data["replies"].items() if tid in ids and isinstance(d, dict) and d.get("selected")
+              and (d.get("result") or {}).get("status") != "applied"]
+    if not chosen:
+        return 409, {"error": "Tick Make this change on a comment first."}
+    recs = {tid: data["replies"][tid].get("recommendation") or {} for tid in chosen}
+    failed = [tid for tid, r in recs.items() if not r.get("action") and r.get("error")]
+    if failed:  # (looked into and couldn't: say so rather than trying again for ever)
+        return 409, {"error": f"A comment couldn't be looked into: {recs[failed[0]]['error']} Press Recommend action on it to try again, or untick it."}
+    waiting = [tid for tid, r in recs.items() if not r.get("action")]
+    for tid in waiting:
+        mrs_recommend_start(state, key, {"tid": tid})
+    waiting = sorted(set(waiting) | {t for t in mrs_runs_of(state, key) if t in chosen})
+    if waiting:
+        return 202, {"waiting": waiting}
+    if not info["dir"] or not info["can"]:
+        return 409, {"error": info["why"], "switch": info["switch"]}
+    if mrs_work_busy(state, key):
+        return 409, {"error": "The session is still working: let it finish first."}
+    code, head = git(info["dir"], "rev-parse", "HEAD")
+    mrs_write_changes(key, mr, data, chosen)
+
+    def how(d):
+        d["changes"] = {"tids": chosen, "head": head.strip() if code == 0 else "", "dir": info["dir"], "at": int(time.time())}
+        for tid in chosen:
+            d["replies"][tid]["result"] = None
+    mrs_change(key, how)
+    n = len(chosen)
+    message = (f"Make the changes for the {n} review comment{'s' if n != 1 else ''} I ticked. Each one, what was recommended for it "
+               f"and the files it touches are in {mrs_changes_file(key).as_posix()}. Make each change and check it; if you think one "
+               "shouldn't be made, say why instead of making it. Then commit them together, saying what changed.")
+    return 200, {"ok": True, "message": message, "tids": chosen}
+
+
+def mrs_changes_check(state, key):
+    """After the working session's turn, or a commit from the feature's Commit page: once the branch has a commit it didn't
+    have when Make N changes was pressed, the ticked comments are marked made and their reply drafts say where."""
+    data = mrs_state_load(key)
+    ch = data.get("changes")
+    if not ch or not ch.get("dir"):
+        return
+    code, head = git(ch["dir"], "rev-parse", "HEAD")
+    if code != 0 or not head.strip() or head.strip() == ch.get("head"):
+        return
+    code, short = git(ch["dir"], "rev-parse", "--short", "HEAD")
+    sha = short.strip() if code == 0 else head.strip()[:10]
+
+    def how(d):
+        for tid in (d.get("changes") or {}).get("tids") or []:
+            r = d["replies"].get(tid)
+            if not isinstance(r, dict):
+                continue
+            r["result"] = {"status": "applied", "text": f"in {sha}"}
+            if not r.get("commit"):
+                r["commit"] = sha
+                r["text"] = (str(r.get("text") or "").rstrip() + f" (Fixed in {sha}.)").strip()
+        d["changes"] = None
+    mrs_change(key, how)
+    state.emit("mrs", key=key, light=True)
+
+
 def mrs_work_busy(state, key):
     """True while a working session of this request is answering."""
     return any(cid in state.chat_runs for cid in mrs_state_load(key)["workChats"])
@@ -7209,7 +7082,7 @@ def mrs_work_busy(state, key):
 def mrs_work_switch(state, key, b):
     """Put the repository on the request's branch (plain `git switch`; git refuses when it would overwrite changes). (http code, answer)"""
     mr = read_json(mrs_file(key), {})
-    info = mrs_work_info(mr, mrs_roles(key)) if mr else None
+    info = mrs_work_info(mr, mrs_roles(key, mr), mrs_key_repo(key)) if mr else None
     if not info:
         return 403, {"error": "Only for a request you opened."}
     if info["dir"]:
@@ -7237,7 +7110,7 @@ def mrs_push_plan(state, key):
     """(the plan for a push of the request's branch, or an error): {branch, remote, head, commits, digest, dir}. The digest
     covers what is pushed, so a branch that moved after the person looked is not pushed under it."""
     mr = read_json(mrs_file(key), {})
-    info = mrs_work_info(mr, mrs_roles(key)) if mr else None
+    info = mrs_work_info(mr, mrs_roles(key, mr), mrs_key_repo(key)) if mr else None
     if not info:
         return None, (403, "Only for a request you opened.")
     if not info["dir"]:
@@ -7534,8 +7407,6 @@ def _start_session(state, folder, body):
             if error:
                 return error
             fresh = bool(row.pop("fresh", False))
-        elif body.get("row") == "mrchange":
-            row = mr_change_row(folder)
         else:
             raise ValueError
     except (ValueError, IndexError, TypeError):
@@ -7548,15 +7419,13 @@ def _start_session(state, folder, body):
         cmd += " " + CONTINUE_NOTE
     review_repo, why = "", ""
     skill = row.get("skill")
-    review = skill in (REVIEW_SKILL, SKILL_REVIEW, SKILL_APPLY, SKILL_MRCHANGE)  # these only read, or edit the reviewed branch as it is
+    review = skill in (REVIEW_SKILL, SKILL_REVIEW, SKILL_APPLY)  # these only read, or edit the reviewed branch as it is
     if skill == REVIEW_SKILL:  # the toolbox's "[branch]" is filled from the Start panel (never sent as it is)
         cmd, review_repo, why = review_request(body)
     elif skill == SKILL_REVIEW:
         cmd, review_repo, why = review_session(folder, body)
     elif skill == SKILL_APPLY:
         cmd, review_repo, why = apply_session(folder)
-    elif skill == SKILL_MRCHANGE:
-        cmd, review_repo, why = mr_change_session(folder)
     if why:
         return 400, {"error": why}
     values = body.get("values") or {}
@@ -14974,6 +14843,8 @@ def chat_turn_work(state, c, argv, prompt):
         state.chat_runs.pop(cid, None)
     state.emit("chat", id=cid, busy=False, done=True, ok=not error, error=error)
     if c.get("kind") == "mrwork":  # the branch has probably moved: the page reads its state again
+        if MRS_KEY.match(str(c.get("mr", ""))):
+            mrs_changes_check(state, c["mr"])  # (a commit answers the comments ticked to be made)
         state.emit("mrs", key=c.get("mr", ""), work=True, done=True)
     if bs_on:
         state.emit("brainstorm", name=bs_on.get("name", ""), what="turn", section=bs_on.get("section", ""),
@@ -16810,17 +16681,13 @@ class Handler(BaseHTTPRequestHandler):
         if path == "/api/merge/skill":
             wanted = q.get("name", [""])[0]
             return self.send(200, merge_skill_view(feature_dir(wanted) if wanted else None))
-        if path in ("/api/mr", "/api/mr/diff", "/api/mr/state"):
+        if path == "/api/mr/key":  # a feature's request: its key on the Merge requests page, where it is shown
             folder = feature_dir(q.get("name", [""])[0])
             if not folder:
                 return self.send(404, {"error": "no such feature"})
-            if path == "/api/mr/state":
-                return self.send(200, mr_state_view(st, folder))
-            if path == "/api/mr/diff":
-                code, answer = mr_diff(folder, q.get("path", [""])[0])
-                return self.send(code, answer)
-            return self.send(200, mr_view(st, folder, q.get("force", [""])[0] == "1"))
-        if path in ("/api/mrs", "/api/mrs/one", "/api/mrs/diff"):
+            key, why = mr_feature_key(st, folder)
+            return self.send(200, {"key": key, "why": why, "link": merge_view(folder.name)["url"]})
+        if path in ("/api/mrs", "/api/mrs/one", "/api/mrs/diff", "/api/mrs/state"):
             if path == "/api/mrs":
                 return self.send(200, mrs_list(st, q.get("force", [""])[0] == "1", q.get("quiet", [""])[0] == "1"))
             key = q.get("key", [""])[0]
@@ -16829,6 +16696,8 @@ class Handler(BaseHTTPRequestHandler):
             if path == "/api/mrs/diff":
                 code, answer = mrs_diff(key, q.get("path", [""])[0])
                 return self.send(code, answer)
+            if path == "/api/mrs/state":
+                return self.send(200, mrs_state_view(st, key))
             return self.send(200, mrs_one(st, key, q.get("force", [""])[0] == "1"))
         if path == "/api/commit/diff":
             folder = feature_dir(q.get("name", [""])[0])
@@ -17254,6 +17123,7 @@ class Handler(BaseHTTPRequestHandler):
                 return self.send(404, {"error": "no such merge request"})
             todo = {"/api/mrs/seen": lambda: mrs_seen(st, key), "/api/mrs/recommend": lambda: mrs_recommend_start(st, key, b),
                     "/api/mrs/cancel": lambda: mrs_cancel(st, key, b), "/api/mrs/draft": lambda: mrs_draft_set(key, b),
+                    "/api/mrs/select": lambda: mrs_select(st, key, b), "/api/mrs/work/changes": lambda: mrs_work_changes(st, key, b),
                     "/api/mrs/comment": lambda: mrs_comment(key, b), "/api/mrs/review": lambda: mrs_review_start(st, key, b),
                     "/api/mrs/again": lambda: mrs_again_start(st, key, b),
                     "/api/mrs/preview": lambda: mrs_preview(st, key, b), "/api/mrs/post": lambda: mrs_post(st, key, b),
@@ -17263,15 +17133,6 @@ class Handler(BaseHTTPRequestHandler):
             if not todo:
                 return self.send(404, {"error": "no such route"})
             code, answer = todo()
-            return self.send(code, answer)
-        if path in ("/api/mr/recommend", "/api/mr/cancel", "/api/mr/draft", "/api/mr/select", "/api/mr/change", "/api/mr/reply"):
-            folder = feature_dir(str(b.get("name", "")))
-            if not folder:
-                return self.send(404, {"error": "no such feature"})
-            b = b if isinstance(b, dict) else {}
-            code, answer = {"/api/mr/recommend": lambda: mr_recommend_start(st, folder, b), "/api/mr/cancel": lambda: mr_cancel(st, folder, b),
-                            "/api/mr/draft": lambda: mr_draft_set(folder, b), "/api/mr/select": lambda: mr_select(st, folder, b),
-                            "/api/mr/change": lambda: mr_change(st, folder, b), "/api/mr/reply": lambda: mr_reply(st, folder, b)}[path]()
             return self.send(code, answer)
         if path == "/api/gate":
             folder = feature_dir(str(b.get("name", "")))

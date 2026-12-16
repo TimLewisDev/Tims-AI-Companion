@@ -1,12 +1,14 @@
 "use strict";
-// The Merge requests page (#mrs, #mrs/<key>[/<tab>]): every open request of the project that involves the person,
-// who needs what from them, and an assisted review of a colleague's request: its files with lines to pick, its
-// discussion, the review Tatty writes, and a chat that can read the code. Tatty sends nothing on its own: a comment,
-// a reply or a resolve goes only from the confirm sheet, which shows the exact text and where it lands (the server
-// checks that sheet's hash again before it sends). Uses mr.js's parts (mrSignals, mrOverviewTab, mrThreadHead, ...),
-// diff.js's diffTable and chat.js's chatView. Everything from the host is set as text, never as markup.
-// On a request you opened, the side column also has a Work with Claude session (server.py's "working on your own request"):
-// it edits the branch's files and runs a short git list in the checkout that has the branch, and never pushes: Push is a button.
+// The Merge requests page (#mrs, #mrs/<key>[/<tab>]): every open request of the project that involves the person, who
+// needs what from them, and one page for any request, the one place a request is shown (a feature's Merge request rail
+// item comes here too, mr.js's mrPage). On a colleague's request: an assisted review (its files with lines to pick, its
+// discussion, the review Tatty writes, a chat that can read the code). On the person's own: Recommend action on a comment,
+// Make this change ticks that Make N changes hands to the Work with Claude session (server.py's "working on your own
+// request": it edits the branch and commits, and never pushes: Push is a button), and Edit for the request's own fields.
+// Tatty sends nothing on its own: a comment, a reply, a resolve or an edit goes only from the confirm sheet, which shows the
+// exact text and where it lands (the server checks that sheet's hash again before it sends). Uses mr.js's parts
+// (mrSignals, mrOverviewTab, mrThreadHead, mrRecCard, ...), diff.js's diffTable and chat.js's chatView. Everything from the
+// host is set as text, never as markup.
 
 const mrsHref = (key, tab) => "#mrs" + (key ? "/" + encodeURIComponent(key) + (tab && tab !== "overview" ? "/" + tab : "") : "");
 const MRS_REASON = { "review-requested": "review requested", "new-commits": "new commits", "new-comments": "new comments", new: "new" };
@@ -119,7 +121,9 @@ async function mrsDetail(box, key, tab0) {
   root.append(el("div", { class: "sp-wait" }, makeSpinner({ size: "lg", label: "Opening merge request" }).node));   // until the first read draws over it
   box.replaceChildren(root);
   const enc = encodeURIComponent;
-  const view = mrsView = { box, key, tab: tab0, data: null, file: "", pickedFor: "", all: false, ask: null, side: "ask", work: null, steps: {}, said: "", ticked: null, stop() { clearTimeout(mrsSoon); } };
+  const view = mrsView = { box, key, tab: tab0, data: null, file: "", pickedFor: "", all: false, ask: null, side: "ask", work: null, steps: {}, said: "", ticked: null,
+    panels: new Map(), stale: new Set(), queue: Promise.resolve(), pending: false, waitFor: null, later: false, editDraft: null, stop() { clearTimeout(mrsSoon); clearTimeout(lightSoon); } };
+  let lightSoon = 0;
   const api1 = (route, body) => api("/api/mrs/" + route, { key, ...body });
   const pending = () => (view.data.state.pending || []).filter(p => p.status !== "posted");
   const busy = id => view.data.busy.includes(id);
@@ -128,14 +132,18 @@ async function mrsDetail(box, key, tab0) {
     btn.disabled = true; btn.replaceChildren(...spun(text));
     try { await api1(route, body); if (!busy(id)) view.data.busy.push(id); }
     catch (e) { alert(mrsErr(e)); }
-    drawBody(); reload(false);
+    if (id === "review" || id === "rereview") drawBody(); else paintThread(id);  // (what it is doing comes as events; its end is a light read)
   };
 
+  // What the server says about this request: a step of a run is written where it shows; a run that starts or ends, a tick, a
+  // commit that answers ticked comments is a light read of what Tatty keeps (no host, no git); the branch moving reads the
+  // work strip; only a post (the host changed) reads the request again.
   view.onEvent = ev => {
-    if (ev.key !== key && !ev.list) return;
-    if (ev.work && ev.key === key) { refreshWork(); return; }            // the branch moved: only the strip over the session is read again
+    if (ev.key !== key) return;
+    if (ev.work) { refreshWork(); return; }            // the branch moved: only the strip over the session is read again
     if (ev.busy && ev.step && !ev.done) { view.steps[ev.tid] = ev.step; const s = root.querySelector(`[data-step="${CSS.escape(ev.tid)}"]`); if (s) s.textContent = ev.step; return; }
-    if (ev.key === key) mrsLater(() => reload(false));
+    if (ev.tid || ev.light) { clearTimeout(lightSoon); lightSoon = setTimeout(light, 120); return; }
+    mrsLater(() => reload(false));
   };
 
   // ---- the confirm sheet: what will be sent, exactly, and where; the server sends only what this hash covers
@@ -280,7 +288,7 @@ async function mrsDetail(box, key, tab0) {
       if (table) {
         for (const t of mr.threads.filter(x => x.path === path && x.line)) {
           inlineCard(table, t.line, "new", el("div", { class: "card mrs-thread-inline" + (t.resolved ? " resolved" : "") }, mrNotes(t).slice(0, 3),
-            el("button", { type: "button", class: "linkish", onclick: () => { view.tab = "discussion"; drawBody(); } }, "open in Discussion")));
+            el("button", { type: "button", class: "linkish", onclick: () => showTab("discussion") }, "open in Discussion")));
         }
         for (const p of pending().filter(x => x.path === path)) inlineCard(table, p.side === "old" ? p.oldLine : p.line, p.side === "old" ? "old" : "new", pendingCard(p));
       }
@@ -340,6 +348,11 @@ async function mrsDetail(box, key, tab0) {
   const ensureWork = async () => {
     const w = view.data && view.data.work;
     if (!w || !w.can || (view.work && view.work.chat)) return;
+    if (view.workOpening) return view.workOpening;
+    view.workOpening = openWorkChat(w).finally(() => { view.workOpening = null; });
+    return view.workOpening;
+  };
+  const openWorkChat = async w => {
     try {
       const r = await api1("work/chat", {});
       const cv = chatView(r.chat.id, { bare: true, placeholder: `Tell Claude what to do on ${w.branch}…  (Enter sends)`,
@@ -351,12 +364,14 @@ async function mrsDetail(box, key, tab0) {
 
   const refreshWork = async () => {
     let d;
+    const at = view.reads;  // (a full read that lands first is newer: this one is dropped)
     try { d = await api("/api/mrs/one?key=" + enc(key)); } catch { return; }
-    if (view !== mrsView || !box.isConnected || !view.data) return;
+    if (view !== mrsView || !box.isConnected || !view.data || at !== view.reads) return;
     view.data.work = d.work;
     if (view.ask && view.ask.open && view.side === "work") { drawAsk(); ensureWork(); }
     const hero = root.querySelector("#mrs-work-open");
     if (hero) hero.hidden = !d.work;
+    if (mrSig(d.state) !== mrSig(view.data.state)) light();  // (a commit may have answered ticked comments)
   };
 
   // what the person is shown before a push: the commits, and the hash the server checks again
@@ -434,45 +449,192 @@ async function mrsDetail(box, key, tab0) {
   };
 
   // ---- the discussion
+  // A card is drawn once: its head and notes (the costly part, the markdown) stay, and only the part under them (the buttons,
+  // the recommendation, the reply) is drawn again when what Tatty keeps about the thread changes, in place, with no measuring.
+  // A tick answers at once (the card's look, the bar's count, the reply drafted from the recommendation); the server is told behind it.
+  const own = () => (view.data.roles || []).includes("author");
+  const replyOf = tid => view.data.state.replies[tid] || (view.data.state.replies[tid] = { text: "", edited: false, recommendation: null });
+  const threadOf = tid => view.data.mr.threads.find(t => t.id === tid);
+  const panelOf = tab => view.panels.get(tab) || null;
+  const ticked = () => view.data.mr.threads.filter(t => { const s = view.data.state.replies[t.id]; return s && s.selected && !(s.result && s.result.status === "applied"); }).length;
+
+  const cardLook = (card, t) => {
+    const st = view.data.state.replies[t.id] || {}, rec = st.recommendation || {};
+    const stale = rec.action && rec.seen != null && rec.seen < t.notes.length;
+    const mine = own() && !t.resolved;
+    card.classList.toggle("working", busy(t.id));
+    card.classList.toggle("chosen", mine && !!st.selected);
+    card.classList.toggle("needs", !t.resolved && t.resolvable !== false && (!rec.action || stale));
+    card.classList.toggle("ready", mine && rec.action === "act" && !st.selected);
+  };
+
+  const threadDyn = t => {
+    const st = replyOf(t.id), rec = st.recommendation || {}, working = busy(t.id), mine = own();
+    const stale = rec.action && rec.seen != null && rec.seen < t.notes.length;
+    const help = el("button", { type: "button", class: "mrs-help" + (rec.action ? "" : " primary"), disabled: working, onclick: () => startRun(help, "Working…", "recommend", { tid: t.id }, t.id) },
+      working ? spun("Working…") : rec.action ? "Look again" : mine ? "Recommend action" : "Help me reply");
+    const parts = [help, working ? el("span", { class: "dim small mr-step", "data-step": t.id }, view.steps[t.id] || "Starting") : "",
+      working ? el("button", { type: "button", onclick: () => api1("cancel", { tid: t.id }) }, "Stop") : ""];
+    const reply = el("textarea", { class: "mr-draft", rows: 3, "aria-label": "Your reply", spellcheck: "true", placeholder: "Your reply to this thread" });
+    reply.value = st.text || "";
+    if (mine && !t.resolved) {  // Make this change: only on the person's own request
+      const tick = el("input", { type: "checkbox", class: "mrs-tick", "aria-label": "Make this change" });
+      tick.checked = !!st.selected;
+      tick.addEventListener("change", () => {
+        const on = tick.checked, s = replyOf(t.id), r = s.recommendation || {};
+        s.selected = on;
+        if (on && r.draftReply && !s.text && !s.edited) { s.text = r.draftReply; reply.value = r.draftReply; }
+        const card = tick.closest(".mr-thread");
+        if (card) cardLook(card, t);
+        updateBar();
+        view.queue = view.queue.then(async () => {
+          try {
+            const got = await api1("select", { tid: t.id, on });
+            if (got.reply) view.data.state.replies[t.id] = got.reply;
+            if (got.waiting && !busy(t.id)) { view.data.busy.push(t.id); paintThread(t.id); }
+          } catch (e) { s.selected = !on; tick.checked = !on; if (card) cardLook(card, t); updateBar(); alert(mrsErr(e)); }
+        });
+      });
+      parts.splice(1, 0, el("label", { class: "mr-switch" }, tick, el("span", { class: "mr-knob", "aria-hidden": "true" }), el("span", {}, "Make this change")));
+      const res = st.result && st.result.status;
+      if (res) parts.push(mrTip(el("span", { class: "chip " + (res === "applied" ? "done" : res === "blocked" ? "bad" : "todo") }, res === "applied" ? "made" : res),
+        res === "applied" ? `Made${st.result.text ? " " + st.result.text : ""}: its reply draft says so.` : st.result.text || res));
+    }
+    let saving = 0;
+    reply.addEventListener("input", () => {
+      const s = replyOf(t.id); s.text = reply.value; s.edited = true;  // (kept here too, so a redraw doesn't lose it)
+      clearTimeout(saving); saving = setTimeout(() => api1("draft", { tid: t.id, text: reply.value }).catch(() => {}), 500);
+    });
+    reply.addEventListener("blur", () => { if (view.stale.delete(t.id)) paintThread(t.id); });
+    const post = el("button", { type: "button", class: "primary mrs-post-reply", onclick: async () => {
+      if (!reply.value.trim()) { reply.focus(); return; }
+      clearTimeout(saving);
+      await api1("draft", { tid: t.id, text: reply.value });
+      if (await sheet([{ kind: "reply", tid: t.id }], "Send this reply")) reload(true);
+    } }, "Post reply…");
+    const resolve = t.resolvable !== false ? el("button", { type: "button", class: "mrs-resolve", onclick: async () => {
+      if (await sheet([{ kind: "resolve", tid: t.id, on: !t.resolved }], t.resolved ? "Reopen this thread" : "Resolve this thread")) reload(true); } },
+      t.resolved ? "Reopen…" : "Resolve…") : "";
+    const copy = el("button", { type: "button", class: "linkish mrs-copy", onclick: async () => {
+      try { await navigator.clipboard.writeText(reply.value); copy.textContent = "Copied"; setTimeout(() => { copy.textContent = "Copy"; }, 1500); } catch { reply.select(); } } }, "Copy");
+    const label = el("div", { class: "dim small mr-reply-label" }, st.sent ? "Your last reply went out. Write another if you like." : "Your reply: a draft until you press Post reply",
+      st.commit ? mrTip(el("span", { class: "chip done" }, `made in ${st.commit}`), "The change was committed: the draft says so.") : "");
+    return el("div", { class: "mr-dyn" }, el("div", { class: "mr-actions" }, parts),
+      rec.error ? el("p", { class: "st missing mr-error" }, rec.error) : "", mrRecCard(rec, stale),
+      el("div", { class: "mr-reply" }, label, reply, el("div", { class: "start-actions" }, post, resolve, copy)));
+  };
+
+  const threadCard = (t, i) => {
+    const card = el("div", { class: "card mr-thread mrs-thread" + (i >= MR_NEAR ? " far" : "") + (t.resolved ? " resolved" : "") + (t.outdated ? " outdated" : ""), "data-id": t.id },
+      mrThreadHead(t, x => { view.file = x.path; showTab("files"); }), el("div", { class: "mr-notes" }, mrNotes(t)), threadDyn(t));
+    cardLook(card, t);
+    return card;
+  };
+
+  // one card's lower part again, where it is: never under someone typing in it (it is drawn when they leave the box)
+  function paintThread(tid) {
+    const panel = panelOf("discussion"), t = view.data && view.data.mr && threadOf(tid);
+    const card = panel && panel.querySelector(`.mr-thread[data-id="${CSS.escape(tid)}"]`);
+    if (!card || !t) return;
+    const typing = document.activeElement && card.contains(document.activeElement) && document.activeElement.classList.contains("mr-draft");
+    if (typing) { view.stale.add(tid); return; }
+    card.querySelector(".mr-dyn").replaceWith(threadDyn(t));
+    cardLook(card, t);
+  }
+
+  // ---- Make N changes (the person's own request): the ticked comments go to the Work with Claude session, which makes and commits them
+  const changeBar = () => {
+    const n = ticked();
+    const go = el("button", { type: "button", class: "primary", id: "mrs-change", disabled: !n || view.pending },
+      view.pending ? spun("Getting ready…") : n ? `Make ${n} change${n === 1 ? "" : "s"}` : "Make changes");
+    go.addEventListener("click", () => startChanges());
+    return el("div", { class: "mr-bar" + (n ? " lit" : ""), id: "mrs-bar" }, go, el("span", { class: "dim small", id: "mrs-said" },
+      view.said || (n ? "Work with Claude makes them on the branch and commits; you push when you have seen the commits." : "Tick Make this change on the comments to act on.")));
+  };
+  function updateBar() {
+    const panel = panelOf("discussion"), old = panel && panel.querySelector("#mrs-bar");
+    if (old) old.replaceWith(changeBar());
+  }
+  const startChanges = async () => {
+    view.pending = true; view.said = ""; view.waitFor = null; updateBar();
+    let r;
+    try { r = await api1("work/changes", {}); }
+    catch (e) {
+      view.pending = false; view.said = mrsErr(e); updateBar();
+      if (e.data && e.data.switch) openWork();
+      return;
+    }
+    if (r.waiting) {  // looked into first: the bar carries on by itself once they are done (light)
+      view.waitFor = r.waiting;
+      for (const id of r.waiting) if (!busy(id)) { view.data.busy.push(id); paintThread(id); }
+      view.said = `Looking into ${r.waiting.length} comment${r.waiting.length === 1 ? "" : "s"} first; the changes start when that is done.`;
+      updateBar();
+      return;
+    }
+    view.pending = false;
+    openWork();
+    await ensureWork();
+    if (view.work && view.work.chat) { view.work.chat.send(r.message); view.said = "Sent to Work with Claude, beside this page."; }
+    else view.said = (view.work && view.work.error) || "The session couldn't start.";
+    updateBar();
+  };
+
   const discussion = () => {
     const mr = view.data.mr;
     const threads = mr.threads.filter(t => !t.resolved || view.all);
     const resolved = mr.threads.filter(t => t.resolved).length;
     const toggle = el("label", { class: "small" }, el("input", { type: "checkbox", id: "mrs-all" }), ` Show the ${resolved} resolved`);
     toggle.querySelector("input").checked = view.all;
-    toggle.querySelector("input").addEventListener("change", e => { view.all = e.target.checked; drawBody(); });
-    const card = (t, i) => {
-      const st = view.data.state.replies[t.id] || {};
-      const rec = st.recommendation || {};
-      const working = busy(t.id);
-      const meta = rec.action ? MR_ACTION[rec.action] : null;
-      const reply = el("textarea", { class: "mr-draft", rows: 3, "aria-label": "Your reply", spellcheck: "true", placeholder: "Your reply to this thread" });
-      reply.value = st.text || "";
-      let saving = 0;
-      reply.addEventListener("input", () => { clearTimeout(saving); saving = setTimeout(() => api1("draft", { tid: t.id, text: reply.value }).catch(() => {}), 500); });
-      const help = el("button", { type: "button", class: "mrs-help", disabled: working, onclick: () => startRun(help, "Working…", "recommend", { tid: t.id }, t.id) },
-        working ? spun("Working…") : rec.action ? "Look again" : "Help me reply");
-      const post = el("button", { type: "button", class: "primary mrs-post-reply", onclick: async () => {
-        await api1("draft", { tid: t.id, text: reply.value });
-        if (await sheet([{ kind: "reply", tid: t.id }], "Send this reply")) reload(true);
-      } }, "Post reply…");
-      const resolve = el("button", { type: "button", class: "mrs-resolve", onclick: async () => { if (await sheet([{ kind: "resolve", tid: t.id, on: !t.resolved }], t.resolved ? "Reopen this thread" : "Resolve this thread")) reload(true); } },
-        t.resolved ? "Reopen…" : "Resolve…");
-      const out = el("div", { class: "card mr-thread mrs-thread" + (i >= MR_NEAR ? " far" : "") + (t.resolved ? " resolved" : ""), "data-id": t.id },
-        mrThreadHead(t, x => { view.tab = "files"; view.file = x.path; drawBody(); }), ...mrNotes(t),
-        el("div", { class: "mr-actions" }, help, working ? el("span", { class: "dim small mr-step", "data-step": t.id }, view.steps[t.id] || "Starting") : "",
-          working ? el("button", { type: "button", onclick: () => api1("cancel", { tid: t.id }) }, "Stop") : ""),
-        rec.error ? el("p", { class: "st missing mr-error" }, rec.error) : "",
-        meta ? el("div", { class: "mr-rec " + rec.action }, el("div", { class: "mr-rec-head" }, mrTip(el("span", { class: "mr-action " + rec.action }, el("i", {}, meta.icon), " " + meta.word), meta.tip), el("strong", {}, rec.summary || "")),
-          rec.reasoning ? mdNode(rec.reasoning) : "") : "",
-        el("div", { class: "mr-reply" }, el("div", { class: "dim small" }, st.sent ? "Your last reply went out. Write another if you like." : "Your reply: a draft until you press Post reply"), reply,
-          el("div", { class: "start-actions" }, post, resolve)));
-      out.style.setProperty("--i", String(Math.min(i, 12)));
-      return out;
-    };
+    toggle.querySelector("input").addEventListener("change", e => { view.all = e.target.checked; view.panels.delete("discussion"); showTab("discussion"); });
+    const groups = new Map();
+    for (const t of threads) { const k = t.path || ""; if (!groups.has(k)) groups.set(k, []); groups.get(k).push(t); }
+    const keys = [...groups.keys()].sort((a, b) => (a === "" ? 1 : b === "" ? -1 : a.localeCompare(b)));
     let n = 0;
-    return el("div", {}, el("div", { class: "mr-bar-top" }, el("strong", {}, `${mr.threads.filter(mrOpen).length} open`), resolved ? toggle : ""),
-      threads.length ? threads.map(t => card(t, n++)) : el("p", { class: "dim pad" }, mr.threads.length ? "Every thread is resolved." : "No comments yet."));
+    return el("div", { class: "mrs-discussion" }, el("div", { class: "mr-bar-top" }, el("strong", {}, `${mr.threads.filter(mrOpen).length} open`), resolved ? toggle : ""),
+      keys.length ? keys.map(k => el("section", { class: "mr-group" }, el("h4", {}, k || "General comments"), groups.get(k).map(t => threadCard(t, n++))))
+        : el("p", { class: "dim pad" }, mr.threads.length ? "Every thread is resolved." : "No comments yet."),
+      own() && mr.state === "opened" ? changeBar() : "");
+  };
+
+  // ---- editing the request (the person's own): the fields, then the confirm sheet with exactly what changes
+  const editSheet = () => {
+    const mr = view.data.mr;
+    const was = { title: mr.title || "", description: mr.description || "", draft: !!mr.draft, labels: mr.labels || [], assignees: mr.assignees || [], reviewers: (mr.reviewers || []).map(r => r.name) };
+    const v = view.editDraft && view.editDraft.sha === mr.sha ? view.editDraft : { sha: mr.sha, ...was, labels: was.labels.join(", "), assignees: was.assignees.join(", "), reviewers: was.reviewers.join(", ") };
+    const close = () => { document.removeEventListener("keydown", onKey); back.remove(); };
+    const onKey = e => { if (e.key === "Escape") close(); };
+    const title = el("input", { type: "text", id: "mrs-edit-title", value: v.title, "aria-label": "Title" });
+    const draft = el("input", { type: "checkbox", id: "mrs-edit-draft" }); draft.checked = !!v.draft;
+    const desc = el("textarea", { id: "mrs-edit-desc", rows: 10, "aria-label": "Description", spellcheck: "true" }); desc.value = v.description;
+    const list = (id, value, hint) => el("input", { type: "text", id, value, placeholder: hint, spellcheck: "false" });
+    const labels = list("mrs-edit-labels", v.labels, "bug, ui");
+    const assignees = list("mrs-edit-assignees", v.assignees, "user names, by commas");
+    const reviewers = list("mrs-edit-reviewers", v.reviewers, "user names, by commas");
+    const split = s => s.split(",").map(x => x.trim()).filter(Boolean);
+    const said = el("p", { class: "st missing", id: "mrs-edit-said" });
+    const next = el("button", { type: "button", class: "primary", id: "mrs-edit-next" }, "Check and send…");
+    next.addEventListener("click", async () => {
+      view.editDraft = { sha: mr.sha, title: title.value, description: desc.value, draft: draft.checked, labels: labels.value, assignees: assignees.value, reviewers: reviewers.value };
+      const same = (a, b) => a.length === b.length && a.every(x => b.includes(x));
+      const items = [];
+      if (title.value.trim() !== was.title.trim()) items.push({ kind: "edit", field: "title", value: title.value });
+      if (desc.value.trim() !== was.description.trim()) items.push({ kind: "edit", field: "description", value: desc.value });
+      if (draft.checked !== was.draft) items.push({ kind: "edit", field: "draft", value: draft.checked });
+      for (const [field, box] of [["labels", labels], ["assignees", assignees], ["reviewers", reviewers]]) if (!same(split(box.value), was[field])) items.push({ kind: "edit", field, value: split(box.value) });
+      if (!items.length) { said.textContent = "Nothing is changed."; return; }
+      close();
+      if (await sheet(items, "Change this request")) { view.editDraft = null; reload(true); }
+    });
+    const row = (label, node, note) => el("label", { class: "mrs-edit-row" }, el("span", { class: "mrs-edit-label" }, label), node, note ? el("span", { class: "dim small" }, note) : "");
+    const back = el("div", { class: "mrs-sheet-back", role: "dialog", "aria-modal": "true", "aria-label": "Edit this request" },
+      el("div", { class: "mrs-sheet card mrs-edit" }, el("h3", {}, "Edit this request"),
+        el("p", { class: "dim small" }, "Nothing goes until you have seen exactly what changes on the next sheet and pressed Send."),
+        row("Title", title), el("label", { class: "mrs-edit-row mrs-edit-check" }, draft, el("span", {}, "Draft (not ready to merge)")),
+        row("Description", desc), row("Labels", labels), row("Assignees", assignees), row("Reviewers", reviewers, "The whole list: a name taken out is no longer asked."),
+        said, el("div", { class: "start-actions" }, next, el("button", { type: "button", id: "mrs-edit-cancel", onclick: close }, "Cancel"))));
+    document.addEventListener("keydown", onKey);
+    document.body.append(back);
+    title.focus();
   };
 
   // ---- looking again at the comments you made: only the threads you began that the author answered or changed code for
@@ -481,7 +643,7 @@ async function mrsDetail(box, key, tab0) {
     const results = ((d.state.rereview || {}).results || []).filter(x => threads.some(t => t.id === x.tid));
     if (!cands.length && !results.length && !running) return "";
     const thread = tid => threads.find(t => t.id === tid) || {};
-    const whereBtn = tid => { const t = thread(tid); return t.path ? el("button", { type: "button", class: "mr-where", onclick: () => { view.tab = "files"; view.file = t.path; drawBody(); } }, `${t.path}:${t.line || ""}`) : el("span", { class: "chip route" }, "general"); };
+    const whereBtn = tid => { const t = thread(tid); return t.path ? el("button", { type: "button", class: "mr-where", onclick: () => { view.file = t.path; view.panels.delete("files"); showTab("files"); } }, `${t.path}:${t.line || ""}`) : el("span", { class: "chip route" }, "general"); };
     const picks = new Map();
     const label = n => n ? `Re-review ${n} addressed comment${n === 1 ? "" : "s"}` : "Nothing ticked";
     const go = el("button", { type: "button", class: "primary", id: "mrs-again", disabled: running || !cands.length,
@@ -546,7 +708,7 @@ async function mrsDetail(box, key, tab0) {
       box.checked = !view.ticked || view.ticked.has(p.cid);
       box.addEventListener("change", () => { view.ticked = new Set([...checks].filter(([, b]) => b.checked).map(([c]) => c)); sendBtn.disabled = !view.ticked.size; sendBtn.textContent = label(view.ticked.size); });
       checks.set(p.cid, box);
-      const where = p.path ? el("button", { type: "button", class: "mr-where", onclick: () => { view.tab = "files"; view.file = p.path; drawBody(); } }, `${p.path}:${p.side === "old" ? p.oldLine : p.line || ""}`) : el("span", { class: "chip route" }, "general");
+      const where = p.path ? el("button", { type: "button", class: "mr-where", onclick: () => { view.file = p.path; view.panels.delete("files"); showTab("files"); } }, `${p.path}:${p.side === "old" ? p.oldLine : p.line || ""}`) : el("span", { class: "chip route" }, "general");
       const c = pendingCard(p);
       c.querySelector(".mrs-pending-head").prepend(box, where);
       return c;
@@ -566,55 +728,74 @@ async function mrsDetail(box, key, tab0) {
 
   // ---- the page
   const MARK = () => (view.data.kind === "github" ? "#" : "!");
+  const tabLabel = k => {
+    const d = view.data, mr = d.mr, nPend = pending().length;
+    return k === "files" ? `Files · ${mr.files.length}` : k === "discussion" ? `Discussion · ${mr.threads.filter(mrOpen).length}`
+      : k === "review" ? `Review${nPend ? " · " + nPend + " draft" + (nPend === 1 ? "" : "s") : ""}${(d.again || []).length ? " · " + d.again.length + " to re-check" : ""}` : "Overview";
+  };
   function draw() {
     const d = view.data;
     if (!d) return;
     mrPopHide();
     root.classList.toggle("still", !mrMotion());
     const mr = d.mr;
+    view.panels = new Map();
+    const back = el("div", { class: "mrs-back small" }, el("a", { href: "#mrs" }, "← Merge requests"),
+      d.feature ? [el("span", { class: "dim" }, " · "), el("a", { href: featureHref(d.feature), id: "mrs-feature" }, "← " + d.feature)] : "");
     if (!mr) {
-      root.replaceChildren(el("a", { href: "#mrs", class: "small" }, "← Merge requests"), el("div", { class: "card" }, el("p", {}, d.why || "This merge request couldn't be read.")),
+      root.replaceChildren(back, el("div", { class: "card" }, el("p", {}, d.why || "This merge request couldn't be read.")),
         el("div", { class: "start-actions" }, el("button", { type: "button", id: "mrs-refresh", onclick: () => reload(true) }, "Refresh")));
       return;
     }
     const st = mr.stats || { add: 0, del: 0, files: mr.files.length };
+    const mine = own() && mr.state === "opened";
     const hero = el("div", { class: "mr-hero " + (mr.state || "") },
       el("div", { class: "mr-hero-top" }, el("h2", {}, mr.title || "Merge request", el("span", { class: "dim mr-id" }, ` ${MARK()}${mr.id}`)),
         el("span", { class: "mr-links" }, mr.url ? el("a", { class: "go-btn", id: "mrs-go", href: mr.url, target: "_blank", rel: "noopener" }, "Go to MR") : "",
           el("button", { type: "button", id: "mrs-refresh", onclick: () => reload(true) }, "Refresh"),
+          mine ? el("button", { type: "button", id: "mrs-edit", title: "Change its title, description, draft mark, labels, assignees or reviewers", onclick: editSheet }, "Edit…") : "",
           d.work ? el("button", { type: "button", class: "primary", id: "mrs-work-open", title: "Open a session beside this page that works on your branch with you", onclick: openWork }, "Work on it") : "",
           el("button", { type: "button", id: "mrs-ask-open", onclick: () => ask(null) }, "Ask Tatty"))),
       el("div", { class: "mr-meta" }, mr.state ? el("span", { class: "chip " + (MR_STATE_CHIP[mr.state] || "todo") }, mr.state) : "", mr.draft ? el("span", { class: "chip todo" }, "draft") : "",
         mr.author ? mrWho(mr.author) : "", mr.source ? el("span", { class: "mr-branches" }, el("code", {}, mr.source), " → ", el("code", {}, mr.target)) : "",
         d.roles.map(x => el("span", { class: "chip route" }, MRS_ROLE[x] || x)),
         el("span", { class: "dim small mr-stats" }, `${st.files} file${st.files === 1 ? "" : "s"} `, el("span", { class: "add" }, "+" + st.add), " ", el("span", { class: "del" }, "−" + st.del),
-          mr.updated ? ` · updated ${mrWhen(mr.updated)}` : "")),
+          mr.commits ? ` · ${mr.commits} commit${mr.commits === 1 ? "" : "s"}` : "", mr.updated ? ` · updated ${mrWhen(mr.updated)}` : "")),
       el("div", { class: "mr-signals", id: "mrs-signals" }, mrSignals(mr, true)));
-    const nPend = pending().length;
-    const tabs = [["overview", "Overview"], ["files", `Files · ${mr.files.length}`], ["discussion", `Discussion · ${mr.threads.filter(mrOpen).length}`], ["review", `Review${nPend ? " · " + nPend + " draft" + (nPend === 1 ? "" : "s") : ""}${(d.again || []).length ? " · " + d.again.length + " to re-check" : ""}`]];
-    const main = el("div", { class: "mrs-main-col" }, el("a", { href: "#mrs", class: "small" }, "← Merge requests"), hero,
+    const tabs = ["overview", "files", "discussion", "review"];
+    const main = el("div", { class: "mrs-main-col" }, back, hero,
       d.why ? el("p", { class: "st missing", id: "mrs-why" }, d.why) : "",
-      el("div", { class: "mr-tabs", role: "tablist" }, tabs.map(([k, label]) => el("button", { type: "button", role: "tab", "data-tab": k, class: view.tab === k ? "on" : "", "aria-selected": String(view.tab === k),
-        onclick: () => { view.tab = k; history.replaceState(null, "", mrsHref(key, k)); drawBody(); } }, label))),
-      el("div", { class: "mr-body" }, bodyOf(mr)));
+      el("div", { class: "mr-tabs", role: "tablist" }, tabs.map(k => el("button", { type: "button", role: "tab", "data-tab": k, class: view.tab === k ? "on" : "", "aria-selected": String(view.tab === k),
+        onclick: () => { history.replaceState(null, "", mrsHref(key, k)); showTab(k); } }, tabLabel(k)))),
+      el("div", { class: "mr-body" }));
     const askCol = el("aside", { class: "mrs-ask card", hidden: true });
     root.replaceChildren(main, askCol);
+    showTab(view.tab);
     drawAsk();
   }
 
-  const bodyOf = mr => (view.tab === "files" ? filesTab() : view.tab === "discussion" ? discussion() : view.tab === "review" ? reviewTab()
-    : el("div", {}, el("div", { class: "card" }, mrPeopleBlock(mr)), mrOverviewTab(mr)));
+  const bodyOf = tab => (tab === "files" ? filesTab() : tab === "discussion" ? discussion() : tab === "review" ? reviewTab()
+    : el("div", {}, el("div", { class: "card" }, mrPeopleBlock(view.data.mr)), mrOverviewTab(view.data.mr)));
 
-  // A tab, or anything else that only changes what is under the tabs: that is drawn again, and the hero, the pills and the side
-  // column (its chat, with its scroll and what is typed in it) are left as they are.
-  function drawBody() {
-    const mr = view.data && view.data.mr;
-    if (!mr || !root.querySelector(".mr-body")) return draw();
+  // A tab is drawn the first time it is shown and kept (hidden) while another is: going back to it is showing it again, with its
+  // scroll, the file open in it and what is typed in it. Only what a read changes draws a tab again (see light and reload).
+  function showTab(tab) {
+    const body = root.querySelector(".mr-body");
+    if (!view.data || !view.data.mr || !body) return draw();
     mrPopHide();
-    root.classList.toggle("still", !mrMotion());
-    for (const b of root.querySelectorAll(".mr-tabs button")) { const on = b.dataset.tab === view.tab; b.classList.toggle("on", on); b.setAttribute("aria-selected", String(on)); }
-    root.querySelector(".mr-body").replaceChildren(bodyOf(mr));
+    view.tab = tab;
+    for (const b of root.querySelectorAll(".mr-tabs button")) { const on = b.dataset.tab === tab; b.classList.toggle("on", on); b.setAttribute("aria-selected", String(on)); }
+    let panel = view.panels.get(tab);
+    if (!panel || !panel.isConnected) {
+      panel = el("div", { class: "mrs-panel", "data-panel": tab }, bodyOf(tab));
+      const old = view.panels.get(tab);
+      if (old && old.isConnected) old.replaceWith(panel); else body.append(panel);
+      view.panels.set(tab, panel);
+    }
+    for (const p of body.children) p.hidden = p !== panel;
   }
+  const drawBody = () => { view.panels.delete(view.tab); for (const p of root.querySelectorAll(".mr-body > .mrs-panel")) if (!view.panels.has(p.dataset.panel)) p.remove(); showTab(view.tab); };
+  const relabel = () => { for (const b of root.querySelectorAll(".mr-tabs button")) b.textContent = tabLabel(b.dataset.tab); };
 
   async function reload(force) {
     let d;
@@ -626,11 +807,52 @@ async function mrsDetail(box, key, tab0) {
     root.classList.toggle("still", !mrMotion()); // (the Motion switch, even when the read changes nothing to draw)
     const sig = mrSig(d);
     if (view.data && sig === view.drawnSig) return;
+    if (mrsTyping(root)) { view.later = true; return; }  // (drawn when the person leaves the box: see the focusout below)
+    const sameMr = view.data && view.data.mr && d.mr && mrSig(view.data.mr) === mrSig(d.mr) && mrSig(view.data.roles) === mrSig(d.roles);
+    const was = view.data;
     view.data = d;
-    if (mrsTyping(root)) return;
     view.drawnSig = sig;
+    view.reads = (view.reads || 0) + 1;
+    if (sameMr && root.querySelector(".mr-body")) {  // the request is as drawn: only what Tatty keeps changed (or the work strip)
+      view.data.mr = was.mr;
+      apply(was);
+      if (mrSig(was.work) !== mrSig(d.work)) { const w = root.querySelector("#mrs-work-open"); if (w) w.hidden = !d.work; drawAsk(); }
+      return;
+    }
     draw();
   }
+
+  // What Tatty keeps changed (a recommendation, a tick, a draft, who is working): the cards that differ are drawn again, the
+  // other tabs only if what they show changed. Nothing here asks the host or git.
+  function apply(was) {
+    const d = view.data, before = (was.state && was.state.replies) || {}, now = d.state.replies, wasBusy = new Set(was.busy || []);
+    const ids = new Set([...Object.keys(before), ...Object.keys(now), ...wasBusy, ...d.busy]);
+    for (const id of ids) if (mrSig(before[id]) !== mrSig(now[id]) || wasBusy.has(id) !== d.busy.includes(id)) paintThread(id);
+    updateBar();
+    const other = ["pending", "review", "rereview"].some(k => mrSig(was.state[k]) !== mrSig(d.state[k])) || ["review", "rereview"].some(k => wasBusy.has(k) !== d.busy.includes(k))
+      || mrSig(was.again) !== mrSig(d.again);
+    if (other) {
+      for (const k of ["files", "review"]) if (k !== view.tab) { const p = view.panels.get(k); if (p) p.remove(); view.panels.delete(k); }
+      if (view.tab === "files" || view.tab === "review") drawBody();
+    }
+    relabel();
+    if (view.pending && view.waitFor && !view.waitFor.some(id => d.busy.includes(id))) startChanges();
+  }
+  const light = async () => {
+    if (!view.data || !view.data.mr) return reload(false);
+    let got;
+    try { got = await api("/api/mrs/state?key=" + enc(key)); } catch { return; }
+    if (view !== mrsView || !box.isConnected || !view.data) return;
+    const was = { ...view.data, state: view.data.state, busy: view.data.busy };
+    view.data = { ...view.data, state: got.state, busy: got.busy };
+    view.steps = { ...view.steps, ...got.step };
+    apply(was);
+    view.drawnSig = null;  // (the next full read compares against what is shown now, not what was read before)
+  };
+  root.addEventListener("focusout", e => {
+    if (!/^(TEXTAREA|INPUT)$/.test(e.target.tagName) || !view.later) return;
+    setTimeout(() => { if (!mrsTyping(root) && view.later) { view.later = false; reload(false); } }, 0);
+  });
 
   // a chat's "Add as comment" button (chat.js): the block becomes comments waiting to be sent
   const onAdd = async e => {

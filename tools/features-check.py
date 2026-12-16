@@ -2287,6 +2287,7 @@ def check_mrs(p):
             window.api = async (path, body) => {
               if (path.startsWith('/api/mrs?')) return window.__list;
               if (path.startsWith('/api/mrs/one?')) return JSON.parse(JSON.stringify(window.__one));
+              if (path.startsWith('/api/mrs/state?')) return { state: JSON.parse(JSON.stringify(window.__one.state)), busy: [], step: {} };
               if (path.startsWith('/api/mrs/diff?')) return { path: 'src/widget.txt', binary: false, cut: false, threads: ['d1'], hunks: [{ oldStart: 1, oldLines: 3, newStart: 1, newLines: 4, lines: [' a', '-b', '+B', ' c', '+d'] }] };
               if (path.startsWith('/api/chat?')) return { id: 'c-test', kind: 'mr', mr: 'gitlab-group_proj-7', feature: '', project: 'C:/work/repo', title: 'MR', busy: false, cost: 0, context: null,
                 messages: [{ role: 'you', text: 'Any feedback?', ts: 1 }, { role: 'claude', ts: 2, text: 'One thing.\\n\\n```tatty-comment\\n{"path":"src/widget.txt","line":4,"body":"From the chat."}\\n```' }] };
@@ -2303,6 +2304,7 @@ def check_mrs(p):
                 window.__sent.push([path, body]);
                 window.__one.state.review = { summary: 'Adds a widget.', risk: 'medium', depth: body.depth, model: 'sonnet', cost: 0.1, error: '', questions: ['Why d?'], findings: [] };
                 window.__one.state.pending.push({ cid: 'p-r1', path: 'src/widget.txt', line: 2, oldLine: 0, side: 'new', severity: 'major', body: '**Capital B**\\n\\nNo reason given.', from: 'review', status: 'draft', hostId: '', edited: false });
+                setTimeout(() => document.dispatchEvent(new CustomEvent('tt-event', { detail: { type: 'mrs', key: body.key, tid: 'review', done: true, ok: true } })), 300);  // (the server's word that the run ended)
                 return { ok: true };
               }
               if (path === '/api/mrs/preview') {
@@ -2376,13 +2378,13 @@ def check_mrs(p):
     res["replySheet"] = p.js("""({ text: document.querySelector('.mrs-sheet').innerText.replace(/\\s+/g, ' ').trim(), draftSaved: window.__sent.filter(x => x[0] === '/api/mrs/draft').map(x => x[1].text) })""")
     p.js("document.querySelector('#mrs-cancel').click(); 1")
     res["sheetCancelled"] = p.js("!document.querySelector('.mrs-sheet') && !window.__sent.some(x => x[0] === '/api/mrs/post')")
-    # review
+    # review (the tabs are kept while hidden: what is counted here is the Review tab's)
     p.js("document.querySelector('#mrs-host .mr-tabs button[data-tab=review]').click(); 1")
     wait(p, "!!document.querySelector('#mrs-review-quick')")
     p.js("document.querySelector('#mrs-review-quick').click(); 1")
-    wait(p, "document.querySelectorAll('#mrs-host .mrs-pending').length >= 3")
+    wait(p, "document.querySelectorAll('#mrs-host [data-panel=review] .mrs-pending').length >= 3")
     res["review"] = p.js("""({ sent: window.__sent.filter(x => x[0] === '/api/mrs/review').map(x => x[1].depth), summary: document.querySelector('#mrs-host .mrs-summary').innerText.replace(/\\s+/g, ' ').trim(),
-                               drafts: document.querySelectorAll('#mrs-host .mrs-pending').length, ticked: document.querySelectorAll('#mrs-host .mrs-keep:checked').length,
+                               drafts: document.querySelectorAll('#mrs-host [data-panel=review] .mrs-pending').length, ticked: document.querySelectorAll('#mrs-host [data-panel=review] .mrs-keep:checked').length,
                                send: document.querySelector('#mrs-send-review').textContent, tab: document.querySelector('#mrs-host .mr-tabs button.on').textContent })""")
     p.js("document.querySelector('#mrs-send-review').click(); 1")
     wait(p, "!!document.querySelector('.mrs-sheet')")
@@ -2391,7 +2393,7 @@ def check_mrs(p):
     p.js("document.querySelector('#mrs-send').click(); 1")
     wait(p, "!document.querySelector('.mrs-sheet')")
     res["posted"] = p.js("""({ sent: window.__sent.filter(x => x[0] === '/api/mrs/post').map(x => [x[1].confirm, x[1].items.map(i => i.kind)]),
-                              left: document.querySelectorAll('#mrs-host .mrs-pending').length })""")
+                              left: document.querySelectorAll('#mrs-host [data-panel=review] .mrs-pending').length })""")
     # looking again at the comments the person made: the card offers the answered threads, runs only the ticked, shows each verdict with its reply box
     p.js("""(() => { const o = window.__one; o.mr.threads.push({ id: 'd3', url: '', path: 'src/widget.txt', line: 2, resolved: false, resolvable: true, outdated: false, hunk: '', sha: 'old',
               notes: [{ id: 'n3', author: 'me', body: 'Why capital B?', created: '', url: '' }, { id: 'n4', author: 'bob', body: 'On purpose.', created: '', url: '' }] });
@@ -2549,198 +2551,194 @@ def check_mrs(p):
 
 
 def check_mr(p):
-    """The Merge request page (mr.js) and its rail item, drawn with the page's api() stood in for: the hero and its
-    status pills, the Overview panel (folds, remembered) and tab (first), hover cards, the threads, Recommend action,
-    ticking Make this change and its draft, the change bar, the diff tab, the burst when the last comment is resolved,
-    and the Motion switch. Nothing is sent anywhere."""
+    """The one merge request page, seen from a feature: the feature's route (mr.js) finding the request's key and going to
+    #mrs/<key>, or saying why there is none; then the request as its author sees it (mrs.js), with the page's api() stood in
+    for: the way back to the feature, Edit… and its confirm sheet, ticking Make this change (the page answers at once, the
+    server is told behind it, and only that card's lower part is drawn again), a comment nobody looked into yet, and Make N
+    changes going to the Work with Claude session. Also the feature's rail item and its gate button. Nothing is sent
+    anywhere. Prints what it found, with a list of `problems` (empty when every expectation held)."""
     res = {}
     install_section_helpers(p)
-    p.js("""window.__real = { api: window.api, hash: location.hash, burst: window.TattyWallet && TattyWallet.burst }; window.__sent = []; window.__bursts = [];
-            localStorage.removeItem('tt-mr-overview'); localStorage.removeItem('tt-juice');
-            const mkNote = (id, author, body) => ({ id, author, body, created: '2026-11-01T10:00:00Z', url: 'https://host.example/mr/7#' + id });
-            window.__data = { mr: { provider: 'gitlab', id: '7', url: 'https://host.example/mr/7', title: 'Add the widget', description: 'Adds a **widget**.\\n\\n' + 'It is long. '.repeat(40), state: 'opened', draft: false,
-                author: 'alex', source: 'feature/x', target: 'main', sha: 'abcdef0123456789', pipeline: { status: 'failed', url: '' },
-                assignees: ['alex'], labels: ['bug', 'ui'], milestone: 'Sprint 4', created: '2026-10-30T10:00:00Z', updated: '2026-11-02T10:00:00Z', commits: 3,
-                reviewers: [{ name: 'sam', state: 'changes', at: '2026-11-01T10:00:00Z' }, { name: 'robin', state: 'approved', at: '' }, { name: 'kim', state: 'pending', at: '' }],
-                approvals: { have: 1, need: 2 }, mergeable: { status: 'blocked', reasons: ['Comments are still unresolved.'] },
-                checks: [{ name: 'unit-tests', status: 'failed', url: 'https://host.example/job/1', note: 'test' }, { name: 'lint', status: 'passed', url: '', note: 'check' }, { name: 'build', status: 'running', url: '', note: 'build' }],
-                stats: { add: 3, del: 1, files: 2 },
+    K = "gitlab-group_proj-7"
+    p.js("""(() => { window.__errs = []; window.addEventListener('error', e => window.__errs.push(String(e.message))); window.addEventListener('unhandledrejection', e => window.__errs.push(String(e.reason && e.reason.stack || e.reason)));
+            window.__real = { api: window.api, hash: location.hash }; window.__sent = []; window.__keyAnswer = { key: '%s', why: '', link: '' };
+            const note = (id, author, body) => ({ id, author, body, created: '2026-11-01T10:00:00Z', url: '' });
+            window.__one = { mr: { provider: 'gitlab', kind: 'gitlab', id: '7', url: 'https://host.example/mr/7', title: 'Add the widget', description: 'Adds a **widget**.', state: 'opened',
+                draft: false, author: 'me', source: 'feature/x', target: 'main', sha: 'abc', pipeline: { status: 'passed', url: '' }, assignees: ['me'], labels: ['bug'], milestone: '',
+                created: '2026-10-30T10:00:00Z', updated: '2026-11-02T10:00:00Z', commits: 2, reviewers: [{ name: 'sam', state: 'changes', at: '' }, { name: 'kim', state: 'pending', at: '' }], approvals: { have: 0, need: 1 },
+                mergeable: { status: 'ok', reasons: [] }, checks: [], stats: { add: 3, del: 1, files: 2 },
                 files: [{ path: 'src/widget.txt', status: 'modified', add: 2, del: 1 }, { path: 'docs/a.md', status: 'added', add: 1, del: 0 }],
-                threads: [{ id: 'd1', url: 'https://host.example/mr/7#d1', path: 'src/widget.txt', line: 2, resolved: false, resolvable: true, outdated: false, hunk: '', notes: [mkNote('n1', 'sam', 'Please guard against **null**.'), mkNote('n2', 'alex', 'Thanks.')] },
-                          { id: 'd2', url: '', path: '', line: 0, resolved: false, resolvable: false, outdated: false, hunk: '', notes: [mkNote('n3', 'sam', 'Looks good overall.')] },
-                          { id: 'd4', url: '', path: 'docs/a.md', line: 1, resolved: true, resolvable: true, outdated: false, hunk: '', notes: [mkNote('n4', 'sam', 'Typo.')] }] },
-              why: '', state: {}, busy: [], step: {}, branch: 'other', onSource: false, repo: 'C:/work/repo', link: 'https://host.example/mr/7' };
-            window.api = async (path, body) => {
-              if (path.startsWith('/api/mr?')) return JSON.parse(JSON.stringify(window.__data)); // (a copy, as the server's answer is: the page must not share objects with it)
-              if (path.startsWith('/api/mr/diff?')) return { path: 'src/widget.txt', binary: false, cut: false, threads: ['d1'], hunks: [{ oldStart: 1, oldLines: 3, newStart: 1, newLines: 4, lines: [' a', '-b', '+B', ' c', '+d'] }] };
-              if (path.startsWith('/api/mr/state?')) { window.__lights = (window.__lights || 0) + 1; return { state: JSON.parse(JSON.stringify(window.__data.state)), busy: window.__busy || [], step: {} }; }
-              if (path === '/api/mr/recommend') {
-                window.__sent.push(['recommend', body]); window.__busy = ['d1'];
-                setTimeout(() => {
-                  window.__data.state.d1 = { recommendation: { action: 'act', summary: 'The null guard is missing.', points: ['Line 2 of `widget.txt` calls `Widget.Get()` with no null check.', 'Nothing else guards it: see WidgetFactory.Build and src/core/guard.cs (e.g. here).', 'getValue is the same.'],
-                    reasoning: '', change: { steps: ['Return early in `Widget.Get()` when it is null.', 'Add a test for `null` in tests/widget_test.cs.'], description: '', files: ['src/widget.txt', 'tests/widget_test.cs'] }, draftReply: 'Good catch: I will guard it.', seen: 2 }, selected: false, draft: { text: '', edited: false, commit: '' }, result: null };
-                  window.__busy = [];
-                  document.dispatchEvent(new CustomEvent('tt-event', { detail: { type: 'mr', name: 'Demo', thread: 'd1', done: true } }));
-                }, 500);
-                return { ok: true };
+                threads: [{ id: 'd1', url: '', path: 'src/widget.txt', line: 2, resolved: false, resolvable: true, outdated: false, hunk: '', notes: [note('n1', 'sam', 'Guard **null**.')] },
+                          { id: 'd2', url: '', path: '', line: 0, resolved: false, resolvable: true, outdated: false, hunk: '', notes: [note('n2', 'kim', 'Rename it?')] },
+                          { id: 'd4', url: '', path: 'docs/a.md', line: 1, resolved: true, resolvable: true, outdated: false, hunk: '', notes: [note('n4', 'sam', 'Typo.')] }] },
+              why: '', state: { replies: { d1: { text: '', edited: false, selected: false, result: null, recommendation: { action: 'act', summary: 'The null guard is missing.', points: ['Line 2 calls `Widget.Get()` with no check.'],
+                  reasoning: '', change: { steps: ['Return early when it is null.'], description: '', files: ['src/widget.txt'] }, draftReply: 'Good catch: I will guard it.', seen: 1 } } }, pending: [], review: null, rereview: null, chats: [], changes: null },
+              busy: [], step: {}, repo: 'C:/work/repo', kind: 'gitlab', roles: ['author'], asked: false, snapshot: true, link: '', feature: 'Demo', me: 'me',
+              work: { branch: 'feature/x', target: 'main', repo: 'C:/work/repo', dir: 'C:/work/repo', current: 'feature/x', can: true, why: '', switch: false, behind: 0, onRemote: true, remote: 'origin', state: { dirty: 0, conflicts: [], merging: false, rebasing: false, error: '' }, unpushed: [] } };
+            window.__api = async (path, body) => {
+              if (path.startsWith('/api/mr/key?')) { window.__sent.push([path, null]); return window.__keyAnswer; }
+              if (path.startsWith('/api/mrs/one?')) { window.__reads = (window.__reads || 0) + 1; return JSON.parse(JSON.stringify(window.__one)); }
+              if (path.startsWith('/api/mrs/state?')) { window.__lights = (window.__lights || 0) + 1; return { state: JSON.parse(JSON.stringify(window.__one.state)), busy: window.__one.busy, step: {} }; }
+              if (path.startsWith('/api/mrs/diff?')) return { path: 'src/widget.txt', binary: false, cut: false, threads: ['d1'], hunks: [{ oldStart: 1, oldLines: 3, newStart: 1, newLines: 4, lines: [' a', '-b', '+B', ' c', '+d'] }] };
+              if (path.startsWith('/api/chat?')) return { id: 'c-work', kind: 'mrwork', mr: '%s', feature: '', project: 'C:/work/repo', title: 'Work', busy: false, cost: 0, context: null, messages: [] };
+              if (path === '/api/chat/say') { window.__sent.push([path, body]); return { id: body.id, kind: 'mrwork', busy: true, messages: [{ role: 'you', text: body.text, ts: 3 }] }; }
+              if (path === '/api/mrs/seen' || path === '/api/mrs/draft' || path === '/api/mrs/cancel') { window.__sent.push([path, body]); return { ok: true }; }
+              if (path === '/api/mrs/select') {
+                window.__sent.push([path, body]); await new Promise(r => setTimeout(r, 400));
+                const s = window.__one.state.replies[body.tid] || (window.__one.state.replies[body.tid] = { text: '', edited: false, selected: false, result: null, recommendation: null });
+                s.selected = body.on; if (body.on && s.recommendation && !s.text) s.text = s.recommendation.draftReply;
+                const waiting = body.on && !s.recommendation; if (waiting) window.__one.busy.push(body.tid);
+                return { ok: true, waiting, reply: JSON.parse(JSON.stringify(s)) };
               }
-              if (path === '/api/mr/select') {
-                window.__sent.push(['select', body]); await new Promise(r => setTimeout(r, 600));
-                const st = window.__data.state[body.thread] || (window.__data.state[body.thread] = { recommendation: null, selected: false, draft: { text: '', edited: false, commit: '' }, result: null });
-                st.selected = body.on; if (body.on && st.recommendation && !st.draft.text) st.draft.text = st.recommendation.draftReply; return { ok: true, waiting: false };
+              if (path === '/api/mrs/work/chat') { window.__sent.push([path, body]); return { chat: { id: 'c-work', kind: 'mrwork', mr: body.key, branch: 'feature/x', messages: [], busy: false }, reused: false }; }
+              if (path === '/api/mrs/work/changes') { window.__sent.push([path, body]); return { ok: true, tids: ['d1'], message: 'Make the changes for the 1 review comment I ticked.' }; }
+              if (path === '/api/mrs/preview') {
+                window.__sent.push([path, body]);
+                return { actions: body.items.map(i => ({ type: 'edit', field: i.field, label: i.field[0].toUpperCase() + i.field.slice(1), where: 'the request itself', body: Array.isArray(i.value) ? i.value.join(', ') : String(i.value) })), digest: 'dig-edit', host: 'gitlab', url: '' };
               }
-              if (path === '/api/mr/draft') { window.__sent.push(['draft', body]); return { ok: true }; }
-              if (path === '/api/mr/reply') {
-                window.__sent.push(['reply', body]); await new Promise(r => setTimeout(r, 300));
-                if (window.__failReply) throw new Error('403 Forbidden');
-                const t = window.__data.mr.threads.find(x => x.id === body.thread); t.notes.push(mkNote('n9', 'alex', body.text));
-                const st = window.__data.state[body.thread]; st.draft = { text: '', edited: false, commit: '', posted: Date.now() / 1000 }; return { ok: true, thread: t, draft: st.draft };
-              }
-              if (path === '/api/mr/change') { window.__sent.push(['change', body]); return { ok: true, tag: 's-test', name: 'Demo : MR changes', command: '/tatty:mr-change', project: 'C:/work/repo' }; }
+              if (path === '/api/mrs/post') { window.__sent.push([path, body]); return { ok: true, results: body.items.map(i => ({ type: i.kind, field: i.field, ok: true, note: '' })) }; }
               return window.__real.api(path, body);
             };
-            window.__f = { name: 'Demo', sections: window.__secs({ build: 'done', review: 'done', merge: 'doing' }), review: { phase: 'merge' }, decide: { open: 0, kinds: [] }, validate: { open: 0 }, docList: [], notes: [], units: { done: 1, total: 1 }, tasks: { done: 1, total: 1 },
-              merge: { state: 'opened', branch: 'feature/x', url: 'https://host.example/mr/7', number: 7, host: 'gitlab', mr: { open: 1, total: 2 } } };
+            window.api = window.__api; })(); 1""" % (K, K))
+    # the feature's route: the request's key, and the one page
+    p.js("""window.__f = { name: 'Demo', sections: window.__secs({ build: 'done', review: 'done', merge: 'doing' }), review: { phase: 'merge' }, decide: { open: 0, kinds: [] }, validate: { open: 0 }, docList: [], notes: [], units: { done: 1, total: 1 }, tasks: { done: 1, total: 1 },
+              merge: { state: 'opened', branch: 'feature/x', url: 'https://host.example/mr/7', number: 7, host: 'gitlab', mr: { open: 2, total: 3 } } };
             document.querySelector('#mr-host') && document.querySelector('#mr-host').remove();
             const mrh = document.createElement('div'); mrh.id = 'mr-host'; document.body.append(mrh); window.mrPage(window.__f, mrh); 1""")
-    wait(p, "!!document.querySelector('#mr-host .mr-hero')")
-    res["hero"] = p.js("""({ title: document.querySelector('#mr-host .mr-hero h2').innerText.replace(/\\s+/g, ' ').trim(), meta: document.querySelector('#mr-host .mr-meta').innerText.replace(/\\s+/g, ' ').trim(),
-                            go: document.querySelector('#mr-go').getAttribute('href'), branchWarn: (document.querySelector('#mr-branch') || {}).innerText || '',
-                            signals: [...document.querySelectorAll('#mr-host .mr-sig')].map(b => b.className.replace('mr-sig ', '').replace(' mr-hasPop', '') + ': ' + b.innerText.replace(/\\s+/g, ' ').trim()) })""")
-    res["tabs"] = p.js("""({ labels: [...document.querySelectorAll('#mr-host .mr-tabs button')].map(b => b.textContent), on: document.querySelector('#mr-host .mr-tabs button.on').dataset.tab })""")
-    res["panel"] = p.js("""({ open: document.querySelector('#mr-over-toggle').getAttribute('aria-expanded'), assigned: [...document.querySelectorAll('#mr-over .mr-prow')].map(r => r.innerText.replace(/\\s+/g, ' ').trim()),
-                             clamped: !!document.querySelector('#mr-over .mr-desc:not(.more)'), more: !!document.querySelector('#mr-more'),
-                             badges: [...document.querySelectorAll('#mr-over .mr-person')].map(x => x.className.replace('mr-person ', '') + ':' + x.querySelector('.mr-pn').textContent) })""")
-    p.js("document.querySelector('#mr-more').click(); 1")
-    res["readMore"] = p.js("!!document.querySelector('#mr-over .mr-desc.more') && document.querySelector('#mr-more').textContent")
-    p.js("document.querySelector('#mr-over-toggle').click(); 1")
-    res["folded"] = p.js("({ expanded: document.querySelector('#mr-over-toggle').getAttribute('aria-expanded'), body: !!document.querySelector('#mr-over .mr-over-body'), kept: localStorage.getItem('tt-mr-overview'), brief: document.querySelector('#mr-over-toggle').innerText.replace(/\\s+/g, ' ').trim() })")
-    p.js("document.querySelector('#mr-over-toggle').click(); 1")
-    res["unfolded"] = p.js("({ expanded: document.querySelector('#mr-over-toggle').getAttribute('aria-expanded'), kept: localStorage.getItem('tt-mr-overview') })")
-    # hover cards
-    p.js("document.querySelector('#mr-host .mr-sig.checks').dispatchEvent(new PointerEvent('pointerenter')); 1")
-    wait(p, "!!document.querySelector('.mr-pop')")
-    res["checksCard"] = p.js("document.querySelector('.mr-pop').innerText.replace(/\\s+/g, ' ').trim()")
-    p.js("document.querySelector('#mr-host .mr-sig.checks').dispatchEvent(new PointerEvent('pointerleave')); 1")
-    wait(p, "!document.querySelector('.mr-pop')")
-    res["cardClosed"] = True
-    p.js("document.querySelector('#mr-host .mr-sig.merge').dispatchEvent(new PointerEvent('pointerenter')); 1")
-    wait(p, "!!document.querySelector('.mr-pop')")
-    res["mergeCard"] = p.js("document.querySelector('.mr-pop').innerText.replace(/\\s+/g, ' ').trim()")
-    p.js("document.querySelector('#mr-host .mr-sig.merge').dispatchEvent(new PointerEvent('pointerleave')); 1")
-    wait(p, "!document.querySelector('.mr-pop')")
-    p.js("document.querySelector('#mr-over .mr-person.bad').dispatchEvent(new PointerEvent('pointerenter')); 1")
-    wait(p, "!!document.querySelector('.mr-pop')")
-    res["reviewerCard"] = p.js("document.querySelector('.mr-pop').innerText.replace(/\\s+/g, ' ').trim()")
-    p.js("document.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape' })); 1")
-    res["escCloses"] = p.js("!document.querySelector('.mr-pop')")
-    res["motion"] = p.js("""({ bad: getComputedStyle(document.querySelector('#mr-host .mr-sig.checks'), '::before').animationName, still: document.querySelector('#mr-host .mr-page').classList.contains('still') })""")
-    res["overviewTab"] = p.js("""({ desc: document.querySelector('#mr-host .mr-fulldesc').innerText.slice(0, 40), dl: [...document.querySelectorAll('#mr-host .mr-dl dt')].map(d => d.textContent),
-                                  folders: [...document.querySelectorAll('#mr-host .mr-folder code')].map(c => c.textContent), talk: document.querySelectorAll('#mr-host .mr-side .mr-who').length })""")
-    # discussion
-    p.js("document.querySelector('#mr-host .mr-tabs button[data-tab=discussion]').click(); 1")
-    wait(p, "!!document.querySelector('#mr-host .mr-thread')")
-    res["threads"] = p.js("""({ groups: [...document.querySelectorAll('#mr-host .mr-group h4')].map(h => h.textContent),
-                              cards: [...document.querySelectorAll('#mr-host .mr-thread')].map(c => c.dataset.id + ':' + c.className.replace('card mr-thread', '').trim()),
-                              notes: document.querySelectorAll('#mr-host .mr-thread[data-id=d1] .mr-note').length, avatars: document.querySelectorAll('#mr-host .mr-thread[data-id=d1] .mr-av').length,
-                              bar: document.querySelector('#mr-change').disabled, barText: document.querySelector('#mr-change').textContent, lit: !!document.querySelector('.mr-bar.lit') })""")
-    p.js("document.querySelector('#mr-all').click(); 1")
-    res["withResolved"] = p.js("[...document.querySelectorAll('#mr-host .mr-thread')].map(c => c.dataset.id)")
-    p.js("document.querySelector('#mr-all').click(); 1")
-    # Recommend action: the button is a spinner at once, the agent's steps change one line in place, and only that card is drawn again
-    p.js("window.__hero = document.querySelector('#mr-host .mr-hero'); window.__other = document.querySelector('#mr-host .mr-thread[data-id=d2]'); window.__lights = 0; 1")
-    res["recommendNow"] = p.js("""(() => { const t0 = performance.now(); document.querySelector('#mr-host .mr-thread[data-id=d1] #mr-recommend').click();
-        const nb = document.querySelector('#mr-host .mr-thread[data-id=d1] #mr-recommend'); const c = document.querySelector('#mr-host .mr-thread[data-id=d1]');
-        return { fast: performance.now() - t0 < 100, text: nb.textContent.trim(), spinner: !!nb.querySelector('.mr-spin'), disabled: nb.disabled, working: c.classList.contains('working'), step: (c.querySelector('.mr-step') || {}).textContent }; })()""")
-    p.js("""(() => { for (const s of ['Reading widget.txt', 'Searching the code', 'Reading guard.cs']) document.dispatchEvent(new CustomEvent('tt-event', { detail: { type: 'mr', name: 'Demo', thread: 'd1', busy: true, step: s } })); })()""")
-    res["stepInPlace"] = p.js("""({ step: document.querySelector('#mr-host .mr-thread[data-id=d1] .mr-step').textContent, samePage: document.querySelector('#mr-host .mr-hero') === window.__hero,
-                                   sameOther: document.querySelector('#mr-host .mr-thread[data-id=d2]') === window.__other, lights: window.__lights })""")
-    wait(p, "!!document.querySelector('#mr-host .mr-rec')")
-    res["recommended"] = p.js("""({ sent: window.__sent[0], cls: document.querySelector('#mr-host .mr-thread[data-id=d1]').className, samePage: document.querySelector('#mr-host .mr-hero') === window.__hero,
-                                   sameOther: document.querySelector('#mr-host .mr-thread[data-id=d2]') === window.__other, noEntrance: !document.querySelector('#mr-host .mr-thread[data-id=d1]').classList.contains('enter'),
-                                   draft: document.querySelector('#mr-host .mr-thread[data-id=d1] .mr-draft').value, btn: document.querySelector('#mr-host .mr-thread[data-id=d1] #mr-recommend').textContent })""")
-    res["formatted"] = p.js("""({ labels: [...document.querySelectorAll('#mr-host .mr-rec .mr-sec-label')].map(x => x.textContent), summary: document.querySelector('#mr-host .mr-summary').textContent,
-                                 points: [...document.querySelectorAll('#mr-host .mr-points li')].map(li => li.textContent),
-                                 code: [...document.querySelectorAll('#mr-host .mr-rec code')].map(c => (c.classList.contains('ident') ? 'ident:' : 'tick:') + c.textContent),
-                                 steps: [...document.querySelectorAll('#mr-host .mr-steps li')].map(li => li.textContent), files: [...document.querySelectorAll('#mr-host .mr-fp')].map(x => x.innerText) })""")
-    p.js("document.querySelector('#mr-host .mr-thread[data-id=d1] .mr-action').dispatchEvent(new PointerEvent('pointerenter')); 1")
-    wait(p, "!!document.querySelector('.mr-pop')")
-    res["actionCard"] = p.js("document.querySelector('.mr-pop').innerText.replace(/\\s+/g, ' ').trim()")
-    p.js("document.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape' })); 1")
-    # the switch: the page answers in the same moment, and the server is told behind it
-    res["tickNow"] = p.js("""(() => { const c = document.querySelector('#mr-host .mr-thread[data-id=d1]'); const t0 = performance.now(); c.querySelector('#mr-tick').click();
-        return { fast: performance.now() - t0 < 100, chosen: c.classList.contains('chosen'), bar: document.querySelector('#mr-change').textContent, barOff: document.querySelector('#mr-change').disabled, lit: !!document.querySelector('.mr-bar.lit'),
-                 draft: c.querySelector('.mr-draft').value, spinning: !c.querySelector('.mr-tick-spin').hidden, sentYet: window.__sent.length }; })()""")
-    wait(p, "document.querySelector('#mr-host .mr-thread[data-id=d1] .mr-tick-spin').hidden")
-    res["ticked"] = p.js("""({ sent: window.__sent[1], draft: document.querySelector('#mr-host .mr-thread[data-id=d1] .mr-draft').value, bar: document.querySelector('#mr-change').textContent,
-                              chosen: document.querySelector('#mr-host .mr-thread[data-id=d1]').classList.contains('chosen'), samePage: document.querySelector('#mr-host .mr-hero') === window.__hero })""")
-    res["untickNow"] = p.js("""(() => { const c = document.querySelector('#mr-host .mr-thread[data-id=d1]'); c.querySelector('#mr-tick').click();
-        return { chosen: c.classList.contains('chosen'), bar: document.querySelector('#mr-change').textContent, barOff: document.querySelector('#mr-change').disabled, spinning: !c.querySelector('.mr-tick-spin').hidden }; })()""")
-    wait(p, "document.querySelector('#mr-host .mr-thread[data-id=d1] .mr-tick-spin').hidden")
-    p.js("document.querySelector('#mr-host .mr-thread[data-id=d1] #mr-tick').click(); 1")
-    wait(p, "document.querySelector('#mr-host .mr-thread[data-id=d1] .mr-tick-spin').hidden")
-    # a comment nobody has looked into: the switch still moves at once, and the wait for the agent is a spinner
-    res["tickWaits"] = p.js("""(() => { const c = document.querySelector('#mr-host .mr-thread[data-id=d2]'); c.querySelector('#mr-tick').click(); const n = document.querySelector('#mr-host .mr-thread[data-id=d2]');
-        return { chosen: n.classList.contains('chosen') || c.classList.contains('chosen'), working: n.classList.contains('working'), spinner: !!n.querySelector('#mr-recommend .mr-spin'), bar: document.querySelector('#mr-change').textContent }; })()""")
-    wait(p, "!document.querySelector('#mr-host .mr-thread[data-id=d2]').classList.contains('working')")
-    p.js("document.querySelector('#mr-host .mr-thread[data-id=d2] #mr-tick').click(); 1")
-    wait(p, "document.querySelector('#mr-change').textContent === 'Make 1 change'")
-    p.js("""(() => { const t = document.querySelector('#mr-host .mr-thread[data-id=d1] .mr-draft'); t.value = 'Fixed, thanks.'; t.dispatchEvent(new Event('input')); })()""")
-    time.sleep(0.9)
-    res["draftSaved"] = p.js("window.__sent.filter(x => x[0] === 'draft').map(x => x[1].text)")
-    # Post reply: left of Copy reply, off while the box is empty, a refusal keeps the text, and the reply lands in the thread
-    res["replyBox"] = p.js("""({ label: document.querySelector('#mr-host .mr-thread[data-id=d1] .mr-reply-label').innerText.replace(/\\s+/g, ' ').trim(),
-                                 buttons: [...document.querySelectorAll('#mr-host .mr-thread[data-id=d1] .mr-reply .start-actions button')].map(b => b.textContent),
-                                 emptyOff: document.querySelector('#mr-host .mr-thread[data-id=d2] #mr-post').disabled, filledOn: !document.querySelector('#mr-host .mr-thread[data-id=d1] #mr-post').disabled })""")
-    p.js("window.__failReply = true; document.querySelector('#mr-host .mr-thread[data-id=d1] #mr-post').click(); 1")
-    res["posting"] = p.js("({ text: document.querySelector('#mr-host .mr-thread[data-id=d1] #mr-post').textContent.trim(), spinner: !!document.querySelector('#mr-host .mr-thread[data-id=d1] #mr-post .mr-spin'), boxOff: document.querySelector('#mr-host .mr-thread[data-id=d1] .mr-draft').disabled })")
-    wait(p, "!document.querySelector('#mr-host .mr-thread[data-id=d1] #mr-post-error').hidden")
-    res["postFailed"] = p.js("""({ error: document.querySelector('#mr-host .mr-thread[data-id=d1] #mr-post-error').textContent, kept: document.querySelector('#mr-host .mr-thread[data-id=d1] .mr-draft').value,
-                                  button: document.querySelector('#mr-host .mr-thread[data-id=d1] #mr-post').textContent, boxOn: !document.querySelector('#mr-host .mr-thread[data-id=d1] .mr-draft').disabled })""")
-    p.js("window.__failReply = false; document.querySelector('#mr-host .mr-thread[data-id=d1] #mr-post').click(); 1")
-    wait(p, "document.querySelectorAll('#mr-host .mr-thread[data-id=d1] .mr-note').length === 3")
-    res["posted"] = p.js("""({ sent: window.__sent.filter(x => x[0] === 'reply').map(x => x[1].text), notes: document.querySelectorAll('#mr-host .mr-thread[data-id=d1] .mr-note').length,
-                              last: [...document.querySelectorAll('#mr-host .mr-thread[data-id=d1] .mr-note')].pop().innerText.replace(/\\s+/g, ' ').trim(),
-                              box: document.querySelector('#mr-host .mr-thread[data-id=d1] .mr-draft').value, chip: document.querySelector('#mr-host .mr-thread[data-id=d1] .mr-reply-label').innerText.replace(/\\s+/g, ' ').trim(),
-                              postOff: document.querySelector('#mr-host .mr-thread[data-id=d1] #mr-post').disabled })""")
-    # a card above the one being read grows (its answer arrives): the page is scrolled by as much, so what is read doesn't move
-    p.js("""(() => { const sp = document.createElement('div'); sp.id = 'mr-spacer'; sp.style.height = '3000px'; document.querySelector('#mr-host .mr-page').append(sp);
-            const d2 = document.querySelector('#mr-host .mr-thread[data-id=d2]'); d2.scrollIntoView({ block: 'start' }); window.__top = d2.getBoundingClientRect().top; window.__y = window.scrollY;
-            const rec = window.__data.state.d1.recommendation; for (let i = 0; i < 6; i++) rec.points.push('A further point number ' + i + ' about `Widget.Get()` that makes the card taller.');
-            document.dispatchEvent(new CustomEvent('tt-event', { detail: { type: 'mr', name: 'Demo', thread: 'd1', done: true } })); })()""")
-    wait(p, "document.querySelectorAll('#mr-host .mr-thread[data-id=d1] .mr-points li').length === 9")
-    res["keptPlace"] = p.js("""({ moved: Math.round(document.querySelector('#mr-host .mr-thread[data-id=d2]').getBoundingClientRect().top - window.__top), scrolledBy: Math.round(window.scrollY - window.__y) > 100 })""")
-    p.js("document.querySelector('#mr-spacer').remove(); window.scrollTo(0, 0); 1")
-    p.js("document.querySelector('#mr-change').click(); 1")
-    wait(p, "window.__sent.some(x => x[0] === 'change')")
-    res["change"] = p.js("({ sent: window.__sent.find(x => x[0] === 'change'), hash: location.hash })")
-    # the last open comment is resolved: a burst, and a cheer
-    p.js("""location.hash = window.__real.hash; window.__bursts = []; if (window.TattyWallet) TattyWallet.burst = (at, n) => window.__bursts.push([Math.round(at.x) > 0, n]);
-            window.__data.mr.threads.forEach(t => { t.resolved = true; }); mrView.reload(''); 1""")
-    wait(p, "!!document.querySelector('#mr-cheer')")
-    res["cheer"] = p.js("({ text: document.querySelector('#mr-cheer').innerText.trim(), bursts: window.__bursts, signal: document.querySelector('#mr-host .mr-sig.comments').className })")
-    p.js("if (window.TattyWallet) TattyWallet.burst = window.__real.burst; 1")
-    # the diff
-    p.js("document.querySelector('#mr-host .mr-tabs button[data-tab=diff]').click(); 1")
-    wait(p, "!!document.querySelector('#mr-host .mr-file')")
-    p.js("document.querySelector('#mr-host .mr-file').click(); 1")
-    wait(p, "!!document.querySelector('#mr-host table.diff')")
-    res["diff"] = p.js("""({ files: [...document.querySelectorAll('#mr-host .mr-file')].map(b => b.querySelector('.mr-mark').textContent + ' ' + b.dataset.path + ' ' + b.querySelector('.mr-fcount').innerText.replace(/\\s+/g, ' ').trim()),
-                            added: [...document.querySelectorAll('#mr-host td.code.add')].map(td => td.textContent), onFile: document.querySelector('#mr-host .mr-onfile h4').textContent })""")
-    # the Motion switch
-    p.js("localStorage.setItem('tt-juice', 'off'); document.querySelector('#mr-host .mr-tabs button[data-tab=overview]').click(); 1")
-    res["still"] = p.js("""({ still: document.querySelector('#mr-host .mr-page').classList.contains('still'), anim: getComputedStyle(document.querySelector('#mr-host .mr-sig.checks'), '::before').animationName })""")
-    p.js("localStorage.removeItem('tt-juice'); 1")
+    wait(p, "location.hash.startsWith('#mrs/')")
+    res["redirect"] = p.js("({ hash: location.hash, asked: window.__sent.filter(x => x[0].startsWith('/api/mr/key?')).map(x => x[0]) })")
+    p.js("location.hash = '#home'; 1")  # (the real route drew the page there too: away from it, so only #mrs-host is looked at below)
+    time.sleep(0.3)
+    p.js("""window.__keyAnswer = { key: '', why: "Bitbucket isn't supported yet: only GitLab and GitHub are. Open the request on its host.", link: 'https://bitbucket.example/pr/3' };
+            document.querySelector('#mr-host').replaceChildren(); window.mrPage(window.__f, document.querySelector('#mr-host')); 1""")
+    wait(p, "!!document.querySelector('#mr-host .mr-none')")
+    res["noKey"] = p.js("""({ text: document.querySelector('#mr-host .mr-none').innerText.replace(/\\s+/g, ' ').trim(), link: (document.querySelector('#mr-host .mr-none a[href^=http]') || {}).href || '', hash: location.hash })""")
+    p.js("document.querySelector('#mr-host').remove(); 1")
+    # the request, as its author sees it
+    p.js("""window.api = window.__api; document.querySelector('#mrs-host') && document.querySelector('#mrs-host').remove();
+            const h = document.createElement('div'); h.id = 'mrs-host'; document.body.append(h); window.renderMrs(h, '%s', 'discussion'); 1""" % K)
+    wait(p, "!!document.querySelector('#mrs-host .mrs-thread[data-id=d1]')")
+    res["page"] = p.js("""({ back: [...document.querySelectorAll('#mrs-host .mrs-back a')].map(a => a.textContent + ' ' + a.getAttribute('href')), edit: !!document.querySelector('#mrs-edit'),
+                            work: !!document.querySelector('#mrs-work-open'), roles: [...document.querySelectorAll('#mrs-host .mr-meta .chip.route')].map(c => c.textContent),
+                            groups: [...document.querySelectorAll('#mrs-host .mr-group h4')].map(h => h.textContent), cards: [...document.querySelectorAll('#mrs-host .mrs-thread')].map(c => c.dataset.id + ':' + c.className.replace(/card|mr-thread|mrs-thread/g, '').trim()),
+                            ticks: document.querySelectorAll('#mrs-host .mrs-tick').length, help: [...document.querySelectorAll('#mrs-host .mrs-help')].map(b => b.textContent),
+                            bar: document.querySelector('#mrs-change').textContent, barOff: document.querySelector('#mrs-change').disabled, rec: !!document.querySelector('#mrs-host .mrs-thread[data-id=d1] .mr-rec') })""")
+    # the tick: the page answers in the same moment, the server is told behind it, and nothing else is drawn again
+    p.js("""window.__hero = document.querySelector('#mrs-host .mr-hero'); window.__head = document.querySelector('#mrs-host .mrs-thread[data-id=d1] .mr-notes');
+            window.__other = document.querySelector('#mrs-host .mrs-thread[data-id=d2]'); window.__reads = 0; window.__lights = 0; 1""")
+    res["tickNow"] = p.js("""(() => { const c = document.querySelector('#mrs-host .mrs-thread[data-id=d1]'); const t0 = performance.now(); c.querySelector('.mrs-tick').click();
+        return { ms: Math.round(performance.now() - t0), chosen: c.classList.contains('chosen'), bar: document.querySelector('#mrs-change').textContent, barOff: document.querySelector('#mrs-change').disabled,
+                 lit: document.querySelector('#mrs-bar').classList.contains('lit'), draft: c.querySelector('.mr-draft').value, sentYet: window.__sent.filter(x => x[0] === '/api/mrs/select').length }; })()""")
+    wait(p, "window.__sent.some(x => x[0] === '/api/mrs/select')")
+    time.sleep(0.6)
+    res["ticked"] = p.js("""({ sent: window.__sent.filter(x => x[0] === '/api/mrs/select').map(x => x[1]), samePage: document.querySelector('#mrs-host .mr-hero') === window.__hero,
+                              sameNotes: document.querySelector('#mrs-host .mrs-thread[data-id=d1] .mr-notes') === window.__head, sameOther: document.querySelector('#mrs-host .mrs-thread[data-id=d2]') === window.__other,
+                              reads: window.__reads, lights: window.__lights, chosen: document.querySelector('#mrs-host .mrs-thread[data-id=d1]').classList.contains('chosen') })""")
+    res["untick"] = p.js("""(() => { const c = document.querySelector('#mrs-host .mrs-thread[data-id=d1]'); c.querySelector('.mrs-tick').click();
+        return { chosen: c.classList.contains('chosen'), bar: document.querySelector('#mrs-change').textContent, barOff: document.querySelector('#mrs-change').disabled }; })()""")
+    time.sleep(0.6)
+    p.js("document.querySelector('#mrs-host .mrs-thread[data-id=d1] .mrs-tick').click(); 1")
+    time.sleep(0.6)
+    # a comment nobody has looked into: the tick still moves at once, and Tatty starts looking
+    res["tickWaits"] = p.js("""(() => { const c = document.querySelector('#mrs-host .mrs-thread[data-id=d2]'); c.querySelector('.mrs-tick').click();
+        return { chosen: c.classList.contains('chosen'), bar: document.querySelector('#mrs-change').textContent }; })()""")
+    wait(p, "document.querySelector('#mrs-host .mrs-thread[data-id=d2]').classList.contains('working')")
+    res["working"] = p.js("""({ spinner: !!document.querySelector('#mrs-host .mrs-thread[data-id=d2] .mrs-help .mr-spin'), step: (document.querySelector('#mrs-host .mrs-thread[data-id=d2] .mr-step') || {}).textContent || '' })""")
+    # its recommendation arrives: an event, one light read, that card drawn again
+    p.js("""(() => { const o = window.__one; o.busy = []; o.state.replies.d2.recommendation = { action: 'act', summary: 'A clearer name.', points: ['It is called `x`.'], reasoning: '', change: { steps: ['Rename x to width.'], description: '', files: ['src/widget.txt'] }, draftReply: 'Renamed.', seen: 1 };
+            o.state.replies.d2.text = 'Renamed.'; window.__other1 = document.querySelector('#mrs-host .mrs-thread[data-id=d1] .mr-notes');
+            document.dispatchEvent(new CustomEvent('tt-event', { detail: { type: 'mrs', key: mrsView.key, tid: 'd2', done: true } })); return 1; })()""")
+    wait(p, "!document.querySelector('#mrs-host .mrs-thread[data-id=d2]').classList.contains('working')")
+    res["arrived"] = p.js("""({ rec: !!document.querySelector('#mrs-host .mrs-thread[data-id=d2] .mr-rec'), draft: document.querySelector('#mrs-host .mrs-thread[data-id=d2] .mr-draft').value,
+                               sameD1: document.querySelector('#mrs-host .mrs-thread[data-id=d1] .mr-notes') === window.__other1, bar: document.querySelector('#mrs-change').textContent, lights: window.__lights })""")
+    p.js("document.querySelector('#mrs-host .mrs-thread[data-id=d2] .mrs-tick').click(); 1")
+    time.sleep(0.6)
+    # typing in a reply is never drawn over
+    p.js("""(() => { const t = document.querySelector('#mrs-host .mrs-thread[data-id=d1] .mr-draft'); t.focus(); t.value = 'Fixed, thanks.'; t.dispatchEvent(new Event('input'));
+            window.__one.state.replies.d1.recommendation.summary = 'Changed while typing.';
+            document.dispatchEvent(new CustomEvent('tt-event', { detail: { type: 'mrs', key: mrsView.key, tid: 'd1', done: true } })); return 1; })()""")
+    time.sleep(0.8)
+    res["typing"] = p.js("""({ kept: document.querySelector('#mrs-host .mrs-thread[data-id=d1] .mr-draft').value, focused: document.activeElement === document.querySelector('#mrs-host .mrs-thread[data-id=d1] .mr-draft') })""")
+    p.js("document.activeElement.blur(); 1")
+    time.sleep(0.3)
+    res["afterTyping"] = p.js("document.querySelector('#mrs-host .mrs-thread[data-id=d1] .mr-rec').innerText.includes('Changed while typing.')")
+    # Make 1 change: the ticked comment goes to the Work with Claude session
+    p.js("document.querySelector('#mrs-change').click(); 1")
+    wait(p, "window.__sent.some(x => x[0] === '/api/chat/say')")
+    res["change"] = p.js("""({ asked: window.__sent.filter(x => x[0] === '/api/mrs/work/changes').length, said: window.__sent.filter(x => x[0] === '/api/chat/say').map(x => x[1].text),
+                              side: [...document.querySelectorAll('.mrs-side-tabs button')].map(b => b.textContent + (b.classList.contains('on') ? '*' : '')), bar: document.querySelector('#mrs-said').textContent })""")
+    # Edit…: the fields, then the confirm sheet with exactly what changes
+    p.js("document.querySelector('#mrs-edit').click(); 1")
+    wait(p, "!!document.querySelector('#mrs-edit-title')")
+    res["editForm"] = p.js("""({ title: document.querySelector('#mrs-edit-title').value, labels: document.querySelector('#mrs-edit-labels').value, reviewers: document.querySelector('#mrs-edit-reviewers').value, draft: document.querySelector('#mrs-edit-draft').checked })""")
+    p.js("document.querySelector('#mrs-edit-next').click(); 1")
+    res["editNothing"] = p.js("document.querySelector('#mrs-edit-said').textContent")
+    p.js("""(() => { const t = document.querySelector('#mrs-edit-title'); t.value = 'Add the widget, guarded'; document.querySelector('#mrs-edit-draft').checked = true;
+            document.querySelector('#mrs-edit-reviewers').value = 'sam, kim, robin'; document.querySelector('#mrs-edit-next').click(); return 1; })()""")
+    wait(p, "!!document.querySelector('.mrs-sheet .mrs-send-item')")
+    res["editSheet"] = p.js("""({ head: document.querySelector('.mrs-sheet h3').textContent, items: [...document.querySelectorAll('.mrs-send-item')].map(i => i.innerText.replace(/\\s+/g, ' ').trim()),
+                                 sent: window.__sent.filter(x => x[0] === '/api/mrs/preview').map(x => x[1].items.map(i => i.field + '=' + JSON.stringify(i.value))) })""")
+    p.js("document.querySelector('#mrs-send').click(); 1")
+    wait(p, "!document.querySelector('.mrs-sheet')")
+    res["editPosted"] = p.js("window.__sent.filter(x => x[0] === '/api/mrs/post').map(x => [x[1].confirm, x[1].items.map(i => i.kind + ':' + i.field)])")
+    # someone else's request: no ticks, no bar, no Edit…
+    p.js("""(() => { window.__one.roles = ['reviewer']; window.__one.feature = ''; window.__one.work = null; window.__one.mr.author = 'bob'; window.__one.state.replies.d2.recommendation = null;
+            document.querySelector('#mrs-host').remove(); const h = document.createElement('div'); h.id = 'mrs-host'; document.body.append(h); window.renderMrs(h, '%s', 'discussion'); return 1; })()""" % K)
+    wait(p, "!!document.querySelector('#mrs-host .mrs-thread[data-id=d1]') && !document.querySelector('#mrs-host .mrs-thread[data-id=d1] .mrs-tick')")
+    res["colleague"] = p.js("""({ ticks: document.querySelectorAll('#mrs-host .mrs-tick').length, bar: !!document.querySelector('#mrs-host #mrs-bar'), edit: !!document.querySelector('#mrs-host #mrs-edit'), feature: !!document.querySelector('#mrs-host #mrs-feature'),
+                               help: [...document.querySelectorAll('#mrs-host .mrs-help')].map(b => b.textContent) })""")
+    p.js("window.api = window.__real.api; document.querySelector('#mrs-host').remove(); location.hash = window.__real.hash || '#home'; 1")
+    # the feature's rail item and gate button
     p.js("window.__f.merge.mr = { open: 1, total: 2, failed: 1, changes: 0, merge: 'blocked' }; 1")
     res["gateButton"] = p.js("""(() => { const g = mrGateButton(window.__f); const a = g.querySelector('a'); return { text: a.textContent, href: a.getAttribute('href'), pulse: a.classList.contains('gate-pulse'),
                                   chips: [...g.querySelectorAll('.mr-gate-chip')].map(c => c.className.replace('mr-gate-chip ', '') + ':' + c.textContent) }; })()""")
-    res["gateButtonOther"] = p.js("""(() => { const f = { ...window.__f, merge: { ...window.__f.merge, state: 'merged', mr: { open: 0, total: 2, failed: 0, changes: 0, merge: 'ok' } } };
-                                  const g = mrGateButton(f); const a = g.querySelector('a'); const none = mrGateButton({ ...window.__f, merge: { ...window.__f.merge, url: '' } }) === '';
-                                  return { text: a.textContent, pulse: a.classList.contains('gate-pulse'), chips: [...g.querySelectorAll('.mr-gate-chip')].map(c => c.textContent), noRequest: none }; })()""")
     res["nav"] = p.js("""(() => { const n = featureNav(window.__f, null, false, { mr: true }); const a = [...n.querySelectorAll('.fnav-item')].find(x => x.querySelector('span').textContent === 'Merge request');
-                          return a ? { on: a.classList.contains('on'), sub: a.querySelector('.dim').textContent, ic: a.dataset.ic, badge: a.dataset.badge, href: a.getAttribute('href') } : null; })()""")
+                          return a ? { on: a.classList.contains('on'), sub: a.querySelector('.dim').textContent, href: a.getAttribute('href') } : null; })()""")
     res["navHidden"] = p.js("""(() => { const f = { ...window.__f, sections: window.__secs({ build: 'doing' }), merge: { branch: 'feature/x', state: '' } }; const n = featureNav(f, null, false, {}); return [...n.querySelectorAll('.fnav-item')].some(x => x.querySelector('span').textContent === 'Merge request'); })()""")
-    p.js("window.api = window.__real.api; document.querySelector('#mr-host').remove(); localStorage.removeItem('tt-mr-overview'); 1")
+    res["errors"] = p.js("window.__errs")
+    bad = []
+    if res["redirect"]["hash"] != "#mrs/" + K or res["redirect"]["asked"] != ["/api/mr/key?name=Demo"]:
+        bad.append("the feature's route asks for the key and goes to the one page")
+    if "supported" not in res["noKey"]["text"] or not res["noKey"]["link"] or res["noKey"]["hash"] != "#home":
+        bad.append("with no key the feature says why, links the request on its host and stays put")
+    pg = res["page"]
+    if not any("Demo" in b and "#feature/Demo" in b for b in pg["back"]) or not pg["edit"] or not pg["work"]:
+        bad.append("an own request has the way back to its feature, Edit… and Work on it")
+    if pg["ticks"] != 2 or pg["bar"] != "Make changes" or not pg["barOff"] or not pg["rec"] or "Recommend action" not in pg["help"]:
+        bad.append("an own request's open comments have the Make this change tick, the bar, and Recommend action")
+    t = res["tickNow"]
+    if not t["chosen"] or t["bar"] != "Make 1 change" or t["barOff"] or not t["lit"] or t["draft"] != "Good catch: I will guard it." or t["sentYet"] != 0 or t["ms"] > 50:
+        bad.append("a tick answers in the same moment (look, bar, draft) before the server is told")
+    t = res["ticked"]
+    if t["sent"] != [{"key": K, "tid": "d1", "on": True}] or not (t["samePage"] and t["sameNotes"] and t["sameOther"]) or t["reads"] or t["lights"] or not t["chosen"]:
+        bad.append("the server is told behind the tick, and nothing else on the page is drawn again or read")
+    if res["untick"] != {"chosen": False, "bar": "Make changes", "barOff": True}:
+        bad.append("untick")
+    if not res["tickWaits"]["chosen"] or res["tickWaits"]["bar"] != "Make 2 changes" or not res["working"]["spinner"]:
+        bad.append("ticking a comment nobody looked into starts Tatty looking")
+    a = res["arrived"]
+    if not a["rec"] or a["draft"] != "Renamed." or not a["sameD1"] or a["lights"] < 1:
+        bad.append("a recommendation arriving is one light read and that card")
+    if res["typing"] != {"kept": "Fixed, thanks.", "focused": True} or not res["afterTyping"]:
+        bad.append("what is being typed is never drawn over, and the card catches up after")
+    c = res["change"]
+    if c["asked"] != 1 or c["said"] != ["Make the changes for the 1 review comment I ticked."] or "Work with Claude*" not in c["side"]:
+        bad.append("Make N changes sends the ticked comments to the Work with Claude session")
+    if res["editForm"] != {"title": "Add the widget", "labels": "bug", "reviewers": "sam, kim", "draft": False} or res["editNothing"] != "Nothing is changed.":
+        bad.append("Edit… starts from the request as it is, and sends nothing unchanged")
+    es = res["editSheet"]
+    if es["sent"] != [['title="Add the widget, guarded"', "draft=true", 'reviewers=["sam","kim","robin"]']] or len(es["items"]) != 3:
+        bad.append("Edit… shows exactly the changed fields on the confirm sheet")
+    if res["editPosted"] != [["dig-edit", ["edit:title", "edit:draft", "edit:reviewers"]]]:
+        bad.append("the edit is posted with the sheet's hash")
+    co = res["colleague"]
+    if co["ticks"] or co["bar"] or co["edit"] or co["feature"] or co["help"] != ["Look again", "Help me reply"]:
+        bad.append("a colleague's request has no ticks, bar, Edit… or feature link, and offers Help me reply")
+    if not res["nav"] or "#feature/" not in (res["nav"]["href"] or "") or res["navHidden"]:
+        bad.append("the feature's rail item")
+    if res["errors"]:
+        bad.append("errors on the page: " + "; ".join(res["errors"][:3]))
+    res["problems"] = bad
     return res
 
 

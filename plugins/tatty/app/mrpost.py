@@ -11,17 +11,21 @@ The actions, one shape whatever the host:
     {"type": "note", "cid", "body"}                                                   a new general comment
     {"type": "reply", "tid", "body"}                                                  a reply on a thread
     {"type": "resolve", "tid", "on": true|false}                                      resolve or reopen a thread
+    {"type": "edit", "field", "value", "was"}                                         change the request itself (its author
+        only): title, description, draft (true|false), labels, assignees, reviewers (lists of names, the whole new list)
 
 New comments are sent together as one review (GitLab: draft notes then one bulk publish; GitHub: one review with
-the comments in it), so the author gets one notification, not one per comment. Nothing here approves or merges.
+the comments in it), so the author gets one notification, not one per comment. Nothing here approves, closes or merges.
 """
 import hashlib
 import json
+import re
 import urllib.parse
 
 from mrhost import HostError, must
 
-TYPES = ("comment", "note", "reply", "resolve")
+TYPES = ("comment", "note", "reply", "resolve", "edit")
+DRAFT_MARK = re.compile(r"^\s*(?:draft:|\[draft\]|\(draft\)|wip:|\[wip\])\s*", re.I)
 MAX_BODY = 20000
 
 
@@ -59,10 +63,49 @@ def where(a):
 
 # ---------------------------------------------------------------- GitLab
 
-def gitlab_send(run, project, iid, actions, refs):
-    """Send the actions to a GitLab merge request. [(action, ok, what happened)]."""
+def gitlab_ids(run, names):
+    """GitLab's user ids for user names (an edit of assignees or reviewers is by id). Raises HostError for one not found."""
+    out = []
+    for n in names:
+        got = json.loads(must(run(["api", f"users?username={urllib.parse.quote(n, safe='')}"]), f"who {n} is") or "[]")
+        uid = next((u.get("id") for u in got if isinstance(u, dict) and u.get("id")), None) if isinstance(got, list) else None
+        if not uid:
+            raise HostError(f"GitLab has no user called {n}")
+        out.append(int(uid))
+    return out
+
+
+def gitlab_edit(run, base, edits, current):
+    """One PUT of the request's fields for every edit. GitLab marks a draft by its title, so a title or a draft edit
+    sends the whole title with the mark put on or taken off. Raises HostError."""
+    by = {a["field"]: a["value"] for a in edits}
+    body = {}
+    if "title" in by or "draft" in by:
+        title = DRAFT_MARK.sub("", str(by.get("title", current.get("title", ""))))
+        draft = by["draft"] if "draft" in by else bool(current.get("draft"))
+        body["title"] = ("Draft: " if draft else "") + title
+    if "description" in by:
+        body["description"] = by["description"]
+    if "labels" in by:
+        body["labels"] = ",".join(by["labels"])
+    if "assignees" in by:
+        body["assignee_ids"] = gitlab_ids(run, by["assignees"])
+    if "reviewers" in by:
+        body["reviewer_ids"] = gitlab_ids(run, by["reviewers"])
+    must(run(["api", "--method", "PUT", base, "-H", "Content-Type: application/json", "--input", "-"], json.dumps(body)), "the change to the request")
+
+
+def gitlab_send(run, project, iid, actions, refs, current=None):
+    """Send the actions to a GitLab merge request (current: the request as read just now, for an edit). [(action, ok, what happened)]."""
     base = f"projects/{urllib.parse.quote(project, safe='')}/merge_requests/{iid}"
     done = []
+    edits = [a for a in actions if a["type"] == "edit"]
+    if edits:
+        try:
+            gitlab_edit(run, base, edits, current or {})
+            done += [(a, True, "") for a in edits]
+        except (HostError, ValueError) as e:
+            done += [(a, False, str(e)) for a in edits]
     news = [a for a in actions if a["type"] in ("comment", "note")]
     drafted = []
     for a in news:
@@ -109,11 +152,49 @@ REPLY_GQL = ("mutation($thread:ID!,$body:String!){addPullRequestReviewThreadRepl
 RESOLVE_GQL = "mutation($thread:ID!){%s(input:{threadId:$thread}){thread{id isResolved}}}"
 
 
-def github_send(run, owner, name, number, actions, sha, review_threads):
+def github_edit(run, repo, number, edits):
+    """`gh pr edit` for the fields, `gh pr ready` for the draft mark. [(action, ok, what happened)]."""
+    done, args, stdin, fields = [], ["pr", "edit", str(number), "-R", repo], None, []
+    for a in edits:
+        f, v, was = a["field"], a["value"], a["was"]
+        if f == "title":
+            args += ["--title", v]
+        elif f == "description":
+            args += ["--body-file", "-"]
+            stdin = v
+        elif f in ("labels", "assignees", "reviewers"):
+            flag = {"labels": "label", "assignees": "assignee", "reviewers": "reviewer"}[f]
+            for x in v:
+                if x not in was:
+                    args += [f"--add-{flag}", x]
+            for x in was:
+                if x not in v:
+                    args += [f"--remove-{flag}", x]
+        if f != "draft":
+            fields.append(a)
+    if fields:
+        try:
+            must(run(args, stdin), "the change to the pull request")
+            done += [(a, True, "") for a in fields]
+        except HostError as e:
+            done += [(a, False, str(e)) for a in fields]
+    for a in edits:
+        if a["field"] == "draft":
+            try:
+                must(run(["pr", "ready", str(number), "-R", repo] + ([] if not a["value"] else ["--undo"]), None),
+                     "marking it a draft" if a["value"] else "marking it ready")
+                done.append((a, True, ""))
+            except HostError as e:
+                done.append((a, False, str(e)))
+    return done
+
+
+def github_send(run, owner, name, number, actions, sha, review_threads, current=None):
     """Send the actions to a GitHub pull request. review_threads: the ids of the threads that are review threads
     (a reply to any other is a new comment on the conversation). [(action, ok, what happened)]."""
     repo = f"{owner}/{name}"
-    done = []
+    edits = [a for a in actions if a["type"] == "edit"]
+    done = github_edit(run, repo, number, edits) if edits else []
     news = [a for a in actions if a["type"] in ("comment", "note")]
     if news:
         comments = [{"path": a["path"], "line": int(a["line"] if a.get("side") != "old" else a["oldLine"]),

@@ -1,7 +1,7 @@
-/* The Merge request page (mr.js): a hero with status pills, an Overview panel, tabs, comment threads and a diff.
-   Colour comes only from the app's variables, so every theme and the dark mode work. The motion is on whatever
-   the system says (this machine reports reduced motion with its animations off); the shop's Motion switch turns it
-   off with `.still`. */
+/* The parts of the merge request page (mrs.js) that mr.js draws: the hero with its status pills, the Overview, comment threads,
+   recommendations and the diff. Colour comes only from the app's variables, so every theme and the dark mode work. */
+/* (.mr-page is the feature's page when no request can be shown: see mrPage in mr.js.) */
+
 .mr-page { --mr-radius: 12px; --mr-ring: color-mix(in srgb, var(--accent) 55%, transparent); padding: 16px 22px 80px; display: flex; flex-direction: column; gap: 12px; max-width: none; }
 .mr-page h2 { margin: 0; font-size: 21px; letter-spacing: -.01em; line-height: 1.25; }
 .mr-page .add { color: var(--ok); }
@@ -225,23 +225,8 @@ button.busy { cursor: progress; }
 @keyframes mr-pop-ok { 0% { transform: scale(.6); } 60% { transform: scale(1.14); } 100% { transform: scale(1); } }
 @keyframes mr-bump { 0% { transform: scale(1); } 35% { transform: scale(1.025); } 100% { transform: scale(1); } }
 @keyframes mr-cheer-in { 0% { opacity: 0; transform: scale(.94); } 60% { transform: scale(1.02); } 100% { opacity: 1; transform: none; } }
-.mr-page:not(.still):not(.settled) .mr-hero, .mr-page:not(.still):not(.settled) .mr-over, .mr-page:not(.still) .mr-grid > *, .mr-page:not(.still) .mr-skel { animation: mr-in .4s ease-out both; }
-.mr-page:not(.still) .mr-thread.enter { animation: mr-in .38s ease-out both; animation-delay: calc(var(--i, 0) * 45ms); }
-.mr-page:not(.still) .mr-sig.bad::before { animation: mr-ring 1.7s ease-out 4; }
-.mr-page:not(.still) .mr-sig.warn::before { animation: mr-ring 2s ease-out 4; }
-.mr-page:not(.still) .mr-sig.run .mr-sig-ic { animation: mr-glow 1.4s ease-in-out infinite; }
-.mr-page:not(.still) .mr-sig.ok .mr-sig-ic { animation: mr-pop-ok .5s cubic-bezier(.3, 1.5, .5, 1) both; }
-.mr-page:not(.still) .mr-person.bad::before { animation: mr-ring 1.7s ease-out 4; }
-.mr-page:not(.still) .mr-person.ok .mr-badge { animation: mr-pop-ok .5s cubic-bezier(.3, 1.5, .5, 1) both; }
-.mr-page:not(.still) .mr-dot { animation: mr-glow 1.2s ease-in-out 6; }
-.mr-page:not(.still) .mr-thread.ready::before { animation: mr-glow 1.8s ease-in-out 4; }
-.mr-page:not(.still) .mr-thread.working::after, .mr-page:not(.still) .mr-sig.run::after { content: ""; position: absolute; left: 0; top: 0; height: 3px; width: 30%; background: linear-gradient(90deg, transparent, var(--accent), transparent); animation: mr-sweep 1.1s ease-in-out infinite; }
-.mr-page:not(.still) .mr-skel span { animation: mr-shimmer 1.3s linear infinite; }
-.mr-page:not(.still) .mr-bar.bump { animation: mr-bump .45s ease-out; }
-.mr-page:not(.still) .mr-bar.lit #mr-change::after { animation: mr-ring 2s ease-out 4; }
-.mr-page:not(.still) .mr-cheer { animation: mr-cheer-in .55s cubic-bezier(.3, 1.4, .5, 1) both; }
-.mr-page:not(.still) .mr-action { animation: mr-pop-ok .45s cubic-bezier(.3, 1.5, .5, 1) both; }
-.mr-page.still *, .mr-page.still *::before, .mr-page.still *::after { animation: none !important; transition: none !important; }
+/* (The motion that was here was the old feature page's own, scoped to .mr-page: infinite pulses and sweeps that kept the
+   page restyling while it was open. That page is gone; the one page, .mrs-page, moves only where something is happening.) */
 .mr-sig.run { position: relative; overflow: hidden; }
 .mr-thread.working { position: relative; }
 
