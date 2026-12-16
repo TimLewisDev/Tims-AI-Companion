@@ -100,6 +100,3 @@ dialog::backdrop { background: rgba(4, 6, 12, .45); }
 /* progress: the Overview's meter, at the bars' size */
 .bar { background: var(--glass-soft); border-color: var(--glass-line); }
 .bar span { background: linear-gradient(90deg, var(--accent), color-mix(in srgb, var(--accent) 45%, #36d6c3)); opacity: .5; }
-/* a breakdown's work units, as glass cards */
-details.wu, details.bd-tail { background: var(--glass-fill), var(--glass-tint); border-color: var(--glass-line); border-radius: 14px;
-  box-shadow: inset 0 1px 0 var(--glass-hi), 0 14px 34px -26px rgba(0, 0, 0, .55); }

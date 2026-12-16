@@ -74,11 +74,16 @@ import diagram as dg  # noqa: E402  reading C# into generated diagrams
 import worktreepool  # noqa: E402  ready worktrees to claim, so a feature starts on a branch switch
 import unityopen  # noqa: E402  open a worktree's Unity project in an Editor of its own
 import sections  # noqa: E402  which section each part of a feature is in, and the skills each one runs
+import docmodels  # noqa: E402  a feature's documents read into the models the document viewers draw
 WEB = HERE / "web"
 STATIC = {"index.html": "text/html", "app.js": "text/javascript", "modes.js": "text/javascript",
           "models.js": "text/javascript", "hub.js": "text/javascript", "hub.css": "text/css",
                     "compact-chat.css": "text/css",
                     "features.js": "text/javascript", "views.js": "text/javascript", "usage.js": "text/javascript",
+          "dv-kit.js": "text/javascript", "dv-page.js": "text/javascript", "dv-plan.js": "text/javascript",
+          "dv-breakdown.js": "text/javascript", "dv-status.js": "text/javascript", "dv-lite.js": "text/javascript",
+          "dv-decisions.js": "text/javascript", "dv-explore.js": "text/javascript", "dv-review.js": "text/javascript",
+          "dv-debug.js": "text/javascript", "dv.css": "text/css",
           "settings.js": "text/javascript", "jira.js": "text/javascript",
           "stories.js": "text/javascript", "stories.css": "text/css",
           "taskboard.js": "text/javascript", "taskboard.css": "text/css",
@@ -2684,6 +2689,12 @@ def docs_of(folder):
     # a plan under its own name comes before one under the older name, as the toolbox picks them
     return sorted(out, key=lambda d: (rank.get(d["doc"], len(DOC_ORDER)) if d["prefix"] else len(DOC_ORDER) + 1,
                                       d["prefix"], d["file"].endswith(f" - {OLD_PLAN_KIND}.md"), d["file"]))
+
+
+def doc_models(folder):
+    """The feature's documents read into the models its document viewers draw (see docmodels/__init__.py),
+    kept while no document changes."""
+    return docmodels.feature_models(folder.name, docs_of(folder), notes_of(folder), lambda f: str(lp(folder / f)))
 
 
 def notes_of(folder):
@@ -16761,6 +16772,11 @@ class Handler(BaseHTTPRequestHandler):
                                                for k, v in item_index(st, folder).items()}})
             hit = item_of(st, folder, q.get("id", [""])[0])
             return self.send(200, hit) if hit else self.send(404, {"error": "no such item in this feature"})
+        if path == "/api/doc/models":  # every document of the feature as its viewer's model (docmodels)
+            folder = feature_dir(q.get("name", [""])[0])
+            if not folder:
+                return self.send(404, {"error": "no such feature"})
+            return self.send(200, doc_models(folder))
         if path in ("/api/feature", "/api/doc"):
             folder = feature_dir(q.get("name", [""])[0])
             if not folder:

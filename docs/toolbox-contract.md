@@ -295,19 +295,23 @@ open. A row without them still celebrates; it just opens no page.
 
 ### Documents: View and Edit
 
-A document opens in **View**, which lays it out by its kind (the part of the file
-name after ` - `): `Challenges` as cards, `Task Breakdown` as a list of
-collapsible tickets grouped by work unit, every other kind as plain markdown.
-The Task Breakdown's tickets show their status from the same feature's Task
-Status (its Task Board and Work Unit Board, which Tatty already reads); with no
-Task Status they show none.
-Tatty identifies the kind by file name only, and adds nothing to the toolbox's
-templates for it. A view reads what the template writes (for Challenges,
-`tt-adversarial-plan`'s `templates/challenges.md` and `briefs/challenge.md`:
-`### CH<n> — title` blocks with `Severity`, `Target`, `Outcome` and `Resolution`
-bullets; for the Task Breakdown, `tt-task-breakdown`'s templates: `## WU<n> — name`
-units, `### T<nn> — title` cards and the Task Map table) and falls back to plain
-markdown when it can't.
+A document opens in **View**, which lays it out by its kind for a person to
+read. Every kind the workflow writes has a viewer: the Ticket, the Familiarisation
+and its Focus Log, the Tech Plan, Tech Proposals, Challenges, Future Iterations,
+the Lite Brief, Task Breakdown and Task Status, the Debug Log and Debug Report,
+the Review Suggestions and the question lists under `.tt/<Prefix> - Questions/`.
+The server reads each document into a model (`plugins/tatty/app/docmodels/`, one
+`k_<kind>.py` a kind, all of a feature's at once from `GET /api/doc/models`), and
+the page draws it at the depth the reader picks: Gist, Read or Everything.
+Tatty identifies the kind by file name only (a working note by its path under
+`.tt/`), and adds nothing to the toolbox's templates for it. A model reads what
+the toolbox's templates and scripts write: the headings and their IDs
+(`## WU<n> — `, `### T<nn> — `, `### CH<n> — `, `### §<n>`, `## P<n> — `,
+`- **R1:** `), the `- **Field:** value` bullets and the tables they name, the
+`Status:` and `Revision:` header lines. A change to one of those shapes is a
+change to this contract. It reads older documents too: a plan under its old name
+is the Tech Plan, and an older plan's short summary lends its paragraph to the
+plan's In short. A document a model can't read is shown as plain markdown.
 
 In **Edit** a person changes the document's markdown and saves it
 (`POST /api/doc/save`). This is the only place Tatty writes a toolbox document:

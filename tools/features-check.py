@@ -7,8 +7,8 @@ the production mode's Jira board (from a sample board) and task boards
 (check_tasks), and the design mode's User Stories board (check_stories). Uses
 page-check.py's DevTools client. Standard library only.
 
-usage: features-check.py <browser exe> <page url> [feature | --stories | --tasks | --export | --whiteboard | --notepad | --diagram | --tabs | --actions | --sections | --split | --chats | --settings | --archive | --stages | --review | --commit | --mr | --pool | --suggestions | --decide | --loading | --launcher | --modes | --debug | --diff | --documents | --brainstorm | --jira | --validate | --intake | --qa | --mrs]
-       features-check.py attach <devtools port> [feature | --stories | --tasks | --export | --whiteboard | --notepad | --diagram | --tabs | --actions | --sections | --split | --chats | --settings | --archive | --stages | --review | --commit | --mr | --pool | --suggestions | --decide | --loading | --launcher | --modes | --debug | --diff | --documents | --brainstorm | --jira | --validate | --intake | --qa | --mrs]
+usage: features-check.py <browser exe> <page url> [feature | --stories | --tasks | --export | --whiteboard | --notepad | --diagram | --tabs | --actions | --sections | --split | --chats | --settings | --archive | --stages | --review | --commit | --mr | --pool | --suggestions | --decide | --loading | --launcher | --modes | --debug | --diff | --documents | --brainstorm | --jira | --validate | --intake | --qa | --mrs | --viewers]
+       features-check.py attach <devtools port> [feature | --stories | --tasks | --export | --whiteboard | --notepad | --diagram | --tabs | --actions | --sections | --split | --chats | --settings | --archive | --stages | --review | --commit | --mr | --pool | --suggestions | --decide | --loading | --launcher | --modes | --debug | --diff | --documents | --brainstorm | --jira | --validate | --intake | --qa | --mrs | --viewers]
 --settings only the Settings page's connections, session and step models, and a model picker; it
 changes a step's model and puts it back, so run it on a server with a throwaway TT_CONFIG_DIR;
 --tabs only the workflow tabs on the Features page, from sample sessions (nothing is started);
@@ -35,6 +35,10 @@ sending what the card shows and going to the new feature's page, and a bug's hin
 (the page's api() stood in for: nothing is made);
 --decide      only the Decide page and its overview line (the page's api() stood in for: nothing is written);
 --debug       only Settings' Debug section (coins in and out, unlocks locked again) and the shop's line saying whose wallet it is (the page's api() stood in: nothing is written);
+--viewers     only the document viewers: every document of the fixture features (Demo, Draft, Lite, Bugfix and Views, copied in
+from tools/fixtures/viewers) at Gist, Read and Everything with no page error, landing on items through /at/ links, the depth kept
+per kind, the documents strip, the hover card, the Trace drawer and the right-click menu on an ID, a missing ID, and the plain
+markdown when there is no viewer, no model or a viewer that fails (the page's api() and a viewer stood in for: nothing is written);
 --modes       only the top bar's modes while in the shop: choosing one leaves it for that mode's home page (modes set on the page);
 --launcher    only the Hub as a launcher that stays: Open on a card, a second project, a window closed elsewhere, the form left
 alone (the page's api() stood in for: nothing is opened);
@@ -94,9 +98,11 @@ def open_doc(p, feature, kind):
     """Open the feature's document of this kind (View mode); False if it has none."""
     p.js("sessionStorage.removeItem('tt-doc-mode'); 1")
     p.js(f"location.hash = '#feature/' + encodeURIComponent({json.dumps(feature)}); 1")
-    # this feature's rail, not the one still on screen from the last feature
-    wait(p, f"(document.querySelector('#page-feature .fnav h3') || {{}}).textContent === {json.dumps(feature)}")
-    found = p.js(f"""(() => {{ const a = [...document.querySelectorAll('.fnav > .fnav-item')].find(a => a.querySelector('span').textContent === {json.dumps(kind)});
+    # this feature's rail, not the one still on screen from the last feature, with its documents (on a first visit
+    # they come after the rest of the rail)
+    wait(p, f"""(document.querySelector('#page-feature .fnav h3') || {{}}).textContent === {json.dumps(feature)}
+                && !!document.querySelector('#page-feature .fnav > .fnav-item[href*="/doc/"]')""")
+    found = p.js(f"""(() => {{ const a = [...document.querySelectorAll('#page-feature .fnav > .fnav-item')].find(a => (a.querySelector('span') || {{}}).textContent === {json.dumps(kind)});
                                if (!a) return false; a.click(); return true; }})()""")
     if found:
         wait(p, f"(document.querySelector('.doc-head h2') || {{}}).textContent === {json.dumps(kind)}")
@@ -139,44 +145,48 @@ def leave_hub(p):
         p.js("location.hash = '#home'; 1")
 
 
-def check_modes(p, feature):
-    """A Challenges document in View (cards) and Edit (the markdown), and a document
-    of another kind in View (the plain markdown). Edits nothing on disk."""
+def check_doc_modes(p, feature="Draft"):
+    """A Challenges document in View (its viewer, with the depth switch in the head) and Edit (the markdown, the
+    viewer's switches gone), back to View, and a document of another kind in View (its own viewer). Edits nothing
+    on disk."""
     res = {}
+    F = "#page-feature .fmain"
     if not open_doc(p, feature, "Challenges"):
         return {"challenges": "no Challenges document in " + feature}
-    res["toggle"] = p.js("""({ buttons: [...document.querySelectorAll('.doc-head .mode-toggle button')].map(b => b.textContent + (b.classList.contains('on') ? '*' : '')),
-                              aboveBody: document.querySelector('.doc-head').nextElementSibling.className })""")
-    res["view"] = p.js("""({ cards: [...document.querySelectorAll('.fmain .chcard')].map(c => [c.querySelector('.ch-num, h3').textContent,
-                                      [...c.querySelectorAll('.ch-top .chip')].map(x => x.textContent).join('/'),
-                                      c.className.replace('card chcard', '').trim()]),
-                             headings: document.querySelectorAll('.fmain .md h3').length,
-                             stages: [...document.querySelectorAll('.fmain .ch-stage')].map(h => h.textContent),
-                             summary: (document.querySelector('.ch-summary') || {}).innerText || '',
-                             wikilinks: document.querySelectorAll('.fmain .chcard a.doclink:not(.idlink)').length })""")
-    # a filter hides the other cards and the stages left empty
-    p.js("[...document.querySelectorAll('.ch-filter')].find(b => b.dataset.value === 'blocking').click(); 1")
-    res["filtered"] = p.js("""({ shown: document.querySelectorAll('.chcard:not(.hidden)').length,
-                                sections: document.querySelectorAll('.ch-section:not(.hidden)').length })""")
-    p.js("document.querySelector('.ch-filter.on').click(); 1")
-    # a [[doc#CH3]] link finds its card by the heading text
-    res["target"] = p.js("""(() => { const m = document.querySelector('.fmain'); const f = findTarget(m, 'CH3');
-                                     return f ? f.textContent : null; })()""")
-    p.js("[...document.querySelectorAll('.mode-toggle button')].find(b => b.textContent === 'Edit').click(); 1")
-    res["edit"] = p.js("""({ textarea: (document.querySelector('.doc-body textarea') || {}).value?.slice(0, 40),
-                            cards: document.querySelectorAll('.chcard').length,
-                            saveDisabled: (document.querySelector('.ed-bar button') || {}).disabled,
-                            remembered: sessionStorage.getItem('tt-doc-mode') })""")
-    p.js("""(() => { const t = document.querySelector('.doc-body textarea'); t.value += '\\nTyped in the check\\n'; t.dispatchEvent(new Event('input')); })()""")
-    res["dirty"] = p.js("""({ saveDisabled: document.querySelector('.ed-bar button').disabled, note: document.querySelector('.ed-bar .small').textContent })""")
-    p.js("[...document.querySelectorAll('.ed-bar button')].find(b => b.textContent === 'Revert').click(); 1")
-    res["reverted"] = p.js("document.querySelector('.ed-bar button').disabled")
-    # a document of another kind has no viewer: its plain markdown, in either mode
-    p.js("sessionStorage.setItem('tt-doc-mode', 'view'); 1")
+    wait(p, "!!document.querySelector('%s .doc-body > .dv')" % F)
+    shown = "[...document.querySelectorAll('%s .doc-head :is(.dv-depth, .dv-reading, .dv-family)')].filter(n => !n.hidden).length" % F
+    res["toggle"] = p.js("""({ buttons: [...document.querySelectorAll('%(F)s .doc-head .mode-toggle button')].map(b => b.textContent + (b.classList.contains('on') ? '*' : '')),
+                              depth: [...document.querySelectorAll('%(F)s .doc-head [data-depth]')].map(b => b.textContent + (b.classList.contains('on') ? '*' : '')),
+                              aboveBody: document.querySelector('%(F)s .doc-head').nextElementSibling.className })""" % {"F": F})
+    res["view"] = p.js("""({ viewer: document.querySelector('%(F)s .doc-body > .dv').className,
+                             parts: [...document.querySelectorAll('%(F)s .doc-body [data-id]')].map(n => n.dataset.id),
+                             markdown: !!document.querySelector('%(F)s .doc-body > .md'),
+                             idlinks: document.querySelectorAll('%(F)s .doc-body a.idlink').length, shown: %(shown)s })""" % {"F": F, "shown": shown})
+    # a link to CH1, folded away in its closed stage, opens the stage and lands on it
+    p.js("goToTarget(document.querySelector('%s'), 'CH1'); 1" % F)
+    wait(p, "!!document.querySelector('%s .target-flash')" % F)
+    res["target"] = p.js("(document.querySelector('%s .target-flash') || { dataset: {} }).dataset.id || null" % F)
+    p.js("[...document.querySelectorAll('%s .mode-toggle button')].find(b => b.textContent === 'Edit').click(); 1" % F)
+    res["edit"] = p.js("""({ textarea: (document.querySelector('%(F)s .doc-body textarea') || {}).value?.slice(0, 40),
+                            viewer: !!document.querySelector('%(F)s .doc-body .dv'), shown: %(shown)s,
+                            headClass: document.querySelector('%(F)s .doc-head').className,
+                            saveDisabled: (document.querySelector('%(F)s .ed-bar button') || {}).disabled,
+                            remembered: sessionStorage.getItem('tt-doc-mode') })""" % {"F": F, "shown": shown})
+    p.js("""(() => { const t = document.querySelector('#page-feature .doc-body textarea'); t.value += '\\nTyped in the check\\n'; t.dispatchEvent(new Event('input')); })()""")
+    res["dirty"] = p.js("""({ saveDisabled: document.querySelector('#page-feature .ed-bar button').disabled, note: document.querySelector('#page-feature .ed-bar .small').textContent })""")
+    p.js("[...document.querySelectorAll('#page-feature .ed-bar button')].find(b => b.textContent === 'Revert').click(); 1")
+    res["reverted"] = p.js("document.querySelector('#page-feature .ed-bar button').disabled")
+    p.js("[...document.querySelectorAll('%s .mode-toggle button')].find(b => b.textContent === 'View').click(); 1" % F)
+    wait(p, "!!document.querySelector('%s .doc-body > .dv')" % F)
+    res["viewAgain"] = p.js("""({ viewer: !!document.querySelector('%(F)s .doc-body > .dv'), shown: %(shown)s,
+                                 headClass: document.querySelector('%(F)s .doc-head').className, remembered: sessionStorage.getItem('tt-doc-mode') })""" % {"F": F, "shown": shown})
+    # a document of another kind: its own viewer
     other = next((k for k in ("Tech Plan", "Task Status") if open_doc(p, feature, k)), None)
-    res["other"] = other and p.js("""({ kind: document.querySelector('.doc-head h2').textContent, md: !!document.querySelector('.doc-body > .md'),
-                                       cards: document.querySelectorAll('.chcard').length })""")
-    # the legacy hand-written shape and a document that isn't Challenges at all
+    wait(p, "!!document.querySelector('%s .doc-body > :is(.dv, .md)')" % F)
+    res["other"] = other and p.js("""({ kind: document.querySelector('%(F)s .doc-head h2').textContent,
+                                       viewer: (document.querySelector('%(F)s .doc-body > .dv') || {}).className || '',
+                                       markdown: !!document.querySelector('%(F)s .doc-body > .md') })""" % {"F": F})
+    # the legacy hand-written shape and a document that isn't Challenges at all (views.js, for the hover cards)
     res["parse"] = p.js("""(() => { const a = parseChallenges('# T\\n\\n## Requirements\\n- **CH1** What if? Resolved: R1 says so.\\n- **CH2** Next?\\n');
                                    const b = parseChallenges('# Nothing\\n\\nJust prose.\\n');
                                    const c = parseChallenges('---\\ntags: x\\n---\\n\\r\\n# T\\r\\n\\r\\n## S — challenged 2026-01-02 @ `abc`\\r\\n\\r\\n### CH7 — Seven\\r\\n- **Severity:** minor · **Target:** R1\\r\\n- **Outcome:** Open\\r\\n');
@@ -186,84 +196,95 @@ def check_modes(p, feature):
     return res
 
 
-def check_breakdown(p, feature):
-    """A Task Breakdown as a ticket list: units and tickets that fold, status from the
-    Task Status, a filter, Expand/Collapse all, and a link that opens a folded ticket."""
+def check_breakdown(p, feature="Demo"):
+    """A Task Breakdown in its viewer: the route of work units with a pill per task and the status from the Task
+    Status, a task's card opened from its pill, the Table layout (a row per task, the search) and back, and a link
+    to a task landing on it in either layout. Edits nothing on disk; the layout is put back."""
+    F = "#page-feature .fmain"
+    p.js("localStorage.removeItem('tt-dv-layout:Task Breakdown'); localStorage.removeItem('tt-dv-depth:Task Breakdown'); 1")
     if not open_doc(p, feature, "Task Breakdown"):
         return {"breakdown": "no Task Breakdown document in " + feature}
     res = {}
-    wait(p, "document.querySelectorAll('.bdview .tk .tk-status .chip').length > 0")
-    res["view"] = p.js("""({ units: document.querySelectorAll('.bdview details.wu').length,
-                             unitsOpen: document.querySelectorAll('.bdview details.wu[open]').length,
-                             tickets: [...document.querySelectorAll('.bdview details.tk')].map(d => d.querySelector('.ch-num').textContent + ' ' + d.querySelector('.tk-title span:last-child').textContent
-                                        + ' | ' + [...d.querySelectorAll(':scope > summary > .chip')].map(c => c.textContent).join('/')),
-                             open: document.querySelectorAll('.bdview details.tk[open]').length,
-                             progress: [...document.querySelectorAll('.wu-progress .bar')].map(b => b.title),
-                             unitStatus: [...document.querySelectorAll('.wu-status .chip')].map(c => c.textContent),
-                             summary: (document.querySelector('.bd-toolbar .ch-summary') || {}).innerText || '',
-                             plain: (document.querySelector('.bdview details.tk .tk-plain') || {}).textContent || '',
-                             tail: document.querySelectorAll('.bdview details.bd-tail').length })""")
-    p.js("document.querySelector('.bdview details.tk > summary').click(); 1")
-    res["expanded"] = p.js("""(() => { const d = document.querySelector('.bdview details.tk'); return { open: d.open,
-                               facts: [...d.querySelectorAll('.ch-facts dt')].map(x => x.textContent + '=' + x.nextElementSibling.textContent),
-                               card: [...d.querySelectorAll('.tk-card strong')].map(x => x.textContent), checkbox: (document.querySelector('.wu-card') || {}).textContent.includes('☐') }; })()""")
-    p.js("[...document.querySelectorAll('.bd-toolbar button')].find(b => b.textContent === 'Collapse all').click(); 1")
-    res["collapsed"] = p.js("document.querySelectorAll('.bdview details[open]').length")
-    p.js("[...document.querySelectorAll('.bd-toolbar button')].find(b => b.textContent === 'Expand all').click(); 1")
-    res["expandedAll"] = p.js("document.querySelectorAll('.bdview details:not([open])').length")
-    p.js("[...document.querySelectorAll('.ch-filter')].find(b => b.dataset.value === 'Done').click(); 1")
-    res["filtered"] = p.js("""({ shown: [...document.querySelectorAll('.bdview details.tk:not(.hidden) .ch-num')].map(x => x.textContent),
-                                 units: document.querySelectorAll('.bdview details.wu:not(.hidden)').length })""")
-    p.js("document.querySelector('.ch-filter.on').click(); 1")
-    # a [[Doc#T03]] link: the ticket is folded; following it opens it (and its unit)
-    p.js("[...document.querySelectorAll('.bd-toolbar button')].find(b => b.textContent === 'Collapse all').click(); 1")
-    res["target"] = p.js("""(() => { const m = document.querySelector('.fmain'); goToTarget(m, 'T03');
-                                     const d = document.querySelector('.bdview details.tk:nth-of-type(1)');
-                                     const t = [...document.querySelectorAll('.bdview details.tk')].find(x => x.querySelector('.ch-num').textContent === 'T03');
-                                     return { ticket: t.open, unit: t.closest('details.wu').open }; })()""")
-    # parseBreakdown / parseStatus on odd inputs (the samples are passed in as JSON strings)
-    samples = {
-        "fence": "# X: Task Breakdown\n\n## WU1 — One\n\n```checks\n## not a heading\n```\n\n### T01 — First\n\n**In plain English:** Does a thing.\n\n## Coverage\nAll of it.\n",
-        "none": "# X: Task Breakdown\n\nJust prose.\n",
-        "crlf": "---\ntags: x\n---\r\n# X\r\n\r\n## Task Map\r\n| ID | Task | Executor | Depends on | Work unit | Plan step | Traces to |\r\n"
-                "|---|---|---|---|---|---|---|\r\n| T01 | Mapped | Agent | — | WU1 | §1 | R1 |\r\n\r\n## WU1 — One\r\n",
-        "status": "# Status\n- State: x\n\n# Task Board\n| ID | Task | Status | Notes |\n|---|---|---|---|\n| T01 | a | Done | ok |\n",
-    }
-    res["parse"] = p.js("(() => { const s = " + json.dumps(samples) + """;
-      const a = parseBreakdown(s.fence), crlf = parseBreakdown(s.crlf);
-      return { fence: a && [a.units.length, a.units[0].tasks.map(t => t.id + ':' + t.plain), a.tail.map(t => t.title)], none: parseBreakdown(s.none),
-               crlf: crlf && crlf.units[0].tasks.map(t => t.id + ':' + t.title + ':' + t.facts.executor + ':' + t.facts['plan step']),
-               status: parseStatus(s.status) }; })()""")
-    p.js("sessionStorage.removeItem('tt-doc-mode'); 1")
+    wait(p, "!!document.querySelector('%s .bdv .bd-unit')" % F)
+    st = "(n => (n.className.match(/\\bst-([\\w-]*)/) || [, '?'])[1])"
+    res["view"] = p.js("""({ layout: [...document.querySelectorAll('%(F)s .doc-head [data-layout]')].map(b => b.textContent + (b.classList.contains('on') ? '*' : '')),
+                             units: [...document.querySelectorAll('%(F)s .bdv .bd-unit')].map(u => u.dataset.id + ':' + %(st)s(u)),
+                             pills: [...document.querySelectorAll('%(F)s .bdv .bd-pill')].map(b => b.dataset.task + ':' + %(st)s(b)) })""" % {"F": F, "st": st})
+    p.js("document.querySelector('%s .bdv .bd-pill').click(); 1" % F)
+    res["task"] = p.js("""(() => { const t = document.querySelector('%(F)s .bdv .bd-task-slot .bd-task');
+                                   return t ? { id: t.dataset.id, title: t.querySelector('h4').textContent, facts: [...t.querySelectorAll('.dv-kv dt')].map(x => x.textContent),
+                                                pill: (document.querySelector('%(F)s .bd-pill.on') || { dataset: {} }).dataset.task } : null; })()""" % {"F": F})
+    p.js("(document.querySelector('%s .bdv .bd-pill.on') || { click() {} }).click(); 1" % F)
+    res["taskClosed"] = p.js("!document.querySelector('%s .bdv .bd-task-slot .bd-task')" % F)
+    # the Table layout, kept for the kind
+    p.js("document.querySelector('%s .doc-head [data-layout=\"table\"]').click(); 1" % F)
+    wait(p, "!!document.querySelector('%s .bdv.is-table')" % F)
+    rows = "[...document.querySelectorAll('%s .bdv .bd-trow')].map(r => r.dataset.id)" % F
+    res["table"] = p.js("""({ rows: %(rows)s, columns: [...document.querySelectorAll('%(F)s .bdv .dv-table th')].map(h => h.textContent),
+                              stored: localStorage.getItem('tt-dv-layout:Task Breakdown') })""" % {"F": F, "rows": rows})
+    search = "(q => { const s = document.querySelector('%s .bdv .dv-search'); s.value = q; s.dispatchEvent(new Event('input')); return 1; })" % F
+    p.js(search + "('T03')")
+    res["searched"] = p.js(rows)
+    p.js(search + "('')")
+    # a link to T03 lands on its row, then (in the Route layout) on its pill
+    land = "(() => { goToTarget(document.querySelector('%s'), 'T03'); return 1; })()" % F
+    flashed = "(n => n ? n.className.split(' ')[0] + ' ' + n.dataset.id : null)(document.querySelector('%s .target-flash'))" % F
+    p.js(land)
+    wait(p, "!!document.querySelector('%s .target-flash')" % F)
+    res["landTable"] = p.js(flashed)
+    p.js("document.querySelector('%s .doc-head [data-layout=\"route\"]').click(); 1" % F)
+    wait(p, "!document.querySelector('%s .bdv.is-table')" % F)
+    p.js(land)
+    wait(p, "!!document.querySelector('%s .target-flash')" % F)
+    res["landRoute"] = p.js(flashed)
+    p.js("localStorage.removeItem('tt-dv-layout:Task Breakdown'); sessionStorage.removeItem('tt-doc-mode'); 1")
     return res
 
 
 def check_ids(p, feature="Draft"):
-    """Planning IDs as links (ids.js): in a document's View, in a question from a
-    session working on the feature, the card a hovered link shows, and following
-    one to its item. Edits nothing on disk; the question is the page's own, never asked."""
+    """Planning IDs as links (ids.js) and as chips (the viewers): in a document's plain markdown (shown when the
+    feature's models can't be read: the page's api() stood in for), as chips in its viewer, in a question from a
+    session working on the feature, the card a hovered link or chip shows, and following one to its item. Edits
+    nothing on disk; the question is the page's own, never asked."""
     res = {}
-    if not open_doc(p, feature, "Challenges"):
-        return {"ids": "no Challenges document in " + feature}
-    wait(p, "document.querySelectorAll('.fmain a.idlink').length > 0")
-    res["doc"] = p.js("[...document.querySelectorAll('.fmain a.idlink')].map(a => a.textContent + '>' + a.dataset.file).join(' ')")
-    # CH1 is its own heading, never CH10's
-    res["target"] = p.js("""(() => { const m = el('div', {}, mdNode('### CH10 — ten\\n### CH1 — one\\n- **R4:** four'));
-                                     const only10 = el('div', {}, mdNode('### CH10 — ten'));
-                                     return { ch1: (findTarget(m, 'CH1') || {}).textContent, r4: (findTarget(m, '^r4') || {}).textContent,
-                                              ch1in10: findTarget(only10, 'CH1') }; })()""")
-    # a hovered link shows its item's card
-    p.js("""(() => { const a = [...document.querySelectorAll('.fmain a.idlink')].find(a => a.textContent === 'R2');
-                     a.dispatchEvent(new PointerEvent('pointerover', { bubbles: true })); })()""")
-    wait(p, "!!document.querySelector('.peek')")
-    res["peek"] = p.js("(document.querySelector('.peek') || {}).innerText || ''")
-    p.js("closePeek(); 1")
-    # a wikilink's block id ([[Doc#^r1|R1]]) gets a card too
-    p.js("""(() => { const a = [...document.querySelectorAll('.fmain .chcard a.doclink:not(.idlink)')].find(a => a.dataset.at === '^r1');
-                     a.dispatchEvent(new PointerEvent('pointerover', { bubbles: true })); })()""")
-    wait(p, "!!document.querySelector('.peek')")
-    res["wikipeek"] = p.js("(document.querySelector('.peek') || {}).innerText || ''")
-    p.js("closePeek(); 1")
+    p.js("""(() => { window.__realApi = api;
+                     api = (path, body) => path.startsWith('/api/doc/models') ? Promise.reject(new Error('stood in')) : window.__realApi(path, body);
+                     dvModels.clear(); return 1; })()""")
+    try:
+        if not open_doc(p, feature, "Challenges"):
+            return {"ids": "no Challenges document in " + feature}
+        wait(p, "document.querySelectorAll('.fmain a.idlink').length > 0")
+        res["doc"] = p.js("[...document.querySelectorAll('.fmain a.idlink')].map(a => a.textContent + '>' + a.dataset.file).join(' ')")
+        res["markdown"] = p.js("!!document.querySelector('#page-feature .fmain .doc-body > .md')")
+        # CH1 is its own heading, never CH10's
+        res["target"] = p.js("""(() => { const m = el('div', {}, mdNode('### CH10 — ten\\n### CH1 — one\\n- **R4:** four'));
+                                         const only10 = el('div', {}, mdNode('### CH10 — ten'));
+                                         return { ch1: (findTarget(m, 'CH1') || {}).textContent, r4: (findTarget(m, '^r4') || {}).textContent,
+                                                  ch1in10: findTarget(only10, 'CH1') }; })()""")
+        # a hovered link shows its item's card
+        p.js("""(() => { const a = [...document.querySelectorAll('.fmain a.idlink')].find(a => a.textContent === 'R2');
+                         if (a) a.dispatchEvent(new PointerEvent('pointerover', { bubbles: true })); return 1; })()""")
+        wait(p, "!!document.querySelector('.peek')")
+        res["peek"] = p.js("(document.querySelector('.peek') || {}).innerText || ''")
+        p.js("closePeek(); 1")
+        # a wikilink's block id gets a card too (one whose text is the ID is already the ID's own link: one with other words)
+        p.js("""(() => { const n = el('div', { class: 'ids-check' }, mdNode('See [[Draft - Tech Plan#^r1|the first one]].'));
+                         document.querySelector('#page-feature .fmain .doc-body').append(n);
+                         n.querySelector('a.doclink').dispatchEvent(new PointerEvent('pointerover', { bubbles: true })); return 1; })()""")
+        wait(p, "!!document.querySelector('.peek')")
+        res["wikipeek"] = p.js("(document.querySelector('.peek') || {}).innerText || ''")
+        p.js("closePeek(); document.querySelector('.ids-check').remove(); 1")
+    finally:
+        p.js("api = window.__realApi; dvModels.clear(); 1")
+    # in the viewer the IDs are chips, with a card of their own
+    open_doc(p, feature, "Challenges")
+    wait(p, "!!document.querySelector('#page-feature .fmain .doc-body > .dv .dv-id')")
+    res["chips"] = p.js("[...new Set([...document.querySelectorAll('#page-feature .fmain .dv-id')].map(a => a.dataset.ref + (a.classList.contains('dv-id-missing') ? '?' : '')))].join(' ')")
+    p.js("(document.querySelector('#page-feature .fmain .dv-id:not(.dv-id-missing)') || document.body).dispatchEvent(new PointerEvent('pointerenter')); 1")
+    wait(p, "!!document.querySelector('.dv-peek')")
+    res["chipPeek"] = p.js("""(() => { const c = document.querySelector('.dv-peek');
+                                      return c ? { text: c.innerText.replace(/\\s+/g, ' ').slice(0, 120), buttons: [...c.querySelectorAll('button')].map(b => b.textContent) } : null; })()""")
+    p.js("K.closePeek(); 1")
     # a question from a session on this feature, with its IDs linked (and the answer key unchanged)
     p.js("""feed.append(questionCard({ type: 'ask', id: 'ids-check', source: 'check', feature: %s,
              questions: [{ question: 'Is CH1 settled by R1 and CD1?', options: [{ label: 'Yes', description: 'as P1 says' }, { label: 'No' }] }] })); 1""" % json.dumps(feature))
@@ -287,6 +308,221 @@ def check_ids(p, feature="Draft"):
                        "flash": p.js("(document.querySelector('.fmain .target-flash') || {}).textContent || ''"),
                        "picked": p.js("document.querySelectorAll('#feed .card.ask:last-child .opt.picked').length")}
     p.js("document.querySelector('#feed .card.ask:last-child').remove(); 1")
+    return res
+
+
+VIEWER_FEATURES = ("Demo", "Draft", "Lite", "Views", "Bugfix")  # with the Views fixture, every kind with a viewer
+
+
+def check_viewers(p):
+    """The document viewers (dv-*.js, drawn by dv-page.js) on the fixture features: every document the server has a
+    model for, at Gist, Read and Everything, drawn by its viewer with no page error; landing on an item through an
+    /at/ link (a tabbed viewer opening the tab that holds it, a folded section opening, a name it hasn't), and again
+    on the same page; the depth kept per kind; the documents strip; the hover card, the Trace drawer and its Open link;
+    a chip for an ID the documents don't define; the right-click menu on a chip; and the plain markdown when there is
+    no viewer (a working note), the server couldn't read the model, there are no models at all, or the viewer throws
+    (the page's api() and a viewer stood in for: nothing is written). Copy tools/fixtures/viewers/Views into the
+    root's features first. Returns problems: what didn't hold."""
+    res, problems = {}, []
+    F = "#page-feature .fmain"
+    p.js("""(() => { window.__errs = []; window.__warns = []; window.__flashes = [];
+      if (!window.__dvHooks) {
+        window.__dvHooks = 1;
+        addEventListener('error', e => __errs.push(String(e.message) + ' @' + e.filename + ':' + e.lineno));
+        addEventListener('unhandledrejection', e => __errs.push('rejection: ' + String(e.reason && (e.reason.stack || e.reason))));
+        const warn = console.warn; console.warn = (...a) => { __warns.push(String(a[0])); warn.apply(console, a); };
+        // what was flashed as landed on (the highlight goes once its animation ends)
+        new MutationObserver(ms => { for (const m of ms) { const n = m.target;
+          if (n.classList && n.classList.contains('target-flash') && !/target-flash/.test(m.oldValue || '')) __flashes.push(n.dataset.id || n.dataset.anchor || n.tagName); } })
+          .observe(document.body, { subtree: true, attributes: true, attributeFilter: ['class'], attributeOldValue: true });
+      }
+      for (const k of Object.keys(localStorage)) if (k.startsWith('tt-dv-')) localStorage.removeItem(k);
+      sessionStorage.setItem('tt-doc-mode', 'view'); return 1; })()""")
+
+    def show(feature, file, at=""):
+        """Open a document's page from the feature's overview, as its link does; True once its head is drawn."""
+        p.js("location.hash = '#feature/' + encodeURIComponent(%s); 1" % json.dumps(feature))
+        wait(p, "!!document.querySelector('#page-feature .overview') && (document.querySelector('#page-feature .fnav h3') || {}).textContent === %s" % json.dumps(feature))
+        p.js("window.__flashes = []; location.hash = featureHref(%s, %s, %s); 1" % (json.dumps(feature), json.dumps(file), json.dumps(at)))
+        return wait(p, "!!document.querySelector('%s .doc-head') && !document.querySelector('#page-feature .overview')" % F)
+
+    state = """(() => { const head = document.querySelector('%(F)s .doc-head'), body = document.querySelector('%(F)s .doc-body');
+        const on = s => [...head.querySelectorAll(s)].filter(b => b.classList.contains('on')).map(b => b.dataset.depth || b.dataset.layout).join('');
+        return { title: head.querySelector('h2').textContent, viewer: ((body && body.querySelector(':scope > .dv')) || {}).className || '',
+                 markdown: !!(body && body.querySelector(':scope > .md')), depth: on('[data-depth]'), layout: on('[data-layout]'),
+                 sticky: head.classList.contains('dv-head'), switches: [...head.querySelectorAll('.dv-depth')].filter(n => !n.hidden).length,
+                 reading: (head.querySelector('.dv-reading:not([hidden])') || {}).textContent || '',
+                 family: [...head.querySelectorAll('.dv-family:not([hidden]) a')].map(a => a.textContent + (a.classList.contains('on') ? '*' : '')).join(' '),
+                 words: ((body && body.innerText) || '').split(/\\s+/).filter(Boolean).length,
+                 idlinks: body ? body.querySelectorAll('a.idlink').length : 0 }; })()""" % {"F": F}
+    depth = lambda d: p.js("(document.querySelector('%s .doc-head [data-depth=\"%s\"]') || { click() {} }).click(); 1" % (F, d))
+
+    # every document of the fixture features, at each depth: its viewer, never the markdown, and no IDs linked over it
+    sweep = []
+    for feature in VIEWER_FEATURES:
+        docs = p.js("api('/api/doc/models?name=' + encodeURIComponent(%s)).then(d => d.docs.map(x => [x.file, x.kind]), e => 'none: ' + e.message)" % json.dumps(feature))
+        if not isinstance(docs, list):
+            sweep.append({"feature": feature, "skipped": docs})
+            continue
+        for file, kind in docs:
+            if not show(feature, file):
+                problems.append(f"{feature} · {file}: never drawn")
+                continue
+            row = {"doc": f"{feature} · {kind}", "words": {}}
+            for d in ("gist", "read", "full"):
+                depth(d)
+                s = p.js(state)
+                row["words"][d] = s["words"]
+                if not s["viewer"] or s["markdown"] or s["depth"] != d or s["idlinks"] or not s["sticky"]:
+                    problems.append(f"{feature} · {kind} at {d}: {s}")
+            row.update(reading=s["reading"], family=s["family"], layout=s["layout"])
+            if not s["reading"].startswith("≈ ") or "the file ≈" not in s["reading"]:
+                problems.append(f"{feature} · {kind}: reading line {s['reading']!r}")
+            sweep.append(row)
+    res["sweep"] = sweep
+    if not any(r.get("doc", "").startswith("Views") for r in sweep):
+        problems.append("no Views feature: copy tools/fixtures/viewers/Views into the root's features")
+
+    # landing on an item through its link
+    landed = {}
+    cases = (("Demo", "Demo - Task Breakdown.md", "T02"), ("Demo", "Demo - Tech Plan.md", "R2"), ("Draft", "Draft - Tech Plan.md", "R1"),
+             ("Draft", "Draft - Challenges.md", "CH1"), ("Views", "Views - Future Iterations.md", "FI2"), ("Lite", "Lite - Lite Brief.md", "acceptance"),
+             ("Demo", "Demo - Tech Plan.md", "Z9"))
+    where = """({ flashed: window.__flashes.slice(), missing: (document.querySelector('%(F)s .doc-head .at-missing') || {}).textContent || '',
+                  tab: ((document.querySelector('%(F)s .dv-tabs .on') || {}).textContent || '').replace(/\\d+$/, ''),
+                  clear: (() => { const n = document.querySelector('%(F)s .target-flash'), h = document.querySelector('%(F)s .doc-head');
+                                  return n && h ? Math.round(n.getBoundingClientRect().top - h.getBoundingClientRect().bottom) >= 0 : null; })() })""" % {"F": F}
+    for feature, file, at in cases:
+        show(feature, file, at)
+        wait(p, "window.__flashes.length > 0 || !!document.querySelector('%s .doc-head .at-missing')" % F)
+        got = landed[f"{feature} · {file} at {at}"] = p.js(where)
+        if at == "Z9":
+            if got["flashed"] or "isn't in this document" not in got["missing"]:
+                problems.append(f"an unknown name: {got}")
+        elif at not in got["flashed"] or got["missing"] or got["clear"] is False:
+            problems.append(f"{feature} · {file} at {at}: {got}")
+    # the same page, another item: no redraw, just the landing
+    show("Demo", "Demo - Task Breakdown.md", "T02")
+    wait(p, "window.__flashes.length > 0")
+    p.js("document.querySelector('%s .doc-head').dataset.kept = 1; window.__flashes = []; location.hash = featureHref('Demo', 'Demo - Task Breakdown.md', 'T04'); 1" % F)
+    wait(p, "window.__flashes.length > 0")
+    got = landed["Demo · Task Breakdown, then T04"] = {**p.js(where), "redrawn": p.js("!document.querySelector('%s .doc-head[data-kept]')" % F)}
+    if "T04" not in got["flashed"] or got["redrawn"]:
+        problems.append(f"a second landing on the same page: {got}")
+    res["landing"] = landed
+
+    # the depth is kept per kind (the sweep left every kind at Everything), Read when none is kept
+    show("Demo", "Demo - Task Breakdown.md")
+    depth("gist")
+    show("Demo", "Demo - Tech Plan.md")
+    plan = p.js(state)["depth"]
+    show("Demo", "Demo - Task Breakdown.md")
+    kept = {"breakdown": p.js(state)["depth"], "plan": plan, "stored": p.js("localStorage.getItem('tt-dv-depth:Task Breakdown')")}
+    p.js("for (const k of Object.keys(localStorage)) if (k.startsWith('tt-dv-')) localStorage.removeItem(k); 1")
+    show("Demo", "Demo - Task Status.md")
+    kept["noneKept"] = p.js(state)["depth"]
+    res["depthKept"] = kept
+    if kept != {"breakdown": "gist", "plan": "full", "stored": "gist", "noneKept": "read"}:
+        problems.append(f"depth per kind: {kept}")
+
+    # the documents strip: this document marked, another one a click away
+    show("Demo", "Demo - Task Breakdown.md")
+    fam = {"strip": p.js(state)["family"]}
+    p.js("[...document.querySelectorAll('%s .doc-head .dv-family a')].find(a => a.textContent === 'Status').click(); 1" % F)
+    wait(p, "(document.querySelector('%s .doc-head h2') || {}).textContent === 'Task Status'" % F)
+    fam["opened"] = p.js("(document.querySelector('%s .doc-head h2') || {}).textContent" % F)
+    fam["strip after"] = p.js(state)["family"]
+    res["family"] = fam
+    if fam["strip"] != "Plan Breakdown* Status" or fam["opened"] != "Task Status" or fam["strip after"] != "Plan Breakdown Status*":
+        problems.append(f"documents strip: {fam}")
+
+    # a chip: its hover card, its Trace drawer, a chip in the drawer traced in turn, and the drawer's Open link
+    show("Demo", "Demo - Tech Plan.md")
+    p.js("([...document.querySelectorAll('%s .dv-tabs button')].find(b => b.textContent.startsWith('Requirements')) || { click() {} }).click(); 1" % F)
+    chip = "document.querySelector('%s .doc-body .dv-id[data-ref=\"R1\"]')" % F
+    p.js(chip + ".dispatchEvent(new PointerEvent('pointerenter')); 1")
+    wait(p, "!!document.querySelector('.dv-peek')")
+    trace = {"card": p.js("""(c => c && { text: c.innerText.replace(/\\s+/g, ' ').slice(0, 80), buttons: [...c.querySelectorAll('button')].map(b => b.textContent) })(document.querySelector('.dv-peek'))""")}
+    p.js("K.closePeek(); " + chip + ".click(); 1")
+    drawer = "(t => t && !t.hidden ? t.querySelector('.dv-tr-head .chip').textContent + ' | ' + t.innerText.replace(/\\s+/g, ' ').slice(0, 160) : null)(document.querySelector('%s .dv-trace'))" % F
+    trace["drawer"] = p.js(drawer)
+    p.js("[...document.querySelectorAll('%s .dv-trace .dv-id')].find(a => /^T\\d/.test(a.dataset.ref)).click(); 1" % F)
+    trace["traced"] = p.js(drawer)
+    p.js("document.querySelector('%s .dv-trace .dv-act').click(); 1" % F)
+    wait(p, "(document.querySelector('%s .doc-head h2') || {}).textContent === 'Task Breakdown' && window.__flashes.length > 0" % F)
+    trace["opened"] = {"doc": p.js("(document.querySelector('%s .doc-head h2') || {}).textContent" % F), "flashed": p.js("window.__flashes.slice()"),
+                       "hash": p.js("decodeURIComponent(location.hash).replace(/^#feature\\//, '')")}
+    show("Demo", "Demo - Tech Plan.md")
+    trace["keptOnReturn"] = p.js(drawer)
+    p.js("document.querySelector('%s .dv-trace .x').click(); 1" % F)
+    trace["closed"] = p.js("document.querySelector('%s .dv-trace').hidden" % F)
+    res["trace"] = trace
+    if (not trace["card"] or "Trace its links" not in trace["card"]["buttons"] or not (trace["drawer"] or "").startswith("R1")
+            or not (trace["traced"] or "").startswith("T0") or trace["opened"]["doc"] != "Task Breakdown" or not trace["closed"]):
+        problems.append(f"trace: {trace}")
+
+    # the right-click menu on a chip: the ways to open its item, and its trace
+    p.js("""(a => { const r = a.getBoundingClientRect();
+                    a.dispatchEvent(new MouseEvent('contextmenu', { bubbles: true, cancelable: true, clientX: r.x + 4, clientY: r.y + 4 })); })(%s); 1""" % chip)
+    wait(p, "!!document.querySelector('.linkmenu')")
+    menu = res["menu"] = p.js("({ head: (document.querySelector('.linkmenu-head') || {}).textContent, items: [...document.querySelectorAll('.linkmenu button')].map(b => b.textContent + (b.disabled ? ' (off)' : '')) })")
+    p.js("[...document.querySelectorAll('.linkmenu button')].find(b => b.textContent === 'Trace its links').click(); 1")
+    menu["traced"] = p.js(drawer)
+    p.js("document.querySelector('%s .dv-trace .x').click(); 1" % F)
+    if menu["items"] != ["Open", "Open in side panel (off)", "Open in main panel", "Trace its links"] or not (menu["traced"] or "").startswith("R1"):
+        problems.append(f"menu: {menu}")
+
+    # an ID the documents don't define: a chip that says so, and a trace that says so
+    show("Views", "Views - Future Iterations.md")
+    missing = {"chips": p.js("[...document.querySelectorAll('%s .doc-body .dv-id-missing')].map(a => a.dataset.ref + ': ' + a.title)" % F)}
+    p.js("document.querySelector('%s .doc-body .dv-id-missing').click(); 1" % F)
+    missing["trace"] = p.js("((document.querySelector('%s .dv-trace:not([hidden])') || {}).innerText || '').replace(/\\s+/g, ' ')" % F)
+    p.js("(document.querySelector('%s .dv-trace .x') || { click() {} }).click(); 1" % F)
+    res["missingId"] = missing
+    if not missing["chips"] or "isn't defined in this feature's documents" not in missing["trace"]:
+        problems.append(f"missing ID: {missing}")
+
+    # the plain markdown: a working note with no viewer, a model the server couldn't read, no models, a viewer that throws
+    fall = {}
+    show("Demo", ".tt/Demo - Task Status/step-log.md")
+    fall["no viewer"] = p.js(state)
+    try:
+        p.js("""(() => { window.__realApi = api;
+                         api = (path, body) => window.__realApi(path, body).then(d => path.startsWith('/api/doc/models') ? { ...d, errors: { 'Tech Plan': 'ValueError: stood in' } } : d);
+                         dvModels.clear(); return 1; })()""")
+        show("Demo", "Demo - Tech Plan.md")
+        fall["model error"] = p.js(state)
+        show("Demo", "Demo - Task Breakdown.md")
+        fall["model error, another kind"] = p.js(state)
+        p.js("api = (path, body) => path.startsWith('/api/doc/models') ? Promise.reject(new Error('stood in')) : window.__realApi(path, body); dvModels.clear(); 1")
+        show("Demo", "Demo - Task Breakdown.md")
+        fall["no models"] = p.js(state)
+        p.js("api = window.__realApi; dvModels.clear(); window.__render = DV.viewers['Lite Brief'].render; DV.viewers['Lite Brief'].render = () => { throw new Error('stood in'); }; 1")
+        show("Lite", "Lite - Lite Brief.md")
+        fall["viewer throws"] = p.js(state)
+        p.js("DV.viewers['Lite Brief'].render = window.__render; 1")
+        show("Lite", "Lite - Lite Brief.md")
+        p.js("DV.viewers['Lite Brief'].render = () => { throw new Error('stood in'); }; 1")
+        depth("gist")
+        fall["viewer throws on a redraw"] = p.js(state)
+    finally:
+        p.js("api = window.__realApi; dvModels.clear(); if (window.__render) DV.viewers['Lite Brief'].render = window.__render; 1")
+    res["fallback"] = {k: {x: v[x] for x in ("title", "viewer", "markdown", "sticky", "switches", "idlinks")} for k, v in fall.items()}
+    for k, v in fall.items():
+        viewer = k == "model error, another kind"
+        if bool(v["viewer"]) != viewer or v["markdown"] == viewer or v["sticky"] != viewer or (v["switches"] > 0) != viewer:
+            problems.append(f"fallback, {k}: {v}")
+    if not fall["model error"]["idlinks"]:
+        problems.append("fallback: the markdown's IDs aren't linked")
+
+    res["warnings"] = p.js("window.__warns.slice()")
+    if sum("Lite Brief viewer failed" in w for w in res["warnings"]) != 2:
+        problems.append(f"warnings: {res['warnings']}")
+    res["pageErrors"] = p.js("window.__errs.slice()")
+    if res["pageErrors"]:
+        problems.append(f"page errors: {res['pageErrors']}")
+    p.js("for (const k of Object.keys(localStorage)) if (k.startsWith('tt-dv-')) localStorage.removeItem(k); sessionStorage.removeItem('tt-doc-mode'); 1")
+    res["problems"] = problems
     return res
 
 
@@ -567,8 +803,9 @@ def check_split(p):
     res["mainPanel"] = {"hash": p.js("decodeURIComponent(location.hash)"), "pane": p.js("!!document.querySelector('.dpane')")}
     # off a workflow tab there is no side panel to open in
     p.js("location.hash = '#feature/Draft/doc/' + encodeURIComponent('Draft - Challenges.md'); 1")
-    wait(p, "!!document.querySelector('#page-feature .fmain a.doclink')")
-    right_click("document.querySelector('#page-feature .fmain a.doclink')")
+    link = "document.querySelector('#page-feature .fmain :is(a.dv-id:not(.dv-id-missing), a.dv-doclink, a.doclink)')"
+    wait(p, "!!" + link)
+    right_click(link)
     res["menuOffWorkflow"] = p.js(menu)
     p.js("document.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true })); 1")
     p.js(f"location.hash = '#workflows/' + encodeURIComponent('{tag}'); 1")
@@ -578,8 +815,8 @@ def check_split(p):
     prevented = right_click("document.querySelector('.dpane .wtab:not(.on)')")
     res["paneTabMenu"] = {"prevented": prevented, "head": p.js("document.querySelector('.linkmenu-head').textContent"), "items": p.js(menu)}
     p.js("document.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true })); 1")
-    # a [[wikilink]] in the pane's document opens in the pane (its target is a tab already: that one comes up)
-    p.js("[...document.querySelectorAll('.dpane a.doclink:not(.idlink)')].find(a => /Tech Plan/.test(a.dataset.doc)).click(); 1")
+    # a link in the pane's document (its documents strip) opens in the pane (its target is a tab already: that one comes up)
+    p.js("(document.querySelector('.dpane .dv-family a[title=\"Tech Plan\"]') || [...document.querySelectorAll('.dpane a.doclink:not(.idlink)')].find(a => /Tech Plan/.test(a.dataset.doc))).click(); 1")
     wait(p, "/Plan/.test(HEAD)".replace("HEAD", HEAD))
     res["wikilink"] = {"tabs": p.js(panes), "hash": p.js("location.hash === '#workflows/' + encodeURIComponent(window.__t[0])")}
     # the divider: dragged with the mouse, moved with keys, reset, and kept to the minimums
@@ -3855,12 +4092,13 @@ def main(argv):
         time.sleep(0.5)
         leave_hub(p)
         out = {}
-        if feature in ("--stories", "--tasks", "--jira", "--export", "--whiteboard", "--notepad", "--diagram", "--tabs", "--actions", "--sections", "--split", "--chats", "--settings", "--archive", "--stages", "--review", "--commit", "--mr", "--mrs", "--pool", "--suggestions", "--decide", "--validate", "--intake", "--loading", "--launcher", "--modes", "--debug", "--diff", "--qa", "--documents", "--brainstorm"):
+        if feature in ("--stories", "--tasks", "--jira", "--export", "--whiteboard", "--notepad", "--diagram", "--tabs", "--actions", "--sections", "--split", "--chats", "--settings", "--archive", "--stages", "--review", "--commit", "--mr", "--mrs", "--pool", "--suggestions", "--decide", "--validate", "--intake", "--loading", "--launcher", "--modes", "--debug", "--diff", "--qa", "--documents", "--brainstorm", "--viewers"):
             out[feature[2:]] = {"--stories": check_stories, "--tasks": check_tasks, "--jira": check_jira, "--export": check_export,
                                 "--whiteboard": check_whiteboard, "--notepad": check_notepad, "--diagram": check_diagram, "--tabs": check_tabs, "--actions": check_actions, "--sections": check_sections, "--split": check_split,
-                                "--chats": check_chats, "--settings": check_settings, "--archive": check_archive, "--stages": check_stages, "--review": check_review, "--commit": check_commit, "--mr": check_mr, "--mrs": check_mrs, "--pool": check_pool, "--suggestions": check_suggestions, "--decide": check_decide, "--validate": check_validate, "--intake": check_intake, "--loading": check_loading, "--launcher": check_launcher, "--modes": check_modes, "--debug": check_debug, "--diff": check_diff, "--qa": check_qa, "--documents": check_documents, "--brainstorm": check_brainstorm}[feature](p)
+                                "--chats": check_chats, "--settings": check_settings, "--archive": check_archive, "--stages": check_stages, "--review": check_review, "--commit": check_commit, "--mr": check_mr, "--mrs": check_mrs, "--pool": check_pool, "--suggestions": check_suggestions, "--decide": check_decide, "--validate": check_validate, "--intake": check_intake, "--loading": check_loading, "--launcher": check_launcher, "--modes": check_modes, "--debug": check_debug, "--diff": check_diff, "--qa": check_qa, "--documents": check_documents, "--brainstorm": check_brainstorm, "--viewers": check_viewers}[feature](p)
             print(json.dumps(out, indent=1))
-            return 1 if out.get("actions", {}).get("problems") or out.get("settings", {}).get("sectionSkills", {}).get("problems") else 0
+            return 1 if (out.get("actions", {}).get("problems") or out.get("settings", {}).get("sectionSkills", {}).get("problems")
+                         or out.get("viewers", {}).get("problems")) else 0
         wait(p, "document.querySelectorAll('#page-home .ag-frow, #page-hub .hub-card, #page-hub .hub-new').length > 0")
         leave_hub(p)
         wait(p, "document.querySelectorAll('#page-home .ag-frow').length > 0")
@@ -3886,12 +4124,15 @@ def main(argv):
         p.js("document.querySelector('.fnav > .fnav-item[href*=\"/doc/\"]').click(); 1")
         wait(p, "!!document.querySelector('.fmain .doc-head')")
         out["doc"] = p.js("""({ hash: decodeURIComponent(location.hash), title: document.querySelector('.doc-head h2').textContent,
-                              headings: document.querySelectorAll('.fmain .md h1, .fmain .md h2, .fmain .md h3').length,
-                              doclinks: [...document.querySelectorAll('.fmain a.doclink:not(.idlink)')].map(a => a.dataset.doc) })""")
-        # follow a [[wikilink]] that names another document of the feature
-        followed = p.js("""(() => { const own = new Set([...document.querySelectorAll('.fnav-item')].map(a => a.querySelector('span').textContent));
-                                    const a = [...document.querySelectorAll('.fmain a.doclink:not(.idlink)')].find(a => a.dataset.doc !== document.querySelector('.doc-head h2').textContent);
-                                    if (!a) return 'no doclink'; a.click(); return a.dataset.doc; })()""")
+                              viewer: (document.querySelector('.fmain .doc-body > .dv') || {}).className || '',
+                              headings: document.querySelectorAll('.fmain .md :is(h1, h2, h3), .fmain .dv h2').length,
+                              doclinks: [...document.querySelectorAll('.fmain a.doclink:not(.idlink), .fmain a.dv-doclink, .fmain .dv-family a:not(.on)')].map(a => a.dataset.doc || a.dataset.kind || a.title) })""")
+        # follow a link to another document of the feature: a [[wikilink]], or the viewer's documents strip
+        followed = p.js("""(() => { const t = document.querySelector('.doc-head h2').textContent;
+                                    const a = [...document.querySelectorAll('.fmain a.doclink:not(.idlink)')].find(a => a.dataset.doc !== t)
+                                      || [...document.querySelectorAll('.fmain a.dv-doclink')].find(a => a.dataset.kind !== t)
+                                      || document.querySelector('.fmain .dv-family a:not(.on)');
+                                    if (!a) return 'no doclink'; a.click(); return a.dataset.doc || a.dataset.kind || a.title; })()""")
         time.sleep(1.2)
         out["wikilink"] = {"clicked": followed, "hash": p.js("decodeURIComponent(location.hash)"),
                            "title": p.js("(document.querySelector('.doc-head h2') || {}).textContent || ''")}
@@ -3900,7 +4141,7 @@ def main(argv):
         out["back"] = {"hash": p.js("decodeURIComponent(location.hash)"), "overview": p.js("!!document.querySelector('.overview')")}
         out["usage"] = check_usage(p, feature)
         out["hub"] = check_hub(p)
-        out["modes"] = check_modes(p, feature)
+        out["docModes"] = check_doc_modes(p)
         out["breakdown"] = check_breakdown(p, feature)
         out["ids"] = check_ids(p)
         out["tabs"] = check_tabs(p)

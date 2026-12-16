@@ -398,6 +398,9 @@ function findTarget(main, at) {
 }
 
 function goToTarget(main, at) {
+  // a document drawn by its viewer lands on its own items (dv-page.js)
+  const dv = main.querySelector(".dv-wrap");
+  if (dv && dv.dvLand && dv.dvLand(at)) return;
   const hit = findTarget(main, at);
   const head = main.querySelector(".doc-head");
   const miss = head && head.querySelector(".at-missing");
@@ -408,7 +411,7 @@ function goToTarget(main, at) {
     main.scrollTop = 0;
     return;
   }
-  // a ticket or unit that is folded up (views.js's <details>) opens to show it
+  // a section that is folded up (a <details>) opens to show it
   for (let d = hit.closest("details"); d; d = d.parentElement && d.parentElement.closest("details")) d.open = true;
   hit.scrollIntoView({ block: "start" });
   for (const n of main.querySelectorAll(".target-flash")) n.classList.remove("target-flash");
@@ -2082,8 +2085,8 @@ function attentionStrip(f) {
   }
   return lines.length ? el("section", { id: "attention", class: "sec-attn" }, lines) : "";
 }
-// A document is read in View (a viewer made for its kind, views.js; the plain
-// markdown for a kind without one) or changed in Edit (its markdown, saved back to
+// A document is read in View (a viewer made for its kind, dv-*.js through dv-page.js;
+// the plain markdown for a kind without one) or changed in Edit (its markdown, saved back to
 // the file). It opens in View; the choice is kept for the session.
 const docMode = {
   get: () => (sessionStorage.getItem("tt-doc-mode") === "edit" ? "edit" : "view"),
@@ -2137,29 +2140,39 @@ async function showDoc(f, file, main, at) {
   main.replaceChildren(el("p", { class: "dim" }, "Opening…"));
   editing = null;
   try {
-    const d = await api(docUrl(f, file));
     const meta = [...f.docList, ...f.notes].find(x => x.file === file);
-    const kind = meta && meta.doc;
+    // A kind with a viewer (dv-page.js) is drawn from the feature's models, read beside the document
+    const dvk = typeof dvKindOf === "function" ? dvKindOf(meta, file) : null;
+    const models = dvViewerOf(dvk) ? dvFeature(f) : null;
+    const d = await api(docUrl(f, file));
+    let data = models ? await models : null;
+    if (data && dvStale(data, file, d.updated)) data = await dvFeature(f, true);
     if (at) docMode.set("view"); // following a link to a heading: read it
     const body = el("div", { class: "doc-body" });
-    const changedAt = el("span", { class: "dim small" }, "changed " + ago(d.updated));
+    const changedAt = el("span", { class: "dim small doc-changed" }, "changed " + ago(d.updated));
     const buttons = {};
-    // What a viewer may ask for: another document of this feature, by kind (a Task
-    // Breakdown shows its tasks' status from the Task Status).
-    const ctx = {
-      sibling: async other => {
-        const hit = f.docList.find(x => x.doc === other && meta && x.prefix === meta.prefix);
-        if (!hit) return null;
-        try { return (await api(docUrl(f, hit.file))).text; } catch { return null; }
-      },
-    };
-    const render = () => {
+    let stale = false; // the document was saved in Edit since its models were read
+    // The plain page: the markdown, its IDs as links to their items (ids.js) and app.js's code bars
+    const plain = () => { const n = mdNode(d.text); linkIds(n, f.name); codeActions(n); return n; };
+    const render = async () => {
       const mode = docMode.get();
       for (const [m, b] of Object.entries(buttons)) b.classList.toggle("on", m === mode);
       editing = null;
-      body.replaceChildren(mode === "edit" ? editor(f, file, d, meta, u => { changedAt.textContent = "changed " + ago(u); })
-        : viewOf(kind, d.text, ctx) || mdNode(d.text));
-      if (mode === "view") { linkIds(body, f.name); codeActions(body); } // the IDs it cites, as links to their items; app.js's code bars
+      if (mode === "edit") {
+        if (dv) dv.show(false);
+        body.replaceChildren(editor(f, file, d, meta, u => { stale = true; changedAt.textContent = "changed " + ago(u); }));
+        return;
+      }
+      if (dv && stale) {
+        stale = false;
+        body.replaceChildren(el("p", { class: "dim" }, "Opening…"));
+        const next = await dvFeature(f, true);
+        if (next && docMode.get() === "view") dv.update(next);
+      }
+      if (dv && dv.draw(body, at)) { at = ""; return; }
+      at = "";
+      if (dv) dv.show(false);
+      body.replaceChildren(plain());
     };
     const pick = m => {
       if (m === docMode.get()) return;
@@ -2170,20 +2183,22 @@ async function showDoc(f, file, main, at) {
     for (const [m, label] of [["view", "View"], ["edit", "Edit"]]) {
       buttons[m] = el("button", { type: "button", class: "mode-btn", title: m === "view" ? "Read it" : "Change its markdown", onclick: () => pick(m) }, label);
     }
-    main.replaceChildren(
-      el("div", { class: "doc-head" },
-        el("h2", {}, meta ? (meta.doc || meta.name) : file),
-        el("div", { class: "mode-toggle", role: "group", "aria-label": "Document mode" }, buttons.view, buttons.edit),
-        changedAt,
-        // a plan can be seen as a diagram (diagram.js; an older folder's "Tech Plan summary" is not one)
-        meta && /Tech Plan$|Lite Brief$/.test(meta.doc || "") ? el("a", { class: "small", href: featureDiagramHref(f.name, "plan") }, "View as a diagram") : "",
-        el("span", { class: "right" }, copyable(d.path))),
-      body);
-    render();
+    const head = el("div", { class: "doc-head" },
+      el("h2", {}, meta ? (meta.doc || meta.name) : file),
+      el("div", { class: "mode-toggle", role: "group", "aria-label": "Document mode" }, buttons.view, buttons.edit),
+      changedAt,
+      // a plan can be seen as a diagram (diagram.js; an older folder's "Tech Plan summary" is not one)
+      meta && /Tech Plan$|Lite Brief$/.test(meta.doc || "") ? el("a", { class: "small", href: featureDiagramHref(f.name, "plan") }, "View as a diagram") : "",
+      el("span", { class: "right" }, copyable(d.path)));
+    const dv = data ? dvDoc({ f, file, kind: dvk.kind, name: dvk.name, data, head, fallback: plain }) : null;
+    main.replaceChildren(head, dv ? dv.wrap(body) : body);
+    await render();
     main.scrollTop = 0;
     return true;
   } catch (e) { main.replaceChildren(el("p", { class: "st missing" }, `Can't open ${file}: ${e.message || e}`)); return false; }
 }
+// The viewer a document's kind has (dv-page.js), or null; null too on a page without the viewers' scripts
+const dvViewerOf = k => (typeof dvViewer === "function" ? dvViewer(k) : null);
 
 // ------------------------------------------------------------- start
 

@@ -2925,6 +2925,80 @@ has "a reply's link is its feature's page, or none" "$T/f" "'#feature/Demo' ''"
 rm -f "$CLAUDE_CONFIG_DIR/sessions/2.json"
 
 fi
+if section docmodels; then
+echo "# document models (the viewers' data)"
+prepare_feature_fixture
+post /api/root "{\"path\":\"$FX\"}" >/dev/null # (the features section does this too: this one needs the fixture root only)
+cp -r "$root/tools/fixtures/viewers/Views" "$FX/features/"
+get "/api/doc/models?name=Demo" >"$T/j"
+pick "$T/j" "','.join(x['kind'] for x in d['docs']) + '|' + ','.join(sorted(d['models'])) + '|' + str(d['errors'])" >"$T/f"
+has "a feature's documents, each with its model" "$T/f" "Tech Plan,Task Breakdown,Task Status|Task Breakdown,Task Status,Tech Plan|{}"
+pick "$T/j" "' '.join(k for k in ('R1', 'T01', 'WU1') if k in d['items'])" >"$T/f"
+has "and the IDs they define, for the Trace" "$T/f" "R1 T01 WU1"
+pick "$T/j" "all(x['lines'] > 0 and x['words'] > 0 for x in d['docs'])" >"$T/f"
+has "each document with its size today" "$T/f" "True"
+get "/api/doc/models?name=Draft" >"$T/j"
+pick "$T/j" "','.join(i['id'] + '=' + i['text'] for g in d['models']['Tech Plan']['requirements'] for i in g['items']) + '|' + str('R1' in d['items'])" >"$T/f"
+has "a requirement written without a colon is read too" "$T/f" "R1=The thing saves.,R2=It saves again on quit.|True"
+get "/api/doc/models?name=Views" >"$T/j"
+pick "$T/j" "','.join(sorted(d['models'])) + '|' + str(d['errors'])" >"$T/f"
+has "every other kind: ticket, explore, debug, later, review, questions" "$T/f" "Debug Log,Debug Report,Familiarisation,Focus Log,Future Iterations,Questions,Review Suggestions,Ticket|{}"
+pick "$T/j" "' '.join(x['file'] + '=' + x['kind'] + ':' + x['name'] + ':' + str(x['note']) for x in d['docs'] if x['note'])" >"$T/f"
+has "a working note's kind comes from its path" "$T/f" ".tt/Views - Debug/debug-log.md=Debug Log::True"
+has "and a question list keeps its name" "$T/f" ".tt/Views - Questions/validation-WU1.md=Questions:validation-WU1:True"
+pick "$T/j" "' '.join(q['id'] for q in d['models']['Questions']['lists']['validation-WU1']['questions'])" >"$T/f"
+has "a question list's questions" "$T/f" "Q1 Q2"
+pick "$T/j" "d['stamp']" >"$T/s1"
+get "/api/doc/models?name=Views" >"$T/j"
+pick "$T/j" "d['stamp']" >"$T/s2"
+cmp -s "$T/s1" "$T/s2" && ok "kept while nothing changes" || bad "kept while nothing changes"
+sleep 1
+printf '\n## 3. Export settings\n\n- **Description:** Write the settings to a file.\n- **Why excluded:** S3\n' >>"$FX/features/Views/Views - Future Iterations.md"
+get "/api/doc/models?name=Views" >"$T/j"
+pick "$T/j" "d['stamp'] + ' ' + ','.join(i['id'] for i in d['models']['Future Iterations']['items'])" >"$T/f"
+hasnt "a changed document is read again" "$T/f" "$(cat "$T/s1")"
+has "with what changed" "$T/f" "FI1,FI2,FI3"
+# an older folder: the plan under its old name, and its short summary under the new one
+mkdir -p "$FX/features/OldPlan"
+sed 's/^# Demo: Tech Plan/# OldPlan: Comprehensive Tech Plan/' "$root/tools/fixtures/tatty-root/features/Demo/Demo - Tech Plan.md" >"$FX/features/OldPlan/OldPlan - Comprehensive Tech Plan.md"
+printf '# OldPlan: Tech Plan\n\n- **Mirrors revision:** 1 of the comprehensive plan\n\n## In one paragraph\nThe old summary says what is built.\n' >"$FX/features/OldPlan/OldPlan - Tech Plan.md"
+get "/api/doc/models?name=OldPlan" >"$T/j"
+pick "$T/j" "','.join(x['file'] + '=' + x['kind'] for x in d['docs']) + '|' + ','.join(sorted(d['models']))" >"$T/f"
+has "an older folder's plan is the Tech Plan, and its summary has no model" "$T/f" "OldPlan - Comprehensive Tech Plan.md=Tech Plan|Tech Plan"
+pick "$T/j" "d['models']['Tech Plan']['inShort'] + '|' + d['models']['Tech Plan']['inShortFrom']" >"$T/f"
+has "the summary's paragraph stands in for the plan's In short" "$T/f" "The old summary says what is built.|stand-in"
+# a draft's In short is only the placeholder: no summary yet
+mkdir -p "$FX/features/Drafty"
+printf '# Drafty: Tech Plan\n\n- **Status:** Draft (not signed off; not for breakdown) · **Stage:** Requirements\n\n**Context.** A draft.\n\n## In short\n\n_(written at sign-off)_\n\n---\n\n## Requirements\n\n- **R1:** Something is kept.\n' >"$FX/features/Drafty/Drafty - Tech Plan.md"
+get "/api/doc/models?name=Drafty" >"$T/j"
+pick "$T/j" "repr(d['models']['Tech Plan']['inShort']) + '|' + str(d['errors'])" >"$T/f"
+has "a draft's placeholder is no In short" "$T/f" "''|{}"
+# a signed-off plan's In short is its paragraph, not the rule after it
+sed 's/^_(written at sign-off)_$/The plan in one paragraph./' "$FX/features/Drafty/Drafty - Tech Plan.md" >"$T/p" && mv "$T/p" "$FX/features/Drafty/Drafty - Tech Plan.md"
+get "/api/doc/models?name=Drafty" >"$T/j"
+pick "$T/j" "repr(d['models']['Tech Plan']['inShort'])" >"$T/f"
+has "a plan's own In short" "$T/f" "'The plan in one paragraph.'"
+# a model that fails is reported, and the others are still built
+$PY -I -c "
+import sys
+sys.path.insert(0, sys.argv[1])
+import docmodels
+class Broken:
+    KINDS = ['Ticket']
+    @staticmethod
+    def extract(*a):
+        raise ValueError('no title line')
+docmodels.EXTRACTORS['Ticket'] = Broken
+folder = sys.argv[2]
+import os
+docs = [{'file': f, 'prefix': 'Views', 'doc': f[:-3].rpartition(' - ')[2], 'updated': 1} for f in sorted(os.listdir(folder)) if f.endswith('.md')]
+a = docmodels.build('Views', docs, [], lambda f: os.path.join(folder, f))
+print(a['errors'].get('Ticket'), '|', 'Ticket' in a['models'], '|', 'Familiarisation' in a['models'])
+" "$root/plugins/tatty/app" "$root/tools/fixtures/viewers/Views" >"$T/f" 2>&1
+has "a model that fails says why" "$T/f" "ValueError: no title line | False | True"
+[ "$(code -H "X-TT-Token: $K" "$U/api/doc/models?name=Nope")" = 404 ] && ok "models of no feature: 404" || bad "models of no feature: 404"
+rm -rf "$FX/features/Views" "$FX/features/OldPlan" "$FX/features/Drafty"
+fi
 if section desktop; then
 echo "# the desktop app"
 # boot is what the Desktop shortcut runs: it reuses the open window. Tatty keeps

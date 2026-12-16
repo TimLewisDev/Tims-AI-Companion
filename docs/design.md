@@ -735,15 +735,38 @@ folders and Claude Code's own install records; see
   `SECTION_MIN` is not raised: a toolbox from before the rename writes only the
   older names, and Tatty reads those as it did.
 - **A document** has a View | Edit toggle above it (`showDoc` in `features.js`),
-  remembered for the session. View picks a viewer by the document's kind from
-  the `VIEWS` registry in `views.js` (today `Challenges`, as cards, and
-  `Task Breakdown`, as work-unit groups of foldable tickets with status read from
-  the Task Status through `ctx.sibling`; other kinds, or a file the viewer can't
-  read, show the plain markdown). A link to a ticket opens the folds around it
-  (`goToTarget`). Edit is a
+  remembered for the session. **View** draws each kind of workflow document with a
+  viewer made for a person to read. The server reads every document of the
+  feature into a model (`app/docmodels/`, one `k_<kind>.py` a kind; `GET
+  /api/doc/models` gives them all at once, with each document's size, the IDs the
+  documents define and any document a model couldn't read, kept per feature while
+  no document's modified time changes), and `dv-page.js` draws the document with
+  its kind's viewer (`dv-plan.js` for the Tech Plan and Future Iterations, `dv-breakdown.js`, `dv-status.js`,
+  `dv-lite.js`, `dv-decisions.js` for Challenges and Tech Proposals,
+  `dv-explore.js` for the Ticket, Familiarisation and Focus Log, `dv-review.js`
+  for the Review Suggestions and the question lists, `dv-debug.js` for the Debug
+  Log and Report; all on the kit in `dv-kit.js`, styled by `dv.css`). Each one
+  opens on a screen saying what the document is, where it stands and what needs
+  the reader, and folds the rest. The head's **Show** switch picks Gist, Read or
+  Everything (Everything adds what is written for the agents), remembered per
+  kind, as is a viewer's Layout switch. IDs are chips with a hover card; clicking
+  one opens the **Trace** drawer beside the document (what it points at and what
+  points at it, across the feature's documents, with their state), Ctrl+click
+  goes to where it is defined, and the right-click menu has the link's ways to
+  open it and Trace. Under the head, a strip of the feature's documents in the
+  order they are written, and how long the view takes to read against the file.
+  An `/at/<x>` link lands on an ID, an anchor, a heading's words or a `^block`,
+  opening the tab and the folds that hold it (`goToTarget` asks the viewer
+  first). A model reads older documents as well as new ones (a plan under its
+  old name, an older brief that names no checks). A kind with no viewer (an older
+  folder's Tech Plan summary, step logs, results), a document with no model, or
+  a viewer that fails shows the plain markdown, with its ID links and code bars.
+  To add a viewer: a `k_<kind>.py` with `KINDS` and `extract(path, feat, kind)`,
+  and a `dv-<name>.js` that calls `DV.view(kind, { render(model, ctx) })`; the
+  walk is `features-check.py --viewers`. **Edit** is a
   textarea whose Save posts to `/api/doc/save`: the path guard `doc_path`, a
   modified-time check against the version the page read (409 if it moved on),
-  and an atomic write. To add a viewer, add a parser and a function to `VIEWS`.
+  and an atomic write; the models are read again after a save.
 - **Planning IDs** (`ids.js`): `linkIds(node, feature)` turns the IDs the
   feature defines into links, in questions (`askCard`), replies and documents in
   View. It runs over the rendered text, so plain text, markdown and the custom
