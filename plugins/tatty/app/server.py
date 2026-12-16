@@ -16694,6 +16694,7 @@ class Handler(BaseHTTPRequestHandler):
             got = st.wait_for(lambda: rec if (rec["answers"] is not None or rec["declined"]) else None, wait)
             if got is None:
                 return self.send(200, {"status": "pending", "id": qid})
+            got["collected"] = True  # the asker has its answer: an identical ask from now on is a new question
             if got["declined"]:
                 return self.send(200, {"status": "declined", "id": qid})
             return self.send(200, {"status": "answered", "id": qid, "answers": got["answers"],
@@ -17043,9 +17044,18 @@ class Handler(BaseHTTPRequestHandler):
                 qs = clean_questions(b)
             except ValueError as e:
                 return self.send(400, {"error": str(e)})
-            qid = secrets.token_hex(4)
             with st.cond:
-                st.questions[qid] = {"questions": qs, "answers": None, "declined": False, "tag": tag}
+                # The same session asking the same questions again, while the first ask is still open (or
+                # answered, but not yet collected): the mod hands a question back to the model before the
+                # engine's time limit on its wait runs out, and the model asks again. It is still the one
+                # question: its card stays as it was, and an answer given in between is not lost.
+                again = next((k for k, r in st.questions.items() if session and r.get("session") == session
+                              and r.get("tag") == tag and r["questions"] == qs and not r.get("collected")), None)
+                if not again:
+                    qid = secrets.token_hex(4)
+                    st.questions[qid] = {"questions": qs, "answers": None, "declined": False, "tag": tag, "session": session}
+            if again:
+                return self.send(200, {"id": again, "again": True})
             source = str(b.get("source", ""))
             if tag in st.sessions:
                 source = st.sessions[tag]["name"]

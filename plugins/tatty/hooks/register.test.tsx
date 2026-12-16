@@ -420,3 +420,75 @@ test('/tatty detach leaves: questions come back to the terminal', async ($, on) 
   expect((got as any).result.answers).toEqual(TERMINAL.answers)
   expect(seen).toContain('/api/bye')
 })
+
+// asker: an engine whose /api/answer gives each of `answers` in turn (the last one
+// over and over), an Error standing for a request that failed; `hold` is the
+// session's TATTY_ASK_HOLD_MS. `inits` collects each answer poll's fetch options.
+function asker(on: any, answers: (object | Error)[], inits: any[] = [], hold = '') {
+  on('session.start', (_: unknown, e: { cwd: string }) => ({ cwd: e.cwd }))
+  on('session.id', () => ({ value: 's1' }))
+  on('command.register', () => ({ value: { command: 'tatty' } }))
+  on('env.get', (_: unknown, e: { name: string }) => ({
+    value: e.name === 'TATTY_HOME' ? '/h' : e.name === 'TATTY_ASK_HOLD_MS' && hold ? hold : undefined,
+  }))
+  on('fs.read', () => ({ value: JSON.stringify({ port: 9, token: 't', url: 'http://127.0.0.1:9/#token=t' }) }))
+  let n = 0
+  on('http.fetch', (_: unknown, e: { url: string; init?: any }) => {
+    const path = e.url.replace('http://127.0.0.1:9', '')
+    let body: object = { ok: true }
+    if (path.startsWith('/api/status')) body = { open: true }
+    else if (path.startsWith('/api/ask')) body = { id: 'q1' }
+    else if (path.startsWith('/api/inbox')) body = { status: 'empty' }
+    else if (path.startsWith('/api/answer/q1')) {
+      inits.push(e.init)
+      const got = answers[Math.min(n++, answers.length - 1)]
+      if (got instanceof Error) return { deny: got.message }
+      body = got
+    }
+    return { value: { status: 200, ok: true, headers: {}, text: JSON.stringify(body) } }
+  })
+  on('tool.call', () => ({ result: TERMINAL }))
+}
+
+test('a wait for an answer gives the long poll well past its 25 seconds, not the fetch default', async ($, on) => {
+  const inits: any[] = []
+  asker(on, [{ status: 'answered', answers: { 'Go ahead?': 'No' } }], inits)
+  await $.session.start(START)
+  await attach($)
+
+  await $.tool.call({ tool: 'AskUserQuestion', questions: QUESTIONS } as any)
+  expect(inits.length).toBe(1)
+  expect(inits[0].timeoutMs).toBeGreaterThan(25000 + 30000)
+})
+
+test('a poll that fails is tried again, and the answer given in Tatty still counts', async ($, on) => {
+  asker(on, [new Error('dropped'), { status: 'pending' }, new Error('dropped'), { status: 'answered', answers: { 'Go ahead?': 'No' } }])
+  await $.session.start(START)
+  await attach($)
+
+  const got = await $.tool.call({ tool: 'AskUserQuestion', questions: QUESTIONS } as any)
+  expect((got as any).result.answers).toEqual({ 'Go ahead?': 'No' })
+})
+
+test('polls that keep failing give the question back to the terminal', async ($, on) => {
+  const inits: any[] = []
+  asker(on, [new Error('gone')], inits)
+  await $.session.start(START)
+  await attach($)
+
+  const got = await $.tool.call({ tool: 'AskUserQuestion', questions: QUESTIONS } as any)
+  expect((got as any).result.answers).toEqual(TERMINAL.answers)
+  expect(inits.length).toBe(3)
+})
+
+test("a question left unanswered is handed back to the model to ask again, before the engine's limit on the wait", async ($, on) => {
+  const inits: any[] = []
+  asker(on, [{ status: 'pending' }], inits, '1')
+  await $.session.start(START)
+  await attach($)
+
+  const got = await $.tool.call({ tool: 'AskUserQuestion', questions: QUESTIONS } as any)
+  expect((got as any).deny).toContain('Call AskUserQuestion again')
+  expect((got as any).result).toBeUndefined() // not the terminal's dialog
+  expect(inits.length).toBe(1)
+})

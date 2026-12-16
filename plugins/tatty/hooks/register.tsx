@@ -15,6 +15,22 @@ type Answer = { status: 'pending' | 'answered' | 'declined'; answers?: Record<st
 
 const POLL_MS = 1500
 const ASK_WAIT_S = 25
+// A wait for an answer is a long poll the server holds for ASK_WAIT_S; the fetch is
+// given well past that (its own default, 30 s, left a busy server 5 s to reply in).
+const ASK_FETCH_MS = (ASK_WAIT_S + 35) * 1000
+// A poll that fails is tried again this many times in a row before the question
+// goes back to the terminal: one dropped request is no reason to give up on Tatty.
+const ASK_TRIES = 3
+// The engine lets a tool.call hook's `$` calls take 20 minutes in all, then fails
+// the hook, and the question falls to the terminal dialog while Tatty still shows
+// it. So the hook hands the call back to the model before then, asking it to put
+// the same questions again: Tatty keeps them as the one open question.
+const ASK_HOLD_MS = 17 * 60 * 1000
+const ASK_AGAIN =
+  "Not answered yet: the person hasn't answered this question in Tatty, and it is still open there. " +
+  'Call AskUserQuestion again now with exactly the same questions to go on waiting for their answer ' +
+  '(Tatty keeps the one question, so nothing new is shown to them). ' +
+  "Don't answer it yourself, ask something else or carry on without their answer."
 
 // The module's own: they start over when the mod reloads, and attach() finds
 // the window again from server.json.
@@ -41,9 +57,10 @@ async function home($: EngineInterface): Promise<string> {
   return `${user}/.claude/tatty`
 }
 
-async function api($: EngineInterface, info: Info, path: string, body?: Record<string, unknown>): Promise<any> {
+async function api($: EngineInterface, info: Info, path: string, body?: Record<string, unknown>, timeoutMs?: number): Promise<any> {
   const r = await $.http.fetch(`http://127.0.0.1:${info.port}${path}`, {
     method: body === undefined ? 'GET' : 'POST',
+    ...(timeoutMs ? { timeoutMs } : {}),
     headers: { 'X-TT-Token': info.token, 'Content-Type': 'application/json' },
     // the Claude session id goes with every post: it tells Tatty which feature its words are about
     body: body === undefined ? undefined : JSON.stringify({ session, ...body, ...(tag ? { tag } : {}) }),
@@ -363,8 +380,11 @@ export const register: Register = on => {
 
   // AskUserQuestion: asked in Tatty while it is open. "Answer in terminal
   // instead", an unreachable window or an interrupt fall back to the engine's dialog.
+  // A question left a long while is handed back to the model to ask again (ASK_HOLD_MS).
   on('tool.call', { tool: 'AskUserQuestion' }, async ($, e, next) => {
     if (!joined) return next(e)
+    const began = Date.now()
+    const hold = Number(await $.env.get('TATTY_ASK_HOLD_MS')) || ASK_HOLD_MS
     const info = attached ?? (await attach($))
     if (!info) return next(e)
     const questions = e.questions as Question[]
@@ -375,14 +395,25 @@ export const register: Register = on => {
       return next(e)
     }
     $.ui.status('Tatty: waiting for your answer there')
+    let failed = 0
     try {
       while (!next.signal?.aborted) {
-        const got = (await api($, info, `/api/answer/${id}?wait=${ASK_WAIT_S}`)) as Answer
+        let got: Answer
+        try {
+          got = (await api($, info, `/api/answer/${id}?wait=${ASK_WAIT_S}`, undefined, ASK_FETCH_MS)) as Answer
+          failed = 0
+        } catch {
+          if (next.signal?.aborted || ++failed >= ASK_TRIES) {
+            attached = null
+            break
+          }
+          continue
+        }
         if (got.status === 'answered') return { result: { questions, answers: got.answers ?? {} } as any }
         if (got.status === 'declined') break
+        // another poll could run past the engine's limit on this hook's wait
+        if (Date.now() - began + ASK_FETCH_MS > hold) return { deny: ASK_AGAIN }
       }
-    } catch {
-      attached = null
     } finally {
       $.ui.status(attached ? 'Tatty: attached' : undefined)
     }

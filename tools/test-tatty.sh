@@ -378,6 +378,24 @@ PYEOF
 expect "declined: exit 6" 6 bash -c "echo '$Q' | bash '$W' ask --wait 10"
 wait
 expect "not JSON" 2 bash -c "echo nope | bash '$W' ask"
+
+# The same session asking the same questions again (the mod hands a long-open question back to the model, which
+# asks again): one question, its answer kept, until the asker collects it
+QA='{"session":"sess-again","questions":[{"question":"Still there?","options":["Yes","No"]}]}'
+post /api/ask "$QA" >"$T/j"; a1=$(pick "$T/j" "d['id']")
+post /api/ask "$QA" >"$T/j"; a2=$(pick "$T/j" "d['id'] + '|' + str(d.get('again'))")
+get /api/events >"$T/j"
+n=$(pick "$T/j" "len([e for e in d if e['type'] == 'ask' and e['id'] == '$a1'])")
+[ "$a2" = "$a1|True" ] && [ "$n" = 1 ] && ok "asked again: the one open question, no second card" || bad "asked again: the one open question, no second card" "$a1 / $a2 / $n"
+post /api/ask '{"session":"sess-other","questions":[{"question":"Still there?","options":["Yes","No"]}]}' >"$T/j"
+[ "$(pick "$T/j" "d['id']")" != "$a1" ] && ok "another session's same question is its own" || bad "another session's same question is its own"
+post /api/reply "{\"id\":\"$a1\",\"answers\":{\"Still there?\":\"Yes\"}}" >/dev/null
+post /api/ask "$QA" >"$T/j"
+[ "$(pick "$T/j" "d['id']")" = "$a1" ] && ok "an answer given between the asks is kept" || bad "an answer given between the asks is kept" "$(head -c 200 "$T/j")"
+get "/api/answer/$a1?wait=0" >"$T/j"
+has "and is collected" "$T/j" '"answered"'
+post /api/ask "$QA" >"$T/j"
+[ "$(pick "$T/j" "d['id']")" != "$a1" ] && ok "once collected, the same question is a new one" || bad "once collected, the same question is a new one" "$(head -c 200 "$T/j")"
 expect "too few options" 2 bash -c "echo '{\"questions\":[{\"question\":\"Q?\",\"options\":[\"one\"]}]}' | bash '$W' ask"
 expect "unknown id" 2 bash "$W" answer nope --wait 0
 
