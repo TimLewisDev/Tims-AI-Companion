@@ -2313,7 +2313,7 @@ def check_mrs(p):
                   : { type: i.kind, label: i.kind === 'reply' ? 'Reply' : 'Resolve', where: 'the thread on src/widget.txt:2', body: 'Thanks.', tid: i.tid, on: i.on }; });
                 return { actions: acts, digest: 'dig123', host: 'gitlab', url: '' };
               }
-              if (path === '/api/mrs/post') { window.__sent.push([path, body]); for (const i of body.items) { const x = window.__one.state.pending.find(q => q.cid === i.cid); if (x) x.status = 'posted'; } return { ok: true, results: body.items.map(i => ({ type: i.kind, ok: true, note: '' })) }; }
+              if (path === '/api/mrs/post') { window.__sent.push([path, body]); window.__posting = true; await new Promise(r => setTimeout(r, 800)); window.__posting = false; for (const i of body.items) { const x = window.__one.state.pending.find(q => q.cid === i.cid); if (x) x.status = 'posted'; } return { ok: true, results: body.items.map(i => ({ type: i.kind, ok: true, note: '' })) }; }
               return window.__real.api(path, body);
             };
             document.querySelector('#mrs-host') && document.querySelector('#mrs-host').remove();
@@ -2390,8 +2390,11 @@ def check_mrs(p):
     wait(p, "!!document.querySelector('.mrs-sheet')")
     res["sheet"] = p.js("""({ head: document.querySelector('.mrs-sheet h3').textContent, items: [...document.querySelectorAll('.mrs-send-item')].map(i => i.innerText.replace(/\\s+/g, ' ').trim()),
                              modal: document.querySelector('.mrs-sheet-back').getAttribute('aria-modal') })""")
-    p.js("document.querySelector('#mrs-send').click(); 1")
-    wait(p, "!document.querySelector('.mrs-sheet')")
+    # Send closes the sheet at once: the post goes on behind it, under a toast, and the page is free meanwhile
+    res["sendFree"] = p.js("""(() => { document.querySelector('#mrs-send').click(); return new Promise(r => setTimeout(() => r({ sheet: !!document.querySelector('.mrs-sheet'), posting: !!window.__posting,
+        toast: ((document.querySelector('#toasts .mrs-toast.busy') || {}).innerText || '').replace(/\\s+/g, ' ').trim(), tabs: !document.querySelector('#mrs-host .mr-tabs button[data-tab=files]').disabled }), 150)); })()""")
+    wait(p, "!!document.querySelector('#toasts .mrs-toast.ok')")
+    res["sentToast"] = p.js("document.querySelector('#toasts .mrs-toast.ok').innerText.replace(/\\s+/g, ' ').trim()")
     res["posted"] = p.js("""({ sent: window.__sent.filter(x => x[0] === '/api/mrs/post').map(x => [x[1].confirm, x[1].items.map(i => i.kind)]),
                               left: document.querySelectorAll('#mrs-host [data-panel=review] .mrs-pending').length })""")
     # looking again at the comments the person made: the card offers the answered threads, runs only the ticked, shows each verdict with its reply box
@@ -2469,6 +2472,7 @@ def check_mrs(p):
     p.js("""(() => { window.__one.roles = ['reviewer']; window.__one.work = null; document.querySelector('#mrs-refresh').click(); return 1; })()""")
     wait(p, "!document.querySelector('#mrs-work-open') && !!document.querySelector('#mrs-ask-open')")
     res["workGone"] = p.js("({ open: !!document.querySelector('#mrs-work-open'), tab: !!document.querySelector('#mrs-side-work') })")
+    res["workGoneWhy"] = p.js("({ work: mrsView.data.work, roles: mrsView.data.roles, tabs: [...document.querySelectorAll('.mrs-side-tabs button')].map(b => b.id), sent: window.__sent.slice(-4).map(x => x[0]) })")
     shots = os.environ.get("TATTY_SHOTS")
     if shots:  # pictures through the real route, with the stand-in api still in place: TATTY_SHOTS=<folder>
         import base64
@@ -2519,6 +2523,9 @@ def check_mrs(p):
         bad.append("the review and its drafts")
     if res["sheet"]["modal"] != "true" or not any("src/widget.txt:2" in i for i in res["sheet"]["items"]):
         bad.append("the confirm sheet's where")
+    sf = res["sendFree"]
+    if sf["sheet"] or not sf["posting"] or "Sending" not in sf["toast"] or "Sent" not in res["sentToast"]:
+        bad.append("Send closes the sheet at once and the post goes on under a toast")
     if not res["posted"]["sent"] or res["posted"]["sent"][0][0] != "dig123":
         bad.append("the post carries the sheet's hash")
     if res["again"]["label"] != "Re-review 1 addressed comment" or res["again"]["why"] != ["the author replied", "the file changed"] or "1 to re-check" not in res["again"]["tab"]:

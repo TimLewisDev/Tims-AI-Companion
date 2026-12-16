@@ -114,6 +114,23 @@ async function mrsInbox(box) {
   await load(true);
 }
 
+// What is being sent to a host (key|item), kept across pages so the same thing isn't sent twice while it is on its way.
+const mrsSending = new Set();
+let mrsToastN = 0;
+// A toast (app.js's) for a post that goes on behind the page: "busy" stays until it lands, "ok" goes by itself, "bad" stays.
+function mrsToast(kind, title, sub, key, id) {
+  id = id || "mrs-send-" + (++mrsToastN);
+  const go = el("button", { type: "button", class: "go-btn", onclick: () => { dropToast(id); if (!location.hash.startsWith(mrsHref(key))) location.hash = mrsHref(key); } }, "Go");
+  const x = el("button", { type: "button", class: "dismiss", title: "Dismiss", "aria-label": "Dismiss", onclick: () => dropToast(id) }, "×");
+  const node = el("div", { class: "toast mrs-toast " + kind, role: kind === "bad" ? "alert" : "status" },
+    el("div", { class: "what" }, el("div", { class: "kind" }, kind === "busy" ? [spinnerMark("mr-spin"), " Merge request"] : "Merge request"),
+      el("div", { class: "title" }, title), sub ? el("div", { class: "sub" }, sub) : ""), go, x);
+  toasts.delete(id); toasts.set(id, { ev: {}, node });
+  drawToasts();
+  if (kind === "ok") setTimeout(() => { const t = toasts.get(id); if (t && t.node === node) dropToast(id); }, 4000);
+  return id;
+}
+
 // ================================================================ one request
 async function mrsDetail(box, key, tab0) {
   const root = el("div", { class: "mrs-page mrs-detail" });
@@ -146,24 +163,19 @@ async function mrsDetail(box, key, tab0) {
     mrsLater(() => reload(false));
   };
 
-  // ---- the confirm sheet: what will be sent, exactly, and where; the server sends only what this hash covers
+  // ---- the confirm sheet: what will be sent, exactly, and where; the server sends only what this hash covers.
+  // (It reads the request again itself once the post lands, so its callers don't.)
+  // Send closes the sheet at once: the post goes on behind it, under a toast that says how it went (on any page), so
+  // nobody waits on the host. It resolves true once it went, false if it was cancelled or didn't go.
   const sheet = async (items, heading) => {
+    const sig = items.map(i => key + "|" + JSON.stringify(i));
+    if (sig.some(x => mrsSending.has(x))) { mrsToast("busy", "Still sending", "That is already on its way: see the note when it lands.", key); return false; }
     let p;
     try { p = await api1("preview", { items }); } catch (e) { alert(mrsErr(e)); return false; }
-    return new Promise(resolve => {
-      const close = ok => { document.removeEventListener("keydown", onKey); back.remove(); resolve(ok); };
+    const ok = await new Promise(resolve => {
+      const close = yes => { document.removeEventListener("keydown", onKey); back.remove(); resolve(yes); };
       const onKey = e => { if (e.key === "Escape") close(false); };
-      const said = el("p", { class: "st missing", id: "mrs-sheet-said" });
-      const go = el("button", { type: "button", class: "primary", id: "mrs-send" }, `Send ${p.actions.length === 1 ? "this" : p.actions.length}`);
-      go.addEventListener("click", async () => {
-        go.disabled = true; said.textContent = ""; go.replaceChildren(...spun("Sending…"));
-        try {
-          const r = await api1("post", { items, confirm: p.digest });
-          const bad = r.results.filter(x => !x.ok);
-          if (bad.length) { said.textContent = `${bad.length} of ${r.results.length} didn't go: ${bad[0].note}`; go.disabled = false; go.textContent = "Send again"; reload(true); return; }
-          close(true);
-        } catch (e) { said.textContent = mrsErr(e); go.disabled = e.status !== 409 ? false : true; go.textContent = "Send again"; }
-      });
+      const go = el("button", { type: "button", class: "primary", id: "mrs-send", onclick: () => close(true) }, `Send ${p.actions.length === 1 ? "this" : p.actions.length}`);
       const cancel = el("button", { type: "button", id: "mrs-cancel", onclick: () => close(false) }, "Cancel");
       const back = el("div", { class: "mrs-sheet-back", role: "dialog", "aria-modal": "true", "aria-label": heading },
         el("div", { class: "mrs-sheet card" }, el("h3", {}, heading),
@@ -171,11 +183,24 @@ async function mrsDetail(box, key, tab0) {
           el("div", { class: "mrs-sheet-list" }, p.actions.map(a => el("div", { class: "mrs-send-item " + a.type },
             el("div", { class: "mrs-send-head" }, el("strong", {}, a.label), el("span", { class: "dim small" }, " on "), el("code", {}, a.where)),
             a.type === "resolve" ? el("p", { class: "small" }, a.on ? "Mark the thread resolved." : "Reopen the thread.") : el("pre", { class: "mrs-send-text" }, a.body)))),
-          said, el("div", { class: "start-actions" }, go, cancel)));
+          el("div", { class: "start-actions" }, go, cancel)));
       document.addEventListener("keydown", onKey);
       document.body.append(back);
       go.focus();
     });
+    if (!ok) return false;
+    const id = mrsToast("busy", "Sending…", heading, key);
+    sig.forEach(x => mrsSending.add(x));
+    try {
+      const r = await api1("post", { items, confirm: p.digest });
+      const bad = r.results.filter(x => !x.ok);
+      if (bad.length) { mrsToast("bad", `${bad.length} of ${r.results.length} didn't go`, bad[0].note || "The host refused it.", key, id); return false; }
+      mrsToast("ok", "Sent", heading, key, id);
+      return true;
+    } catch (e) {
+      mrsToast("bad", "Didn't go", `${mrsErr(e)} Nothing is lost: send it again from the request.`, key, id);
+      return false;
+    } finally { sig.forEach(x => mrsSending.delete(x)); if (view === mrsView && box.isConnected) reload(true); }
   };
 
   // ---- the files
@@ -510,10 +535,10 @@ async function mrsDetail(box, key, tab0) {
       if (!reply.value.trim()) { reply.focus(); return; }
       clearTimeout(saving);
       await api1("draft", { tid: t.id, text: reply.value });
-      if (await sheet([{ kind: "reply", tid: t.id }], "Send this reply")) reload(true);
+      await sheet([{ kind: "reply", tid: t.id }], "Send this reply");
     } }, "Post reply…");
     const resolve = t.resolvable !== false ? el("button", { type: "button", class: "mrs-resolve", onclick: async () => {
-      if (await sheet([{ kind: "resolve", tid: t.id, on: !t.resolved }], t.resolved ? "Reopen this thread" : "Resolve this thread")) reload(true); } },
+      await sheet([{ kind: "resolve", tid: t.id, on: !t.resolved }], t.resolved ? "Reopen this thread" : "Resolve this thread"); } },
       t.resolved ? "Reopen…" : "Resolve…") : "";
     const copy = el("button", { type: "button", class: "linkish mrs-copy", onclick: async () => {
       try { await navigator.clipboard.writeText(reply.value); copy.textContent = "Copied"; setTimeout(() => { copy.textContent = "Copy"; }, 1500); } catch { reply.select(); } } }, "Copy");
@@ -623,7 +648,7 @@ async function mrsDetail(box, key, tab0) {
       for (const [field, box] of [["labels", labels], ["assignees", assignees], ["reviewers", reviewers]]) if (!same(split(box.value), was[field])) items.push({ kind: "edit", field, value: split(box.value) });
       if (!items.length) { said.textContent = "Nothing is changed."; return; }
       close();
-      if (await sheet(items, "Change this request")) { view.editDraft = null; reload(true); }
+      if (await sheet(items, "Change this request")) view.editDraft = null;
     });
     const row = (label, node, note) => el("label", { class: "mrs-edit-row" }, el("span", { class: "mrs-edit-label" }, label), node, note ? el("span", { class: "dim small" }, note) : "");
     const back = el("div", { class: "mrs-sheet-back", role: "dialog", "aria-modal": "true", "aria-label": "Edit this request" },
@@ -665,11 +690,11 @@ async function mrsDetail(box, key, tab0) {
       reply.addEventListener("input", () => { clearTimeout(saving); saving = setTimeout(() => api1("draft", { tid: x.tid, text: reply.value }).catch(() => {}), 500); });
       const send = el("button", { type: "button", class: "mrs-again-reply", onclick: async () => {
         await api1("draft", { tid: x.tid, text: reply.value });
-        if (await sheet([{ kind: "reply", tid: x.tid }], "Send this reply")) reload(true);
+        await sheet([{ kind: "reply", tid: x.tid }], "Send this reply");
       } }, "Post reply…");
       const t = thread(x.tid);
       const resolve = el("button", { type: "button", class: x.resolve && !t.resolved ? "primary mrs-again-resolve" : "mrs-again-resolve", onclick: async () => {
-        if (await sheet([{ kind: "resolve", tid: x.tid, on: !t.resolved }], t.resolved ? "Reopen this thread" : "Resolve this thread")) reload(true);
+        await sheet([{ kind: "resolve", tid: x.tid, on: !t.resolved }], t.resolved ? "Reopen this thread" : "Resolve this thread");
       } }, t.resolved ? "Reopen…" : "Resolve…");
       return el("div", { class: "card mrs-again-card", "data-tid": x.tid }, el("div", { class: "mrs-pending-head" }, whereBtn(x.tid), el("span", { class: "chip " + chip }, word),
         t.resolved ? el("span", { class: "chip route" }, "resolved") : ""), x.summary ? el("p", {}, x.summary) : "",
@@ -717,7 +742,7 @@ async function mrsDetail(box, key, tab0) {
     const initial = drafts.filter(p => !view.ticked || view.ticked.has(p.cid)).length;
     const sendBtn = el("button", { type: "button", class: "primary", id: "mrs-send-review", disabled: !initial, onclick: async () => {
       const items = [...checks].filter(([, b]) => b.checked).map(([cid]) => ({ kind: "comment", cid }));
-      if (items.length && await sheet(items, `Send ${items.length} comment${items.length === 1 ? "" : "s"} as one review`)) { view.ticked = null; reload(true); }
+      if (items.length && await sheet(items, `Send ${items.length} comment${items.length === 1 ? "" : "s"} as one review`)) view.ticked = null;
     } }, label(initial));
     const failedOnes = drafts.filter(p => p.status === "failed");
     return el("div", {}, run, againCard(), summary,
