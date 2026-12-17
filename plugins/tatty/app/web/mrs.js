@@ -45,7 +45,7 @@ const mrsTyping = box => document.activeElement && /^(TEXTAREA|INPUT)$/.test(doc
 
 async function renderMrs(box, key, tab) {
   if (mrsView && mrsView.stop) mrsView.stop();
-  if (key) return mrsDetail(box, key, ["overview", "files", "discussion", "review"].includes(tab) ? tab : "overview");
+  if (key) return mrsDetail(box, key, ["overview", "files", "discussion", "checks", "review"].includes(tab) ? tab : "overview");
   return mrsInbox(box);
 }
 
@@ -139,7 +139,8 @@ async function mrsDetail(box, key, tab0) {
   box.replaceChildren(root);
   const enc = encodeURIComponent;
   const view = mrsView = { box, key, tab: tab0, data: null, file: "", pickedFor: "", all: false, ask: null, side: "ask", work: null, steps: {}, said: "", ticked: null,
-    panels: new Map(), stale: new Set(), queue: Promise.resolve(), pending: false, waitFor: null, later: false, editDraft: null, stop() { clearTimeout(mrsSoon); clearTimeout(lightSoon); } };
+    panels: new Map(), stale: new Set(), queue: Promise.resolve(), pending: false, waitFor: null, later: false, editDraft: null, job: "", pipeTimer: 0,
+    stop() { clearTimeout(mrsSoon); clearTimeout(lightSoon); clearTimeout(view.pipeTimer); } };
   let lightSoon = 0;
   const api1 = (route, body) => api("/api/mrs/" + route, { key, ...body });
   const pending = () => (view.data.state.pending || []).filter(p => p.status !== "posted");
@@ -751,11 +752,113 @@ async function mrsDetail(box, key, tab0) {
       drafts.length ? list : el("p", { class: "dim pad" }, "No comments waiting. Pick lines on the Files tab and press Comment, or run a review."));
   };
 
+  // ---- the pipeline: its jobs, a job's log, and what can be done about one that failed
+  // A job's log is read from the host when it is opened (GET /api/mrs/job), drawn once as text with the lines that look like
+  // errors marked, and scrolled to the last of them. From a failed job: Work on it with Claude (your own request: the log goes
+  // to the session beside the page), Ask Tatty about it (anyone's), or Rerun, which goes through the confirm sheet.
+  const checksOf = () => (view.data.mr && view.data.mr.checks) || [];
+  const STATUS_WORD = { failed: "failed", running: "running", passed: "passed", skipped: "skipped" };
+  const openJob = jid => {  // (showing the tab draws the job open in it)
+    view.job = jid || "";
+    if (view.tab !== "checks") { history.replaceState(null, "", mrsHref(key, "checks")); showTab("checks"); } else drawJob();
+  };
+
+  const askJob = async c => {
+    view.ask = view.ask || { open: true };
+    view.ask.open = true;
+    view.side = "ask";
+    try {
+      const r = await api1("chat", { context: { job: c.id }, new: true });
+      const cv = chatView(r.chat.id, { bare: true, placeholder: "Ask about this job…  (Enter sends)", empty: `Ask about ${c.name}. Tatty reads its log and the changed files, and can't change anything.` });
+      view.ask.chat = cv; view.ask.id = r.chat.id;
+      drawAsk();
+      if (cv.setText) cv.setText(c.status === "failed" ? `Why did ${c.name} fail, and is it this change's fault?` : `What does ${c.name} do?`);
+      cv.focus();
+    } catch (e) { alert(mrsErr(e)); }
+  };
+
+  const workJob = async (c, note) => {
+    note.textContent = "";
+    let r;
+    try { r = await api1("work/job", { job: c.id }); }
+    catch (e) { note.textContent = mrsErr(e); if (e.data && e.data.switch) openWork(); return; }
+    openWork();
+    await ensureWork();
+    if (view.work && view.work.chat) { view.work.chat.send(r.message); note.textContent = "Sent to Work with Claude, beside this page."; }
+    else note.textContent = (view.work && view.work.error) || "The session couldn't start.";
+  };
+
+  const logView = (c, got) => {
+    const errs = new Set(got.errors), pre = el("pre", { class: "mrs-log", tabindex: "0", "aria-label": `The log of ${c.name}` });
+    let run = [];
+    const flush = () => { if (run.length) { pre.append(run.join("\n") + "\n"); run = []; } };
+    got.lines.forEach((ln, i) => { if (errs.has(i)) { flush(); pre.append(el("span", { class: "mrs-log-err", "data-ln": i }, ln + "\n")); } else run.push(ln); });
+    flush();
+    return pre;
+  };
+
+  function drawJob() {
+    const panel = panelOf("checks");
+    if (!panel) return;
+    for (const r of panel.querySelectorAll(".mrs-job")) { const on = r.dataset.id === view.job; r.classList.toggle("on", on); r.setAttribute("aria-expanded", String(on)); }
+    const old = panel.querySelector(".mrs-joblog");
+    if (old) old.remove();
+    const c = checksOf().find(x => x.id === view.job);
+    const row = c && panel.querySelector(`.mrs-job[data-id="${CSS.escape(c.id)}"]`);
+    if (!c || !row) return;
+    const note = el("span", { class: "dim small", id: "mrs-job-said" });
+    const body = el("div", { class: "mrs-joblog-body" }, el("p", { class: "dim small" }, ...spun("Reading the log…")));
+    const acts = [];
+    if (c.status === "failed" && own() && view.data.work) acts.push(el("button", { type: "button", class: "primary", id: "mrs-job-work", onclick: () => workJob(c, note) }, "Work on it with Claude"));
+    acts.push(el("button", { type: "button", id: "mrs-job-ask", onclick: () => askJob(c) }, "Ask Tatty about it"));
+    if (c.status !== "running" && c.id && c.run) acts.push(el("button", { type: "button", id: "mrs-job-rerun", onclick: () => sheet([{ kind: "retry", job: c.id }], `Run ${c.name} again`) }, "Rerun…"));
+    const again = el("button", { type: "button", class: "linkish", id: "mrs-job-again", onclick: () => load(true) }, "Read again");
+    const box2 = el("div", { class: "card mrs-joblog", "data-job": c.id }, el("div", { class: "start-actions" }, acts, again,
+      c.url ? el("a", { class: "linkish", href: c.url, target: "_blank", rel: "noopener" }, "Open it on the host ↗") : "", note), body);
+    row.after(box2);
+    const load = async force => {
+      body.replaceChildren(el("p", { class: "dim small" }, ...spun("Reading the log…")));
+      let got;
+      try { got = await api("/api/mrs/job?key=" + enc(key) + "&id=" + enc(c.id) + (force ? "&force=1" : "")); }
+      catch (e) { if (box2.isConnected) body.replaceChildren(el("p", { class: "st missing" }, mrsErr(e))); return; }
+      if (!box2.isConnected) return;
+      const pre = logView(c, got);
+      const jump = got.errors.length ? el("button", { type: "button", class: "linkish", id: "mrs-job-first", onclick: () => { const f = pre.querySelector(".mrs-log-err"); if (f) pre.scrollTop = f.offsetTop - pre.offsetTop - 40; } }, "First error") : "";
+      body.replaceChildren(el("div", { class: "dim small mrs-log-head" }, got.cut ? `The last ${got.lines.length} lines` : `${got.lines.length} lines`,
+        got.errors.length ? ` · ${got.errors.length} look like errors ` : " · nothing in it looks like an error ", jump), pre);
+      const last = [...pre.querySelectorAll(".mrs-log-err")].pop();
+      requestAnimationFrame(() => { pre.scrollTop = last ? last.offsetTop - pre.offsetTop - pre.clientHeight / 3 : pre.scrollHeight; });
+    };
+    if (c.log) load(false);
+    else body.replaceChildren(el("p", { class: "dim small" }, "This check comes from outside the repository's pipeline: its output is on the page it links to."));
+  }
+
+  const checksTab = () => {
+    const mr = view.data.mr, checks = checksOf();
+    const failed = checks.filter(c => c.status === "failed");
+    const runs = [...new Set(failed.filter(c => c.id && c.run).map(c => c.run))];
+    const rerun = runs.length ? el("button", { type: "button", id: "mrs-rerun-failed", onclick: () => sheet(runs.map(r => ({ kind: "retry", run: r })), "Run the failed jobs again") },
+      `Rerun ${failed.length === 1 ? "the failed job" : "the " + failed.length + " failed jobs"}…`) : "";
+    const order = { failed: 0, running: 1, passed: 2, skipped: 3 };
+    const rows = [...checks].sort((a, b) => (order[a.status] ?? 4) - (order[b.status] ?? 4)).map(c =>
+      el("button", { type: "button", class: "mrs-job job " + c.status, "data-id": c.id || "", "aria-expanded": "false", disabled: !c.id && !c.url,
+        onclick: () => { if (!c.id) { if (c.url) window.open(c.url, "_blank", "noopener"); return; } view.job = view.job === c.id ? "" : c.id; drawJob(); } },
+        el("span", { class: "dot", "aria-hidden": "true" }), el("strong", {}, c.name), el("span", { class: "dim small" }, ` ${STATUS_WORD[c.status] || c.status}${c.note ? " · " + c.note : ""}`),
+        c.id ? "" : el("span", { class: "dim small" }, " · outside check ↗")));
+    const word = failed.length ? `${failed.length} of ${checks.length} failed` : checks.some(c => c.status === "running") ? "Running" : "All passed";
+    return el("div", { class: "mrs-checks" }, el("div", { class: "mr-bar-top" }, el("strong", {}, word), rerun,
+      mr.pipeline && mr.pipeline.url ? el("a", { class: "linkish", href: mr.pipeline.url, target: "_blank", rel: "noopener" }, "Open the pipeline ↗") : "",
+      checks.some(c => c.status === "running") ? el("span", { class: "dim small" }, "Read again every 30 s while a job runs.") : ""),
+      checks.length ? el("div", { class: "mrs-jobs" }, rows) : el("p", { class: "dim pad" }, "No pipeline jobs on this request."));
+  };
+
   // ---- the page
   const MARK = () => (view.data.kind === "github" ? "#" : "!");
   const tabLabel = k => {
     const d = view.data, mr = d.mr, nPend = pending().length;
+    const nFail = (mr.checks || []).filter(c => c.status === "failed").length, nRun = (mr.checks || []).filter(c => c.status === "running").length;
     return k === "files" ? `Files · ${mr.files.length}` : k === "discussion" ? `Discussion · ${mr.threads.filter(mrOpen).length}`
+      : k === "checks" ? `Checks${nFail ? " · " + nFail + " failed" : nRun ? " · running" : ""}`
       : k === "review" ? `Review${nPend ? " · " + nPend + " draft" + (nPend === 1 ? "" : "s") : ""}${(d.again || []).length ? " · " + d.again.length + " to re-check" : ""}` : "Overview";
   };
   function draw() {
@@ -786,8 +889,9 @@ async function mrsDetail(box, key, tab0) {
         d.roles.map(x => el("span", { class: "chip route" }, MRS_ROLE[x] || x)),
         el("span", { class: "dim small mr-stats" }, `${st.files} file${st.files === 1 ? "" : "s"} `, el("span", { class: "add" }, "+" + st.add), " ", el("span", { class: "del" }, "−" + st.del),
           mr.commits ? ` · ${mr.commits} commit${mr.commits === 1 ? "" : "s"}` : "", mr.updated ? ` · updated ${mrWhen(mr.updated)}` : "")),
-      el("div", { class: "mr-signals", id: "mrs-signals" }, mrSignals(mr, true)));
-    const tabs = ["overview", "files", "discussion", "review"];
+      el("div", { class: "mr-signals", id: "mrs-signals" }, signals(mr)));
+    const tabs = ["overview", "files", "discussion", ...((mr.checks || []).length ? ["checks"] : []), "review"];
+    if (view.tab === "checks" && !tabs.includes("checks")) view.tab = "overview";
     const main = el("div", { class: "mrs-main-col" }, back, hero,
       d.why ? el("p", { class: "st missing", id: "mrs-why" }, d.why) : "",
       el("div", { class: "mr-tabs", role: "tablist" }, tabs.map(k => el("button", { type: "button", role: "tab", "data-tab": k, class: view.tab === k ? "on" : "", "aria-selected": String(view.tab === k),
@@ -799,7 +903,14 @@ async function mrsDetail(box, key, tab0) {
     drawAsk();
   }
 
-  const bodyOf = tab => (tab === "files" ? filesTab() : tab === "discussion" ? discussion() : tab === "review" ? reviewTab()
+  // the status pills, where the checks pill opens the Checks tab and a job in its card opens that job
+  const signals = mr => {
+    const out = mrSignals(mr, true, c => openJob(c.id));
+    const pill = out.find(n => n.classList && n.classList.contains("checks"));
+    if (pill && (mr.checks || []).length) pill.addEventListener("click", () => { const f = (mr.checks || []).find(c => c.status === "failed" && c.id); if (f && !view.job) view.job = f.id; openJob(view.job); });
+    return out;
+  };
+  const bodyOf = tab => (tab === "files" ? filesTab() : tab === "discussion" ? discussion() : tab === "review" ? reviewTab() : tab === "checks" ? checksTab()
     : el("div", {}, el("div", { class: "card" }, mrPeopleBlock(view.data.mr)), mrOverviewTab(view.data.mr)));
 
   // A tab is drawn the first time it is shown and kept (hidden) while another is: going back to it is showing it again, with its
@@ -818,6 +929,7 @@ async function mrsDetail(box, key, tab0) {
       view.panels.set(tab, panel);
     }
     for (const p of body.children) p.hidden = p !== panel;
+    if (tab === "checks" && view.job && !panel.querySelector(".mrs-joblog")) drawJob();
   }
   const drawBody = () => { view.panels.delete(view.tab); for (const p of root.querySelectorAll(".mr-body > .mrs-panel")) if (!view.panels.has(p.dataset.panel)) p.remove(); showTab(view.tab); };
   const relabel = () => { for (const b of root.querySelectorAll(".mr-tabs button")) b.textContent = tabLabel(b.dataset.tab); };
@@ -830,14 +942,30 @@ async function mrsDetail(box, key, tab0) {
     // A read that comes back the same as what is drawn changes nothing, so nothing is drawn: the forced read on opening and the
     // events that end in a read mostly find nothing new, and a redraw in the middle of a click or a session helps no one.
     root.classList.toggle("still", !mrMotion()); // (the Motion switch, even when the read changes nothing to draw)
+    pipeWatch(d);
     const sig = mrSig(d);
     if (view.data && sig === view.drawnSig) return;
-    if (mrsTyping(root)) { view.later = true; return; }  // (drawn when the person leaves the box: see the focusout below)
-    const sameMr = view.data && view.data.mr && d.mr && mrSig(view.data.mr) === mrSig(d.mr) && mrSig(view.data.roles) === mrSig(d.roles);
+    const ciOnly = m => m && mrSig({ ...m, checks: 0, pipeline: 0, mergeable: 0, updated: 0 });
     const was = view.data;
+    const pipeOnly = was && was.mr && d.mr && mrSig(was.mr) !== mrSig(d.mr) && ciOnly(was.mr) === ciOnly(d.mr) && mrSig(was.roles) === mrSig(d.roles)
+      && root.querySelector(".mr-body") && !(was.mr.checks || []).length === !(d.mr.checks || []).length;
+    // (only the pipeline moved, a job ran or a rerun began: drawn even while someone types, as nothing they type in is drawn again)
+    if (!pipeOnly && mrsTyping(root)) { view.later = true; return; }  // (drawn when the person leaves the box: see the focusout below)
+    const sameMr = was && was.mr && d.mr && mrSig(was.mr) === mrSig(d.mr) && mrSig(was.roles) === mrSig(d.roles);
     view.data = d;
     view.drawnSig = sig;
     view.reads = (view.reads || 0) + 1;
+    if (pipeOnly) {  // the pills, the Checks tab and the tab names, nothing else
+      const sigs = root.querySelector("#mrs-signals");
+      if (sigs) { mrPopHide(); sigs.replaceChildren(...signals(d.mr)); }
+      const p = view.panels.get("checks");
+      if (p) { p.remove(); view.panels.delete("checks"); }
+      if (view.tab === "checks") showTab("checks");
+      relabel();
+      apply(was);
+      if (mrSig(was.work) !== mrSig(d.work)) { const w = root.querySelector("#mrs-work-open"); if (w) w.hidden = !d.work; drawAsk(); }
+      return;
+    }
     if (sameMr && root.querySelector(".mr-body")) {  // the request is as drawn: only what Tatty keeps changed (or the work strip)
       view.data.mr = was.mr;
       apply(was);
@@ -862,6 +990,13 @@ async function mrsDetail(box, key, tab0) {
     }
     relabel();
     if (view.pending && view.waitFor && !view.waitFor.some(id => d.busy.includes(id))) startChanges();
+  }
+  // While a job runs the request is read again every 30 s (when the window is seen), so its end shows without a Refresh.
+  function pipeWatch(d) {
+    clearTimeout(view.pipeTimer);
+    const m = d && d.mr;
+    if (!m || !((m.checks || []).some(c => c.status === "running") || (m.pipeline || {}).status === "running")) return;
+    view.pipeTimer = setTimeout(() => { if (view !== mrsView || !box.isConnected) return; if (document.hidden) pipeWatch(view.data); else reload(true); }, 30000);
   }
   const light = async () => {
     if (!view.data || !view.data.mr) return reload(false);

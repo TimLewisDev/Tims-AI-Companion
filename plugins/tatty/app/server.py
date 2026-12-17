@@ -5484,12 +5484,15 @@ def mr_runner(state, repo, tool):
     """run(args) -> (exit code, stdout, stderr) for the host's CLI, in the repo: argv only, no shell."""
     exe = merge_cli(tool)
 
-    def run(args, data=None):
+    def run(args, data=None, raw=False):  # raw: the output as it came, its carriage returns kept (a job's log draws over its lines)
         if not exe:
             return 127, "", f"{tool} isn't installed"
         argv = ([state.bash] if exe.endswith(".sh") else []) + [exe, *args]
         try:
             kw = {"input": data} if data is not None else {"stdin": subprocess.DEVNULL}
+            if raw:
+                p = subprocess.run(argv, cwd=repo, capture_output=True, timeout=90, creationflags=NO_WINDOW, **kw)
+                return p.returncode, p.stdout.decode("utf-8", "replace"), p.stderr.decode("utf-8", "replace")
             p = subprocess.run(argv, cwd=repo, capture_output=True, encoding="utf-8",
                                errors="replace", timeout=90, creationflags=NO_WINDOW, **kw)
         except (OSError, subprocess.TimeoutExpired) as e:
@@ -5644,7 +5647,7 @@ def mrs_dir():
 
 
 def mrs_file(key, kind=""):
-    return mrs_dir() / (key + {"": ".json", "diff": ".diff.json", "state": ".state.json", "files": ".files"}[kind])
+    return mrs_dir() / (key + {"": ".json", "diff": ".diff.json", "state": ".state.json", "files": ".files", "jobs": ".jobs"}[kind])
 
 
 def mrs_key(kind, path, number):
@@ -5986,6 +5989,99 @@ def mrs_diff(key, path):
     return 200, {"path": path, "binary": binary, "hunks": clean_hunks(hunks), "cut": total > DIFF_LINES,
                  "threads": [t["id"] for t in mr.get("threads") or [] if t.get("path") == path]}
 
+
+
+# ---- a pipeline job's log
+# Read from the host when it is asked for (a failed or passed job's is kept, a running one's is read again), cleaned of the
+# terminal's colours and the host's section marks, and cut to its end, where a failure says what it was. The file is what
+# the Work with Claude session and Ask Tatty are pointed at.
+
+MRS_JOB_LINES = 4000
+MRS_JOB_ANSI = re.compile(r"\x1b\[[0-9;?]*[ -/]*[@-~]|\x1b[()][A-Za-z0-9]")
+MRS_JOB_SECTION = re.compile(r"section_(?:start|end):\d+:[^\s\r]*\r?")
+MRS_JOB_STAMP = re.compile(r"^\d{4}-\d\d-\d\dT\d\d:\d\d:\d\d(?:\.\d+)?Z ")
+MRS_JOB_ERROR = re.compile(r"(?i)(\berror\b|\bfailed\b|\bfailure\b|\bfatal\b|exception|traceback|\bpanic\b|assert|##\[error\]|exit code [1-9])")
+
+
+def mrs_job_clean(raw):
+    """(the log's lines, as a person reads them, and whether its start was cut)."""
+    lines = []
+    for ln in str(raw or "").replace("\r\n", "\n").split("\n"):
+        ln = MRS_JOB_SECTION.sub("", MRS_JOB_ANSI.sub("", ln))
+        if "\r" in ln:  # (a progress line drawn over itself: what was left on screen)
+            ln = ln.rstrip("\r").rsplit("\r", 1)[-1]
+        ln = MRS_JOB_STAMP.sub("", ln).replace("\t", "    ")
+        lines.append("".join(c for c in ln if c >= " " or c == "\t")[:2000])
+    while lines and not lines[-1].strip():
+        lines.pop()
+    cut = len(lines) > MRS_JOB_LINES
+    return lines[-MRS_JOB_LINES:], cut
+
+
+def mrs_job_check(mr, jid):
+    return next((c for c in (mr or {}).get("checks") or [] if c.get("id") and c["id"] == str(jid)), None)
+
+
+def mrs_job_file(key, jid):
+    return mrs_file(key, "jobs") / f"{re.sub(r'[^0-9]', '', str(jid))[:20]}.log"
+
+
+def mrs_job(state, key, jid, force=False):
+    """(http code, {id, name, status, note, url, lines, cut, errors, file}): a job's log, from the host or as kept."""
+    mr = read_json(mrs_file(key), {})
+    c = mrs_job_check(mr, jid)
+    if not c:
+        return 404, {"error": "That job isn't on the request's pipeline any more: refresh the page."}
+    out = {k: c.get(k, "") for k in ("id", "name", "status", "note", "url")}
+    if not c.get("log"):
+        return 400, {**out, "error": "This check comes from outside the repository's pipeline: its output is on the page it links to."}
+    f = mrs_job_file(key, c["id"])
+    if force or c["status"] == "running" or not f.is_file():
+        ctx = mrs_context(state, key)
+        if not ctx["run"]:
+            return 502, {**out, "error": ctx["why"]}
+        info = ctx["info"]
+        args = (["api", f"projects/{urllib.parse.quote(info['path'], safe='')}/jobs/{int(c['id'])}/trace"] if info["kind"] == "gitlab"
+                else ["api", f"repos/{info['path']}/actions/jobs/{int(c['id'])}/logs"])
+        try:
+            raw = mrhost.must(ctx["run"](args, raw=True), "the job's log")
+        except mrhost.HostError as e:
+            return 502, {**out, "error": str(e)}
+        lines, cut = mrs_job_clean(raw)
+        f.parent.mkdir(parents=True, exist_ok=True)
+        tmp = f.with_name("." + f.name + ".tmp")
+        tmp.write_text(("(the start of the log is cut: these are its last lines)\n" if cut else "") + "\n".join(lines) + "\n", encoding="utf-8")
+        os.replace(tmp, f)
+    text = f.read_text(encoding="utf-8", errors="replace").split("\n")
+    cut = bool(text) and text[0].startswith("(the start of the log is cut")
+    lines = text[1:] if cut else text
+    while lines and not lines[-1].strip():
+        lines.pop()
+    errors = [i for i, ln in enumerate(lines) if MRS_JOB_ERROR.search(ln)][-300:]
+    return 200, {**out, "lines": lines, "cut": cut, "errors": errors, "file": f.as_posix()}
+
+
+def mrs_work_job(state, key, b):
+    """Bring a failed job into the Work with Claude session: its log is kept where the session can read it, and this is
+    the message the page sends it. Only on a request the person opened. (http code, answer)"""
+    mr = read_json(mrs_file(key), {})
+    info = mrs_work_info(mr, mrs_roles(key, mr), mrs_key_repo(key)) if mr else None
+    if not info:
+        return 403, {"error": "Only on a request you opened."}
+    code, job = mrs_job(state, key, str(b.get("job", "")))
+    if code != 200:
+        return code, job
+    if not info["dir"] or not info["can"]:
+        return 409, {"error": info["why"], "switch": info["switch"]}
+    if mrs_work_busy(state, key):
+        return 409, {"error": "The session is still working: let it finish first."}
+    near = f" The lines that look like errors are around line {job['errors'][0] + 1} and the end." if job["errors"] else ""
+    what = {"failed": "failed", "passed": "passed", "running": "is still running"}.get(job["status"], job["status"] or "ran")
+    message = (f"The pipeline job \"{job['name']}\"{' (' + job['note'] + ')' if job['note'] else ''} {what} on this request. "
+               f"Its log{' (the end of it)' if job['cut'] else ''} is in {job['file']}.{near} Find out why it failed. If this branch's code "
+               "is the cause, fix it with the smallest change, check it, and commit it saying what failed and why. If it isn't this "
+               "branch's fault (a flaky test, the runner, something outside this change), change nothing and tell me what you found.")
+    return 200, {"ok": True, "message": message}
 
 # ---- the code to read
 
@@ -6640,6 +6736,24 @@ def mrs_edit_action(mr, it):
     return {"type": "edit", "field": field, "value": value, "was": was}, ""
 
 
+def mrs_retry_action(mr, it):
+    """(running a pipeline job again, or every failed job of a pipeline / workflow run, as an action; or None and why)."""
+    checks = [c for c in mr.get("checks") or [] if c.get("id") and c.get("run")]
+    if it.get("job"):
+        c = next((c for c in checks if c["id"] == str(it["job"])), None)
+        if not c:
+            return None, "That job isn't on the request's pipeline any more: refresh the page."
+        if c["status"] == "running":
+            return None, f"{c['name']} is still running."
+        return {"type": "retry", "run": c["run"], "job": c["id"], "name": c["name"]}, ""
+    run = str(it.get("run") or "")
+    failed = [c for c in checks if c["status"] == "failed" and (not run or c["run"] == run)]
+    if not failed:
+        return None, "No job of the pipeline has failed."
+    run = run or failed[0]["run"]
+    return {"type": "retry", "run": run, "failed": True, "names": [c["name"] for c in failed if c["run"] == run][:40]}, ""
+
+
 def mrs_plan(mr, data, diffs, items, own=False):
     """(the actions for what the person ticked, an error). A comment on a line the diff doesn't show goes as a
     general comment that starts with where it was meant. An edit of the request itself is only for its author."""
@@ -6657,6 +6771,12 @@ def mrs_plan(mr, data, diffs, items, own=False):
                 return [], why
             if a:
                 actions.append(a)
+            continue
+        if kind == "retry":  # (anyone may ask: the host says whether they are allowed)
+            a, why = mrs_retry_action(mr, it)
+            if why:
+                return [], why
+            actions.append(a)
             continue
         if kind == "comment":
             p = pend.get(str(it.get("cid", "")))
@@ -6682,10 +6802,10 @@ def mrs_plan(mr, data, diffs, items, own=False):
             else:
                 actions.append({"type": "resolve", "tid": tid, "on": bool(it.get("on", True))})
         else:
-            return [], "kind: comment, reply or resolve"
+            return [], "kind: comment, reply, resolve, edit or retry"
     if not actions:
         return [], "Nothing is ticked to send."
-    if len({(a["type"], a.get("cid") or a.get("tid") or a.get("field")) for a in actions}) != len(actions):
+    if len({(a["type"], a.get("cid") or a.get("tid") or a.get("field") or a.get("job") or a.get("run")) for a in actions}) != len(actions):
         return [], "The same thing is ticked twice."
     return actions, ""
 
@@ -6696,6 +6816,10 @@ def mrs_show(a, mr):
         return {**a, "label": "Comment", "where": f"{a['path']}:{a['oldLine'] if a['side'] == 'old' else a['line']}"}
     if a["type"] == "note":
         return {**a, "label": "Comment", "where": "the conversation"}
+    if a["type"] == "retry":
+        if a.get("job"):
+            return {**a, "label": "Rerun", "where": f"the job {a['name']}", "body": f"Run the job {a['name']} again, on the same commit."}
+        return {**a, "label": "Rerun", "where": "the pipeline", "body": "Run its failed jobs again, on the same commit:\n" + "\n".join(f"  {n}" for n in a["names"])}
     if a["type"] == "edit":
         word = {"title": "Title", "description": "Description", "draft": "Draft", "labels": "Labels", "assignees": "Assignees", "reviewers": "Reviewers"}[a["field"]]
         if a["field"] == "draft":
@@ -6811,9 +6935,15 @@ def mrs_chat(state, key, b):
                 return 200, {"chat": chat_view(state, c), "reused": True}
     mrs_snapshot(state, key, mr, ctx)
     sel = b.get("context") if isinstance(b.get("context"), dict) else {}
+    job = {}
+    if sel.get("job"):  # (asking about a pipeline job: its log is read first, and the chat is pointed at it)
+        code, got = mrs_job(state, key, str(sel["job"]))
+        if code != 200:
+            return code, got
+        job = {"id": got["id"], "name": got["name"], "status": got["status"], "file": got["file"]}
     code, view = chat_new(state, {"kind": "mr", "project": ctx["repo"], "mr": key, "title": f"MR !{mrs_number(key)}: {mr.get('title', '')}"[:80],
                                   "mrContext": {"path": text_of(sel.get("path"), 400), "lines": text_of(sel.get("lines"), 40),
-                                                "hunk": str(sel.get("hunk") or "")[:6000]}})
+                                                "hunk": str(sel.get("hunk") or "")[:6000], "job": job}})
     if code != 200:
         return code, view
     mrs_change(key, lambda d: d["chats"].append(view["id"]))
@@ -6832,6 +6962,9 @@ def mrs_facts(c):
     rows += ["Changed files:"] + [f"  {f['path']} ({f.get('status', '')}, +{f.get('add', 0)} -{f.get('del', 0)})" for f in (mr.get("files") or [])[:80]]
     if sel.get("path"):
         rows += [f"The engineer has selected {sel['path']}" + (f" lines {sel['lines']}" if sel.get("lines") else "") + ":", sel.get("hunk", "")]
+    job = sel.get("job") if isinstance(sel.get("job"), dict) else {}
+    if job.get("file"):
+        rows += [f"The engineer is asking about the pipeline job \"{job.get('name', '')}\", which {job.get('status', 'ran')}. Its log is in: {job['file']}"]
     return "<mr>\n" + "\n".join(rows) + "\n</mr>"
 
 
@@ -14660,6 +14793,8 @@ def chat_argv(state, claude, c, model_flags=None):
             argv += ["--model", model]
     if c.get("kind") == "mr" and c.get("mr") and MRS_KEY.match(str(c["mr"])) and mrs_file(c["mr"], "files").is_dir():  # the request's files, and only those
         argv += ["--add-dir", mrs_file(c["mr"], "files").as_posix()]
+    if c.get("kind") in ("mr", "mrwork") and c.get("mr") and MRS_KEY.match(str(c["mr"])) and mrs_file(c["mr"], "jobs").is_dir():  # its pipeline jobs' logs
+        argv += ["--add-dir", mrs_file(c["mr"], "jobs").as_posix()]
     if not installed():
         argv += ["--plugin-dir", PLUGIN.as_posix()]  # for /tatty:side-chat
     for name in CHAT_PLUGINS:
@@ -16687,7 +16822,7 @@ class Handler(BaseHTTPRequestHandler):
                 return self.send(404, {"error": "no such feature"})
             key, why = mr_feature_key(st, folder)
             return self.send(200, {"key": key, "why": why, "link": merge_view(folder.name)["url"]})
-        if path in ("/api/mrs", "/api/mrs/one", "/api/mrs/diff", "/api/mrs/state"):
+        if path in ("/api/mrs", "/api/mrs/one", "/api/mrs/diff", "/api/mrs/state", "/api/mrs/job"):
             if path == "/api/mrs":
                 return self.send(200, mrs_list(st, q.get("force", [""])[0] == "1", q.get("quiet", [""])[0] == "1"))
             key = q.get("key", [""])[0]
@@ -16698,6 +16833,9 @@ class Handler(BaseHTTPRequestHandler):
                 return self.send(code, answer)
             if path == "/api/mrs/state":
                 return self.send(200, mrs_state_view(st, key))
+            if path == "/api/mrs/job":
+                code, answer = mrs_job(st, key, q.get("id", [""])[0], q.get("force", [""])[0] == "1")
+                return self.send(code, answer)
             return self.send(200, mrs_one(st, key, q.get("force", [""])[0] == "1"))
         if path == "/api/commit/diff":
             folder = feature_dir(q.get("name", [""])[0])
@@ -17124,6 +17262,7 @@ class Handler(BaseHTTPRequestHandler):
             todo = {"/api/mrs/seen": lambda: mrs_seen(st, key), "/api/mrs/recommend": lambda: mrs_recommend_start(st, key, b),
                     "/api/mrs/cancel": lambda: mrs_cancel(st, key, b), "/api/mrs/draft": lambda: mrs_draft_set(key, b),
                     "/api/mrs/select": lambda: mrs_select(st, key, b), "/api/mrs/work/changes": lambda: mrs_work_changes(st, key, b),
+                    "/api/mrs/work/job": lambda: mrs_work_job(st, key, b),
                     "/api/mrs/comment": lambda: mrs_comment(key, b), "/api/mrs/review": lambda: mrs_review_start(st, key, b),
                     "/api/mrs/again": lambda: mrs_again_start(st, key, b),
                     "/api/mrs/preview": lambda: mrs_preview(st, key, b), "/api/mrs/post": lambda: mrs_post(st, key, b),

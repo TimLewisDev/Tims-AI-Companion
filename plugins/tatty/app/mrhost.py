@@ -10,7 +10,8 @@ the host (see `normal`), so the page never knows which host it is looking at:
      "assignees": [name], "reviewers": [{"name", "state": approved|changes|commented|pending, "at"}], "labels": [name],
      "milestone", "created", "updated", "commits", "stats": {"add", "del", "files"},
      "mergeable": {"status": ok|conflicts|blocked|checking|"", "reasons": [text]}, "approvals": {"have", "need"},
-     "checks": [{"name", "status": passed|failed|running|skipped, "url", "note"}],
+     "checks": [{"name", "status": passed|failed|running|skipped, "url", "note",
+                 "id": the job's id ("" for an outside check), "run": its pipeline's / workflow run's id, "log": its log can be read}],
      "threads": [{"id", "url", "path", "line", "resolved", "outdated", "hunk", "sha" (the commit it was made on, or ""), "notes": [{"id", "author", "body", "created", "url"}]}]}
 
 and `diffs`, {path: the file's unified diff text}. A thread with no path is a general comment.
@@ -25,6 +26,7 @@ MAX_THREADS = 200
 MAX_FILES = 300
 MAX_NOTES = 50
 MAX_DIFF_CHARS = 400000  # a file's diff text kept, at most
+GITHUB_JOB = re.compile(r"/actions/runs/(\d+)/job/(\d+)")
 
 
 class HostError(Exception):
@@ -250,7 +252,8 @@ def gitlab(run, project, iid):
             st = {"success": "passed", "failed": "failed", "canceled": "failed", "running": "running", "pending": "running", "created": "running",
                   "waiting_for_resource": "running", "preparing": "running", "scheduled": "running"}.get(str(j.get("status")), "skipped")
             checks.append({"name": str(j["name"]), "status": st, "url": str(j.get("web_url") or ""),
-                           "note": ("allowed to fail" if j.get("allow_failure") and st == "failed" else str(j.get("stage") or ""))})
+                           "note": ("allowed to fail" if j.get("allow_failure") and st == "failed" else str(j.get("stage") or "")),
+                           "id": str(j.get("id") or ""), "run": str(pipe.get("id") or ""), "log": bool(j.get("id"))})
     checks.sort(key=lambda c: {"failed": 0, "running": 1, "passed": 2}.get(c["status"], 3))
     dms = str(mr.get("detailed_merge_status") or mr.get("merge_status") or "")
     why = {"ci_must_pass": "The pipeline must pass.", "ci_still_running": "The pipeline is still running.", "conflict": "It has merge conflicts.",
@@ -330,8 +333,10 @@ def github(run, owner, name, number):
         st = ("failed" if raw in ("FAILURE", "ERROR", "TIMED_OUT", "CANCELLED", "ACTION_REQUIRED", "STARTUP_FAILURE") else
               "running" if raw in ("IN_PROGRESS", "QUEUED", "PENDING", "WAITING", "REQUESTED", "EXPECTED", "") else
               "passed" if raw in ("SUCCESS", "NEUTRAL") else "skipped")
-        checks.append({"name": str(c.get("name") or c.get("context") or "check"), "status": st,
-                       "url": str(c.get("detailsUrl") or c.get("targetUrl") or ""), "note": raw.lower().replace("_", " ")})
+        url = str(c.get("detailsUrl") or c.get("targetUrl") or "")
+        job = GITHUB_JOB.search(url)  # (a check run of the repository's own Actions: its log can be read; an outside status can't)
+        checks.append({"name": str(c.get("name") or c.get("context") or "check"), "status": st, "url": url, "note": raw.lower().replace("_", " "),
+                       "id": job.group(2) if job else "", "run": job.group(1) if job else "", "log": bool(job)})
     checks.sort(key=lambda c: {"failed": 0, "running": 1, "passed": 2}.get(c["status"], 3))
     bad = any(c["status"] == "failed" for c in checks)
     busy = any(c["status"] == "running" for c in checks)

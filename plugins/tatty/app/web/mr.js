@@ -159,7 +159,7 @@ const mrSignal = (cls, icon, label, state, build) => {
   const b = el("button", { type: "button", class: "mr-sig " + cls + " " + state }, el("span", { class: "mr-sig-ic", "aria-hidden": "true" }, icon), el("span", { class: "mr-sig-label" }, label));
   return build ? mrPop(b, build) : b;
 };
-const mrSignals = (mr, counted) => {
+const mrSignals = (mr, counted, onJob) => {  // onJob(check): a job in the checks card opens it (the request's page)
   const out = [];
   const open = mr.threads.filter(mrOpen);
   const num = el("b", {}, "");
@@ -176,7 +176,9 @@ const mrSignals = (mr, counted) => {
     const state = pipe === "failed" || failed.length ? "bad" : pipe === "running" || running.length ? "run" : "ok";
     const label = failed.length ? `${failed.length} of ${checks.length} checks failed` : state === "bad" ? "Checks failed" : state === "run" ? (running.length ? `${running.length} check${running.length === 1 ? "" : "s"} running` : "Checks running") : "Checks passed";
     out.push(mrSignal("checks", state === "ok" ? "✓" : state === "bad" ? "✕" : "◔", label, state, () => checks.length ? el("div", {}, el("strong", {}, label),
-      el("ul", { class: "mr-poplist mr-jobs" }, checks.slice(0, 14).map(c => el("li", { class: "job " + c.status }, el("span", { class: "dot" }), c.url ? el("a", { href: c.url, target: "_blank", rel: "noopener" }, c.name) : el("span", {}, c.name),
+      el("ul", { class: "mr-poplist mr-jobs" }, checks.slice(0, 14).map(c => el("li", { class: "job " + c.status }, el("span", { class: "dot" }),
+        onJob && c.id ? el("button", { type: "button", class: "linkish mr-job-open", onclick: () => { mrPopHide(); onJob(c); } }, c.name)
+          : c.url ? el("a", { href: c.url, target: "_blank", rel: "noopener" }, c.name) : el("span", {}, c.name),
         el("span", { class: "dim small" }, c.note ? ` ${c.note}` : ""))), checks.length > 14 ? el("li", { class: "dim" }, `and ${checks.length - 14} more`) : "")) :
       el("div", {}, label, mr.pipeline && mr.pipeline.url ? [" ", el("a", { href: mr.pipeline.url, target: "_blank", rel: "noopener" }, "open the pipeline")] : "")));
   }

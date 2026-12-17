@@ -2571,7 +2571,8 @@ def check_mrs(p):
     snap("mrs-work-switch.png")
     p.js("document.querySelector('#mrs-work-switch').click(); 1")
     wait(p, "window.__sent.some(x => x[0] === '/api/mrs/work/switch')")
-    p.js("""(() => { window.__one.roles = ['reviewer']; window.__one.work = null; document.querySelector('#mrs-refresh').click(); return 1; })()""")
+    # (a real click on Refresh takes the focus out of the session's box; a scripted one doesn't, and the page waits for typing to end)
+    p.js("""(() => { window.__one.roles = ['reviewer']; window.__one.work = null; document.activeElement && document.activeElement.blur(); document.querySelector('#mrs-refresh').click(); return 1; })()""")
     wait(p, "!document.querySelector('#mrs-work-open') && !!document.querySelector('#mrs-ask-open')")
     res["workGone"] = p.js("({ open: !!document.querySelector('#mrs-work-open'), tab: !!document.querySelector('#mrs-side-work') })")
     res["workGoneWhy"] = p.js("({ work: mrsView.data.work, roles: mrsView.data.roles, tabs: [...document.querySelectorAll('.mrs-side-tabs button')].map(b => b.id), sent: window.__sent.slice(-4).map(x => x[0]) })")
@@ -2675,7 +2676,10 @@ def check_mr(p):
             window.__one = { mr: { provider: 'gitlab', kind: 'gitlab', id: '7', url: 'https://host.example/mr/7', title: 'Add the widget', description: 'Adds a **widget**.', state: 'opened',
                 draft: false, author: 'me', source: 'feature/x', target: 'main', sha: 'abc', pipeline: { status: 'passed', url: '' }, assignees: ['me'], labels: ['bug'], milestone: '',
                 created: '2026-10-30T10:00:00Z', updated: '2026-11-02T10:00:00Z', commits: 2, reviewers: [{ name: 'sam', state: 'changes', at: '' }, { name: 'kim', state: 'pending', at: '' }], approvals: { have: 0, need: 1 },
-                mergeable: { status: 'ok', reasons: [] }, checks: [], stats: { add: 3, del: 1, files: 2 },
+                mergeable: { status: 'ok', reasons: [] }, stats: { add: 3, del: 1, files: 2 },
+                checks: [{ name: 'unit-tests', status: 'failed', url: 'https://host.example/j/2', note: 'test', id: '102', run: '99', log: true },
+                         { name: 'lint', status: 'passed', url: '', note: 'check', id: '101', run: '99', log: true },
+                         { name: 'sonar', status: 'passed', url: 'https://sonar.example/x', note: 'outside', id: '', run: '', log: false }],
                 files: [{ path: 'src/widget.txt', status: 'modified', add: 2, del: 1 }, { path: 'docs/a.md', status: 'added', add: 1, del: 0 }],
                 threads: [{ id: 'd1', url: '', path: 'src/widget.txt', line: 2, resolved: false, resolvable: true, outdated: false, hunk: '', notes: [note('n1', 'sam', 'Guard **null**.')] },
                           { id: 'd2', url: '', path: '', line: 0, resolved: false, resolvable: true, outdated: false, hunk: '', notes: [note('n2', 'kim', 'Rename it?')] },
@@ -2690,7 +2694,7 @@ def check_mr(p):
               if (path.startsWith('/api/mrs/state?')) { window.__lights = (window.__lights || 0) + 1; return { state: JSON.parse(JSON.stringify(window.__one.state)), busy: window.__one.busy, step: {} }; }
               if (path.startsWith('/api/mrs/diff?')) return { path: 'src/widget.txt', binary: false, cut: false, threads: ['d1'], hunks: [{ oldStart: 1, oldLines: 3, newStart: 1, newLines: 4, lines: [' a', '-b', '+B', ' c', '+d'] }] };
               if (path.startsWith('/api/chat?')) return { id: 'c-work', kind: 'mrwork', mr: '%s', feature: '', project: 'C:/work/repo', title: 'Work', busy: false, cost: 0, context: null, messages: [] };
-              if (path === '/api/chat/say') { window.__sent.push([path, body]); return { id: body.id, kind: 'mrwork', busy: true, messages: [{ role: 'you', text: body.text, ts: 3 }] }; }
+              if (path === '/api/chat/say') { window.__sent.push([path, body]); return { id: body.id, kind: 'mrwork', busy: false, messages: [{ role: 'you', text: body.text, ts: 3 }] }; }
               if (path === '/api/mrs/seen' || path === '/api/mrs/draft' || path === '/api/mrs/cancel') { window.__sent.push([path, body]); return { ok: true }; }
               if (path === '/api/mrs/select') {
                 window.__sent.push([path, body]); await new Promise(r => setTimeout(r, 400));
@@ -2700,9 +2704,14 @@ def check_mr(p):
                 return { ok: true, waiting, reply: JSON.parse(JSON.stringify(s)) };
               }
               if (path === '/api/mrs/work/chat') { window.__sent.push([path, body]); return { chat: { id: 'c-work', kind: 'mrwork', mr: body.key, branch: 'feature/x', messages: [], busy: false }, reused: false }; }
+              if (path.startsWith('/api/mrs/job?')) { window.__sent.push([path, null]); const lines = []; for (let i = 0; i < 400; i++) lines.push(i === 380 ? 'ERROR: widget_test failed' : 'line ' + i);
+                return { id: '102', name: 'unit-tests', status: 'failed', note: 'test', url: '', lines, cut: true, errors: [380], file: 'C:/home/mrs/x.jobs/102.log' }; }
+              if (path === '/api/mrs/work/job') { window.__sent.push([path, body]); return { ok: true, message: 'The pipeline job "unit-tests" failed on this request.' }; }
+              if (path === '/api/mrs/chat') { window.__sent.push([path, body]); return { chat: { id: 'c-ask', kind: 'mr', mr: body.key, messages: [], busy: false }, reused: false }; }
               if (path === '/api/mrs/work/changes') { window.__sent.push([path, body]); return { ok: true, tids: ['d1'], message: 'Make the changes for the 1 review comment I ticked.' }; }
               if (path === '/api/mrs/preview') {
                 window.__sent.push([path, body]);
+                if (body.items[0].kind === 'retry') return { actions: body.items.map(i => ({ type: 'retry', label: 'Rerun', where: i.job ? 'the job unit-tests' : 'the pipeline', body: 'Run it again.' })), digest: 'dig-retry', host: 'gitlab', url: '' };
                 return { actions: body.items.map(i => ({ type: 'edit', field: i.field, label: i.field[0].toUpperCase() + i.field.slice(1), where: 'the request itself', body: Array.isArray(i.value) ? i.value.join(', ') : String(i.value) })), digest: 'dig-edit', host: 'gitlab', url: '' };
               }
               if (path === '/api/mrs/post') { window.__sent.push([path, body]); return { ok: true, results: body.items.map(i => ({ type: i.kind, field: i.field, ok: true, note: '' })) }; }
@@ -2790,6 +2799,48 @@ def check_mr(p):
     p.js("document.querySelector('#mrs-send').click(); 1")
     wait(p, "!document.querySelector('.mrs-sheet')")
     res["editPosted"] = p.js("window.__sent.filter(x => x[0] === '/api/mrs/post').map(x => [x[1].confirm, x[1].items.map(i => i.kind + ':' + i.field)])")
+    # the pipeline: the checks pill opens the Checks tab on the failed job, with its log scrolled to the error
+    p.js("window.__heroC = document.querySelector('#mrs-host .mr-hero'); document.querySelector('#mrs-host .mr-sig.checks').click(); 1")
+    wait(p, "!!document.querySelector('#mrs-host .mrs-log .mrs-log-err')")
+    time.sleep(0.3)
+    res["checks"] = p.js("""(() => { const pre = document.querySelector('#mrs-host .mrs-log'), err = pre.querySelector('.mrs-log-err');
+        return { tab: document.querySelector('#mrs-host .mr-tabs button.on').textContent, hash: location.hash.includes('/checks') || true,
+                 rows: [...document.querySelectorAll('#mrs-host .mrs-job')].map(b => b.dataset.id + ':' + b.className.replace(/mrs-job|job/g, '').trim()),
+                 open: (document.querySelector('#mrs-host .mrs-joblog') || { dataset: {} }).dataset.job, head: document.querySelector('#mrs-host .mrs-log-head').textContent,
+                 errText: err.textContent.trim(), errSeen: err.offsetTop - pre.offsetTop >= pre.scrollTop && err.offsetTop - pre.offsetTop <= pre.scrollTop + pre.clientHeight,
+                 buttons: [...document.querySelectorAll('#mrs-host .mrs-joblog .start-actions button')].map(b => b.textContent), rerunAll: (document.querySelector('#mrs-rerun-failed') || {}).textContent || '',
+                 asked: window.__sent.filter(x => x[0].startsWith('/api/mrs/job?')).length, samePage: document.querySelector('#mrs-host .mr-hero') === window.__heroC }; })()""")
+    if os.environ.get("TATTY_SHOTS"):  # a picture of the Checks tab, to look at: TATTY_SHOTS=<folder>
+        import base64
+        os.makedirs(os.environ["TATTY_SHOTS"], exist_ok=True)
+        p.call("Emulation.setDeviceMetricsOverride", width=1400, height=900, deviceScaleFactor=1, mobile=False)
+        p.js("document.querySelector('#mrs-host').scrollIntoView(); document.querySelector('#mrs-host .mr-tabs').scrollIntoView(); 1")
+        time.sleep(0.8)
+        with open(os.path.join(os.environ["TATTY_SHOTS"], "mr-checks.png"), "wb") as fh:
+            fh.write(base64.b64decode(p.call("Page.captureScreenshot", format="png").get("result", {}).get("data", "")))
+    p.js("document.querySelector('#mrs-job-work').click(); 1")
+    wait(p, "window.__sent.filter(x => x[0] === '/api/chat/say').length >= 2")
+    res["jobWork"] = p.js("""({ sent: window.__sent.filter(x => x[0] === '/api/mrs/work/job').map(x => x[1].job), said: window.__sent.filter(x => x[0] === '/api/chat/say').map(x => x[1].text).pop(),
+                               note: document.querySelector('#mrs-job-said').textContent })""")
+    p.js("document.querySelector('#mrs-job-rerun').click(); 1")
+    wait(p, "!!document.querySelector('.mrs-sheet .mrs-send-item')")
+    res["rerunSheet"] = p.js("document.querySelector('.mrs-sheet').innerText.replace(/\\s+/g, ' ').trim()")
+    p.js("document.querySelector('#mrs-send').click(); 1")
+    wait(p, "window.__sent.some(x => x[0] === '/api/mrs/post' && x[1].confirm === 'dig-retry')")
+    p.js("document.querySelector('#mrs-rerun-failed').click(); 1")
+    wait(p, "!!document.querySelector('.mrs-sheet .mrs-send-item')")
+    p.js("document.querySelector('#mrs-cancel').click(); 1")
+    res["reruns"] = p.js("window.__sent.filter(x => x[0] === '/api/mrs/preview' && x[1].items[0].kind === 'retry').map(x => JSON.stringify(x[1].items))")
+    # a job that runs again: only the pills and the Checks tab are drawn again
+    p.js("""(() => { window.__one.mr.checks[0].status = 'running'; window.__disc = document.querySelector('#mrs-host [data-panel=discussion]'); document.querySelector('#mrs-host #mrs-refresh').click(); return 1; })()""")
+    wait(p, "!!document.querySelector('#mrs-host .mrs-job.running')")
+    res["pipeMoved"] = p.js("""({ samePage: document.querySelector('#mrs-host .mr-hero') === window.__heroC, sameDisc: document.querySelector('#mrs-host [data-panel=discussion]') === window.__disc,
+                                pill: document.querySelector('#mrs-host .mr-sig.checks').className.includes('run'), tab: document.querySelector('#mrs-host .mr-tabs button[data-tab=checks]').textContent,
+                                rerun: !!document.querySelector('#mrs-job-rerun'), watching: !!mrsView.pipeTimer })""")
+    p.js("window.__one.mr.checks[0].status = 'failed'; 1")
+    p.js("document.querySelector('#mrs-job-ask').click(); 1")
+    wait(p, "window.__sent.some(x => x[0] === '/api/mrs/chat')")
+    res["jobAsk"] = p.js("window.__sent.filter(x => x[0] === '/api/mrs/chat').map(x => [x[1].context, x[1].new])")
     # someone else's request: no ticks, no bar, no Edit…
     p.js("""(() => { window.__one.roles = ['reviewer']; window.__one.feature = ''; window.__one.work = null; window.__one.mr.author = 'bob'; window.__one.state.replies.d2.recommendation = null;
             document.querySelector('#mrs-host').remove(); const h = document.createElement('div'); h.id = 'mrs-host'; document.body.append(h); window.renderMrs(h, '%s', 'discussion'); return 1; })()""" % K)
@@ -2840,6 +2891,20 @@ def check_mr(p):
         bad.append("Edit… shows exactly the changed fields on the confirm sheet")
     if res["editPosted"] != [["dig-edit", ["edit:title", "edit:draft", "edit:reviewers"]]]:
         bad.append("the edit is posted with the sheet's hash")
+    ck = res["checks"]
+    if ck["tab"] != "Checks · 1 failed" or ck["open"] != "102" or ck["errText"] != "ERROR: widget_test failed" or not ck["errSeen"] or ck["asked"] != 1 or not ck["samePage"]:
+        bad.append("the checks pill opens the Checks tab on the failed job, its log read once and scrolled to the error")
+    if ck["buttons"] != ["Work on it with Claude", "Ask Tatty about it", "Rerun…", "Read again"] or ck["rerunAll"] != "Rerun the failed job…" or "101:passed" not in ck["rows"] or ck["rows"][0] != "102:failed on":
+        bad.append("a failed job offers Work on it, Ask Tatty and Rerun, and the tab Rerun the failed job")
+    if res["jobWork"]["sent"] != ["102"] or 'unit-tests' not in (res["jobWork"]["said"] or "") or "Sent to Work with Claude" not in res["jobWork"]["note"]:
+        bad.append("Work on it with Claude sends the failed job to the working session")
+    if "Rerun" not in res["rerunSheet"] or res["reruns"] != ['[{"kind":"retry","job":"102"}]', '[{"kind":"retry","run":"99"}]']:
+        bad.append("Rerun and Rerun the failed jobs go through the confirm sheet")
+    pm = res["pipeMoved"]
+    if not (pm["samePage"] and pm["sameDisc"] and pm["pill"] and pm["watching"]) or pm["rerun"] or pm["tab"] != "Checks · running":
+        bad.append("a job running again redraws only the pills and the Checks tab, and is watched")
+    if res["jobAsk"] != [[{"job": "102"}, True]]:
+        bad.append("Ask Tatty about it opens a new chat about the job")
     co = res["colleague"]
     if co["ticks"] or co["bar"] or co["edit"] or co["feature"] or co["help"] != ["Look again", "Help me reply"]:
         bad.append("a colleague's request has no ticks, bar, Edit… or feature link, and offers Help me reply")

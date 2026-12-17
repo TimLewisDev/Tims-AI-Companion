@@ -777,9 +777,13 @@ are therefore Tatty's own, outside the workflow's records:
   `claude -p` that may read the request's changed files (Read, Glob, Grep); ticking "Make this change" on
   comments and pressing "Make N changes" writes them to `<project home>/mrs/<key>.changes.md` and sends the
   Work with Claude session (`/tatty:mr-work`) a message to make and commit them; once the branch has that
-  commit, the ticked comments' reply drafts say "Fixed in <sha>". Every write to the host (a reply, a
-  resolve, an edit of the request's title, description, draft mark, labels, assignees or reviewers) goes
-  only from the confirm sheet, as for any request there. Only GitLab and GitHub are read; another host
+  commit, the ticked comments' reply drafts say "Fixed in <sha>". The request's Checks tab lists its
+  pipeline jobs; a job's log is read when it is opened (`glab api projects/<path>/jobs/<id>/trace`, or
+  `gh api repos/<path>/actions/jobs/<id>/logs`), kept cleaned in `<project home>/mrs/<key>.jobs/<id>.log`,
+  and can be sent to the Work with Claude session (on the person's own request) or asked about in Ask
+  Tatty. Every write to the host (a reply, a resolve, an edit of the request's title, description, draft
+  mark, labels, assignees or reviewers, running a job or a pipeline's failed jobs again) goes only from
+  the confirm sheet, as for any request there. Only GitLab and GitHub are read; another host
   says so and links to the request. The toolbox is not involved.
 
 ## What Tatty keeps of its own

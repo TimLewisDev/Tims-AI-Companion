@@ -1879,7 +1879,8 @@ post /api/mr/host '{"host":""}' >/dev/null
 # the host's CLI stands in: glab answers with canned JSON by what it is asked, and keeps every write apart (glab.writes)
 printf '%s' '{"iid":17,"title":"Add the widget","description":"Adds a widget.","state":"opened","draft":false,"web_url":"https://gitlab.example.com/group/proj/-/merge_requests/17","source_branch":"feature/Mr-Demo","target_branch":"main","sha":"abc123","diff_refs":{"base_sha":"b1","start_sha":"s1","head_sha":"abc123"},"author":{"username":"alex"},"head_pipeline":{"id":99,"status":"failed","web_url":"https://gitlab.example.com/p/1"},"assignees":[{"username":"alex"}],"reviewers":[{"username":"sam"},{"username":"robin"}],"labels":["bug","ui"],"milestone":{"title":"Sprint 4"},"created_at":"2026-10-30T10:00:00Z","updated_at":"2026-11-02T10:00:00Z","detailed_merge_status":"discussions_not_resolved","has_conflicts":false}' >"$T/mr-mr.json"
 printf '%s' '{"approvals_required":2,"approved_by":[{"user":{"username":"robin"}}]}' >"$T/mr-approvals.json"
-printf '%s' '[{"name":"lint","status":"success","web_url":"https://gitlab.example.com/j/1","stage":"check"},{"name":"unit-tests","status":"failed","web_url":"https://gitlab.example.com/j/2","stage":"test"},{"name":"build","status":"running","web_url":"","stage":"build"}]' >"$T/mr-jobs.json"
+printf '%s' '[{"id":101,"name":"lint","status":"success","web_url":"https://gitlab.example.com/j/1","stage":"check"},{"id":102,"name":"unit-tests","status":"failed","web_url":"https://gitlab.example.com/j/2","stage":"test"},{"id":103,"name":"build","status":"running","web_url":"","stage":"build"}]' >"$T/mr-jobs.json"
+printf 'section_start:1700000000:step_script\r\033[0K\033[32;1mRunning tests\033[0m\nok 1\nok 2\n\033[31;1mERROR: widget_test failed\033[0m\nprogress 10%%\rprogress 100%%\nsection_end:1700000001:step_script\r\033[0K\nexit code 1\n' >"$T/mr-trace.txt"
 printf '%s' '[{"id":"d1","notes":[{"id":11,"system":false,"body":"Please guard against null here.","author":{"username":"sam"},"created_at":"2026-11-01T10:00:00Z","resolvable":true,"resolved":false,"position":{"new_path":"src/widget.txt","new_line":2}},{"id":12,"system":false,"body":"Thanks.","author":{"username":"alex"},"created_at":"2026-11-01T11:00:00Z","resolvable":true,"resolved":false}]},{"id":"d2","notes":[{"id":21,"system":false,"body":"Looks good overall.","author":{"username":"sam"},"created_at":"2026-11-02T10:00:00Z","resolvable":false}]},{"id":"d3","notes":[{"id":31,"system":true,"body":"added 1 commit","author":{"username":"alex"}}]},{"id":"d4","notes":[{"id":41,"system":false,"body":"Typo.","author":{"username":"sam"},"created_at":"2026-11-03T10:00:00Z","resolvable":true,"resolved":true,"position":{"new_path":"docs/a.md","new_line":1}}]},{"id":"d5","notes":[{"id":61,"system":false,"body":"Rename this?","author":{"username":"sam"},"created_at":"2026-11-04T10:00:00Z","resolvable":true,"resolved":false,"position":{"new_path":"src/widget.txt","new_line":3}}]},{"id":"bad id;","notes":[{"id":51,"system":false,"body":"x"}]}]' >"$T/mr-disc.json"
 printf '%s' '{"changes":[{"old_path":"src/widget.txt","new_path":"src/widget.txt","new_file":false,"deleted_file":false,"renamed_file":false,"diff":"@@ -1,3 +1,4 @@\n a\n-b\n+B\n c\n+d\n"},{"old_path":"docs/a.md","new_path":"docs/a.md","new_file":true,"deleted_file":false,"renamed_file":false,"diff":"@@ -0,0 +1 @@\n+hello\n"}]}' >"$T/mr-changes.json"
 cat >"$T/glab.sh" <<'EOS'
@@ -1899,6 +1900,7 @@ case "$*" in
 */discussions*) cat "$d/mr-disc.json" ;;
 */changes*) cat "$d/mr-changes.json" ;;
 */approvals*) cat "$d/mr-approvals.json" ;;
+*/trace*) cat "$d/mr-trace.txt" ;;
 */jobs*) cat "$d/mr-jobs.json" ;;
 *"api projects/"*) cat "$d/mr-mr.json" ;;
 esac
@@ -2074,13 +2076,44 @@ mrq preview "{\"key\":\"$K17\",\"items\":[{\"kind\":\"edit\",\"field\":\"reviewe
 mrq post "{\"key\":\"$K17\",\"items\":[{\"kind\":\"edit\",\"field\":\"reviewers\",\"value\":[\"nobody\"]}],\"confirm\":\"$DIG\"}" >/dev/null
 [ "$(pick "$T/mj" "(d['ok'], 'no user called nobody' in d['results'][0]['note'])")" = "(False, True)" ] && ok "a name GitLab doesn't know: nothing is changed, and it says which" || bad "an unknown user" "$(cat "$T/mj")"
 hasnt "never a merge" "$T/glab.log" "merge_requests/17/merge"
+# a pipeline job: its log, read from the host when asked, and run again through the confirm sheet
+[ "$(pick "$T/j3" "[(c['name'], c['id'], c['run'], c['log']) for c in d['mr']['checks']][0]")" = "('unit-tests', '102', '99', True)" ] && ok "a job knows its id and its pipeline's" || bad "a job's ids" "$(pick "$T/j3" "d['mr']['checks']")"
+N3=$(wc -l <"$T/glab.log")
+get "/api/mrs/job?key=$K17&id=102" >"$T/j"
+pick "$T/j" "(d['name'], d['status'], d['lines'], d['errors'], d['cut'])" >"$T/f"
+[ "$(cat "$T/f")" = "('unit-tests', 'failed', ['Running tests', 'ok 1', 'ok 2', 'ERROR: widget_test failed', 'progress 100%', '', 'exit code 1'], [3, 6], False)" ] && ok "the job's log, without the terminal's colours, GitLab's section marks or a progress line's earlier states" || bad "the job's log, cleaned" "$(cat "$T/f")"
+has "read from the job's trace" "$T/glab.log" "projects/group%2Fproj/jobs/102/trace"
+JOBF=$(pick "$T/j" "d['file']")
+[ -f "$JOBF" ] && grep -q "ERROR: widget_test failed" "$JOBF" && ok "and kept in a file, for a session to read" || bad "the job's file" "$JOBF"
+N4=$(wc -l <"$T/glab.log")
+get "/api/mrs/job?key=$K17&id=102" >/dev/null
+[ "$(wc -l <"$T/glab.log")" = "$N4" ] && ok "a finished job's log is read once" || bad "a finished job's log is read again"
+get "/api/mrs/job?key=$K17&id=102&force=1" >/dev/null
+[ "$(wc -l <"$T/glab.log")" -gt "$N4" ] && ok "unless Read again asks" || bad "Read again"
+[ "$(code -H "X-TT-Token: $K" "$U/api/mrs/job?key=$K17&id=999")" = 404 ] && ok "a job that isn't on the pipeline" || bad "an unknown job"
+[ "$(mrq work/job "{\"key\":\"$K17\",\"job\":\"102\"}")" = 200 ] && ok "Work on it with Claude: the failed job goes to the working session" || bad "work on a job" "$(cat "$T/mj")"
+has "with its log's file" "$T/mj" "$(basename "$JOBF")"
+has "and what to do with it" "$T/mj" "If this branch's code is the cause"
+[ "$(mrq chat "{\"key\":\"$K17\",\"new\":true,\"context\":{\"job\":\"102\"}}")" = 200 ] && ok "Ask Tatty about a job opens a chat about it" || bad "ask about a job" "$(cat "$T/mj")"
+[ ! -e "$T/glab.writes" ] || [ "$(grep -c retry "$T/glab.writes")" = 0 ] && ok "reading a job writes nothing" || bad "reading a job wrote"
+[ "$(mrq preview "{\"key\":\"$K17\",\"items\":[{\"kind\":\"retry\",\"job\":\"102\"}]}")" = 200 ] && ok "Rerun is shown before it goes" || bad "rerun preview" "$(cat "$T/mj")"
+pick "$T/mj" "[(a['label'], a['where'], a['body']) for a in d['actions']]" >"$T/f"
+has "saying which job" "$T/f" "('Rerun', 'the job unit-tests', 'Run the job unit-tests again, on the same commit.')"
+DIG=$(pick "$T/mj" "d['digest']")
+[ "$(mrq post "{\"key\":\"$K17\",\"items\":[{\"kind\":\"retry\",\"job\":\"102\"}],\"confirm\":\"$DIG\"}")" = 200 ] && [ "$(pick "$T/mj" "d['ok']")" = True ] && ok "the confirmed rerun is sent" || bad "rerun" "$(cat "$T/mj")"
+has "GitLab: the job is retried" "$T/glab.writes" "--method POST projects/group%2Fproj/jobs/102/retry"
+[ "$(mrq preview "{\"key\":\"$K17\",\"items\":[{\"kind\":\"retry\",\"job\":\"103\"}]}")" = 400 ] && ok "a running job isn't run again" || bad "rerun of a running job"
+mrq preview "{\"key\":\"$K17\",\"items\":[{\"kind\":\"retry\",\"run\":\"99\"}]}" >/dev/null; DIG=$(pick "$T/mj" "d['digest']")
+has "Rerun the failed jobs names them" "$T/mj" "unit-tests"
+hasnt "and only them" "$T/mj" "lint"
+[ "$(mrq post "{\"key\":\"$K17\",\"items\":[{\"kind\":\"retry\",\"run\":\"99\"}],\"confirm\":\"$DIG\"}")" = 200 ] && has "GitLab: the pipeline's failed jobs are retried" "$T/glab.writes" "--method POST projects/group%2Fproj/pipelines/99/retry" || bad "rerun failed" "$(cat "$T/mj")"
 # no command for the host: it says so and links to it
 post /api/mr/host '{"host":"bitbucket"}' >/dev/null
 get "/api/mr/key?name=Mr%20Demo" >"$T/j"
 [ "$(pick "$T/j" "(d['key'], 'only GitLab and GitHub' in d['why'], d['link'])")" = "('', True, 'https://gitlab.example.com/group/proj/-/merge_requests/17')" ] && ok "another host: no key, why, and the link" || bad "another host" "$(cat "$T/j")"
 # GitHub, through gh
 post /api/mr/host '{"host":"github"}' >/dev/null
-printf '%s' '{"number":17,"title":"Add the widget","body":"Adds it.","state":"OPEN","isDraft":true,"author":{"login":"alex"},"headRefName":"feature/Mr-Demo","baseRefName":"main","url":"https://github.example.com/group/proj/pull/17","headRefOid":"abc","statusCheckRollup":[{"name":"build","conclusion":"FAILURE","detailsUrl":"https://github.example.com/runs/1"},{"name":"lint","conclusion":"SUCCESS"}],"assignees":[{"login":"alex"}],"labels":[{"name":"bug"}],"milestone":{"title":"Sprint 4"},"reviewRequests":[{"__typename":"User","login":"kim"}],"latestReviews":[{"author":{"login":"sam"},"state":"CHANGES_REQUESTED","submittedAt":"2026-11-01T10:00:00Z"},{"author":{"login":"robin"},"state":"APPROVED","submittedAt":"2026-11-01T11:00:00Z"}],"reviewDecision":"CHANGES_REQUESTED","mergeable":"MERGEABLE","mergeStateStatus":"BLOCKED","createdAt":"2026-10-30T10:00:00Z","updatedAt":"2026-11-02T10:00:00Z","commits":[{"oid":"1"},{"oid":"2"}]}' >"$T/gh-pr.json"
+printf '%s' '{"number":17,"title":"Add the widget","body":"Adds it.","state":"OPEN","isDraft":true,"author":{"login":"alex"},"headRefName":"feature/Mr-Demo","baseRefName":"main","url":"https://github.example.com/group/proj/pull/17","headRefOid":"abc","statusCheckRollup":[{"name":"build","conclusion":"FAILURE","detailsUrl":"https://github.example.com/group/proj/actions/runs/555/job/777"},{"name":"lint","conclusion":"SUCCESS"}],"assignees":[{"login":"alex"}],"labels":[{"name":"bug"}],"milestone":{"title":"Sprint 4"},"reviewRequests":[{"__typename":"User","login":"kim"}],"latestReviews":[{"author":{"login":"sam"},"state":"CHANGES_REQUESTED","submittedAt":"2026-11-01T10:00:00Z"},{"author":{"login":"robin"},"state":"APPROVED","submittedAt":"2026-11-01T11:00:00Z"}],"reviewDecision":"CHANGES_REQUESTED","mergeable":"MERGEABLE","mergeStateStatus":"BLOCKED","createdAt":"2026-10-30T10:00:00Z","updatedAt":"2026-11-02T10:00:00Z","commits":[{"oid":"1"},{"oid":"2"}]}' >"$T/gh-pr.json"
 printf '%s' '{"data":{"repository":{"pullRequest":{"reviewThreads":{"nodes":[{"id":"PRRT_1","isResolved":false,"isOutdated":false,"path":"src/widget.txt","line":2,"originalLine":2,"comments":{"nodes":[{"id":"C1","author":{"login":"sam"},"body":"Guard this.","createdAt":"2026-11-01T10:00:00Z","url":"https://github.example.com/group/proj/pull/17#r1","diffHunk":"@@ -1,3 +1,4 @@\n a\n-b\n+B"}]}}]},"comments":{"nodes":[{"id":"IC_1","author":{"login":"sam"},"body":"Nice.","createdAt":"2026-11-02T10:00:00Z","url":"https://github.example.com/group/proj/pull/17#c1"}]}}}}}' >"$T/gh-gql.json"
 printf 'diff --git a/src/widget.txt b/src/widget.txt\nindex 1..2 100644\n--- a/src/widget.txt\n+++ b/src/widget.txt\n@@ -1,3 +1,4 @@\n a\n-b\n+B\n c\n+d\n' >"$T/gh-diff.txt"
 cat >"$T/gh.sh" <<'EOS'
@@ -2094,6 +2127,8 @@ case "$*" in
 "api graphql"*) cat "$d/gh-gql.json" ;;
 "pr diff"*) cat "$d/gh-diff.txt" ;;
 "pr edit"*|"pr ready"*) echo "https://github.example.com/group/proj/pull/17" ;;
+"api repos/"*"/logs") printf '2026-11-01T10:00:00.1234567Z Run tests\n2026-11-01T10:00:01.1234567Z ##[error]Process completed with exit code 1.\n' ;;
+"api --method POST repos/"*) echo '{}' ;;
 esac
 EOS
 : >"$T/gh.log"
@@ -2121,6 +2156,17 @@ has "the description read from standard input" "$T/gh.log" "BODY Adds it, guarde
 has "and ready for review" "$T/gh.log" "pr ready 17 -R group/proj"
 hasnt "nothing was merged" "$T/gh.log" "pr merge"
 hasnt "no review was submitted" "$T/gh.log" "submitPullRequestReview"
+get "/api/mrs/one?key=$KG&force=1" >"$T/j"
+[ "$(pick "$T/j" "[(c['name'], c['id'], c['run'], c['log']) for c in d['mr']['checks']]")" = "[('build', '777', '555', True), ('lint', '', '', False)]" ] && ok "GitHub: a check of the repository's Actions has its job, an outside one hasn't" || bad "GitHub job ids" "$(pick "$T/j" "d['mr']['checks']")"
+get "/api/mrs/job?key=$KG&id=777" >"$T/j"
+[ "$(pick "$T/j" "(d['lines'], d['errors'])")" = "(['Run tests', '##[error]Process completed with exit code 1.'], [1])" ] && ok "GitHub: the job's log, without its time stamps" || bad "GitHub job log" "$(cat "$T/j")"
+has "read from the Actions job" "$T/gh.log" "api repos/group/proj/actions/jobs/777/logs"
+for it in '{"kind":"retry","job":"777"}' '{"kind":"retry","run":"555"}'; do
+  mrq preview "{\"key\":\"$KG\",\"items\":[$it]}" >/dev/null; DIG=$(pick "$T/mj" "d['digest']")
+  mrq post "{\"key\":\"$KG\",\"items\":[$it],\"confirm\":\"$DIG\"}" >/dev/null
+done
+has "GitHub: one job run again" "$T/gh.log" "api --method POST repos/group/proj/actions/jobs/777/rerun"
+has "GitHub: a run's failed jobs run again" "$T/gh.log" "api --method POST repos/group/proj/actions/runs/555/rerun-failed-jobs"
 rm -f "$T/gh.sh"
 post /api/mr/host '{"host":""}' >/dev/null
 fi

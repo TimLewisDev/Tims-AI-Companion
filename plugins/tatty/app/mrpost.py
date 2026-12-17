@@ -13,9 +13,12 @@ The actions, one shape whatever the host:
     {"type": "resolve", "tid", "on": true|false}                                      resolve or reopen a thread
     {"type": "edit", "field", "value", "was"}                                         change the request itself (its author
         only): title, description, draft (true|false), labels, assignees, reviewers (lists of names, the whole new list)
+    {"type": "retry", "run", "job", "name"}                                           run one pipeline job again
+    {"type": "retry", "run", "failed": true, "names"}                                 run a pipeline's (a workflow run's) failed jobs again
 
 New comments are sent together as one review (GitLab: draft notes then one bulk publish; GitHub: one review with
-the comments in it), so the author gets one notification, not one per comment. Nothing here approves, closes or merges.
+the comments in it), so the author gets one notification, not one per comment. Nothing here approves, closes or merges;
+a retry only starts jobs the host already has again.
 """
 import hashlib
 import json
@@ -24,7 +27,7 @@ import urllib.parse
 
 from mrhost import HostError, must
 
-TYPES = ("comment", "note", "reply", "resolve", "edit")
+TYPES = ("comment", "note", "reply", "resolve", "edit", "retry")
 DRAFT_MARK = re.compile(r"^\s*(?:draft:|\[draft\]|\(draft\)|wip:|\[wip\])\s*", re.I)
 MAX_BODY = 20000
 
@@ -130,9 +133,14 @@ def gitlab_send(run, project, iid, actions, refs, current=None):
             done += [(a, True, hid) for a, hid in drafted]
         except HostError as e:
             done += [(a, False, f"{e} (left as your drafts on GitLab)") for a, _ in drafted]
+    pid = f"projects/{urllib.parse.quote(project, safe='')}"
     for a in actions:
         try:
-            if a["type"] == "reply":
+            if a["type"] == "retry":  # (one job again, or every failed job of the pipeline)
+                must(run(["api", "--method", "POST", f"{pid}/jobs/{int(a['job'])}/retry" if a.get("job") else f"{pid}/pipelines/{int(a['run'])}/retry"], None),
+                     "running it again")
+                done.append((a, True, ""))
+            elif a["type"] == "reply":
                 got = json.loads(must(run(["api", "--method", "POST", f"{base}/discussions/{urllib.parse.quote(a['tid'], safe='')}/notes",
                                            "-H", "Content-Type: application/json", "--input", "-"], json.dumps({"body": a["body"]})), "the reply") or "{}")
                 done.append((a, True, str((got or {}).get("id") or "")))
@@ -211,7 +219,11 @@ def github_send(run, owner, name, number, actions, sha, review_threads, current=
             done += [(a, False, str(e)) for a in news]
     for a in actions:
         try:
-            if a["type"] == "reply" and a["tid"] in review_threads:
+            if a["type"] == "retry":  # (one job again, or the run's failed jobs)
+                must(run(["api", "--method", "POST", f"repos/{repo}/actions/jobs/{int(a['job'])}/rerun" if a.get("job")
+                          else f"repos/{repo}/actions/runs/{int(a['run'])}/rerun-failed-jobs"], None), "running it again")
+                done.append((a, True, ""))
+            elif a["type"] == "reply" and a["tid"] in review_threads:
                 must(run(["api", "graphql", "-f", "query=" + REPLY_GQL, "-f", f"thread={a['tid']}", "-f", f"body={a['body']}"], None), "the reply")
                 done.append((a, True, ""))
             elif a["type"] == "reply":
