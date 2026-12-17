@@ -43,6 +43,7 @@ function sectionsNeedingYou(f) {
   if (((sectionByKey(f, "breakdown") || {}).stale || []).some(e => (e.units || []).length) && !featureMerged(f)) keys.add("build");
   const n = (f.merge || {}).mr || {};
   if ((n.open || n.failed || n.changes) && (f.merge || {}).state !== "merged") keys.add("merge");
+  if (f.iteration && bringWaits(f).length) keys.add("merge"); // iterations.js: ready to bring in, or clashed
   // a session stopped on a question: the section it is running (it stays under Needs you, not Running, until answered)
   keys.asking = new Set();
   for (const a of asksFor(f.name)) {
@@ -82,6 +83,9 @@ function featureWaits(f) {
   for (const s of f.sections || []) {
     if ((s.stale || []).some(e => (e.units || []).length)) out.push({ key: "build", text: `${(s.stale[0].units || []).join(", ")} may be affected by a new revision`, href: featureHref(f.name), go: "Open" });
   }
+  // an iteration's Bring, and a feature's iterations' waits, tagged with the iteration's id (iterations.js)
+  if (f.iteration) out.push(...bringWaits(f));
+  for (const k of f.iterations || []) for (const w of featureWaits(k)) out.push({ ...w, tag: iterShort(k), text: `${k.title || k.name}: ${w.text}` });
   return out;
 }
 
@@ -197,14 +201,15 @@ function stackLine(f) {
 function needsBanner(f, merged = featureMerged(f)) {
   const strip = attentionStrip(f);
   const mrGate = typeof mrGateButton === "function" ? mrGateButton(f) : ""; // mr.js: the way to the Merge request page
+  const kids = iterationNeedLines(f); // iterations.js: its iterations' waits, tagged with their ids (an iteration's own Bring)
   const count = el("span", { class: "ag-needs-n" });
   // (a merged feature's request is only somewhere to look: it goes in the calm line, not the banner)
-  const needsList = el("div", { class: "ag-needs-list" }, strip, merged ? "" : mrGate);
+  const needsList = el("div", { class: "ag-needs-list" }, strip, kids, merged ? "" : mrGate);
   const banner = el("section", { class: "ag-needs", "aria-label": "Needs you" }, el("div", { class: "ag-needs-glow" }),
     el("div", { class: "ag-needs-h" }, count, el("b", {}, "Needs you")), needsList);
   const calm = el("section", { class: "ag-calm" }, el("span", { class: "ag-calm-i" }, "✓"), merged ? "Merged. Nothing waits on you." : "Nothing waits on you right now.", merged ? mrGate : "");
   const paintNeeds = () => {
-    const lines = [...(strip ? strip.children : []), ...(mrGate && !merged ? [mrGate] : [])].filter(n => n.childElementCount || n.textContent.trim());
+    const lines = [...(strip ? strip.children : []), ...kids, ...(mrGate && !merged ? [mrGate] : [])].filter(n => n.childElementCount || n.textContent.trim());
     count.textContent = String(lines.length);
     banner.hidden = !lines.length;
     calm.hidden = !!lines.length;
@@ -251,7 +256,7 @@ function overview(f) {
     ...f.notes.map(n => el("a", { class: "fnav-item", href: featureHref(f.name, n.file) }, el("span", {}, n.name), el("span", { class: "dim small" }, n.group)))];
   const panes = [
     ["docs", `Documents · ${f.docList.length}`, el("div", {}, el("div", { class: "dim small sv-folder" }, copyable(f.folder)), docItems.length ? docItems : el("p", { class: "dim" }, "None yet."))],
-    ["merge", "Branch & merge", mergeCard(f)],
+    f.iteration ? ["merge", "Branch", iterationBranchCard(f)] : ["merge", "Branch & merge", mergeCard(f)], // (an iteration goes into its feature's request)
     ["session", "Last session", last && last.status === "ended" ? el("details", { class: "card ended-session", open: true },
       el("summary", {}, `Last session: ${last.name}, ended`), sessionPanel(f, last, () => {}, true)) : ""],
     ["build", f.units && f.units.total ? `Build · ${f.units.done}/${f.units.total}` : "Build", f.unitList.length ? el("section", { class: "card" }, el("h4", {}, "Build"),
@@ -292,16 +297,19 @@ function overview(f) {
         const r = await cancelWorkflow(f.name, cancelWorkflowText(f.name, f.task, f.ticketOnly, going.length > 0));
         if (r) { if (r.folder === "removed") location.hash = "#home"; else route(); }
       } }, "Cancel workflow") : "",
+    f.iteration ? iterationActions(f) : "", // iterations.js: Make it a feature, Remove
     stagesButton(f), // stages.js
     el("button", { type: "button", class: "ag-ghost", onclick: () => route() }, "Refresh"),
-    archiveCombo(f)); // archive.js
+    f.iteration ? "" : archiveCombo(f)); // archive.js (an iteration is archived with its feature)
   const liveChips = going.map(s => el("a", { class: "ag-livechip", href: "#workflows/" + encodeURIComponent(s.tag), title: "Open the session's tab" },
     el("i", { class: "ag-pulse" }), s.name || "A session"));
   const hero = el("header", { class: "ag-hero" },
     el("div", { class: "ag-hero-l" },
+      iterationCrumb(f), // iterations.js: the way back to its feature
       el("div", { class: "ag-eyebrow" },
         el("span", { class: "ag-idchip" }, f.name),
-        merged ? el("span", { class: "ag-okchip" }, "✓ Merged") : "",
+        iterationKindTag(f),
+        merged && !f.iteration ? el("span", { class: "ag-okchip" }, "✓ Merged") : "",
         liveChips,
         el("span", { class: "ag-when" }, "updated " + ago(f.updated)),
         el("span", { class: "grow" }), actions),
@@ -309,8 +317,11 @@ function overview(f) {
       el("div", { class: "ag-srcline" },
         ticket ? docRow(f, ticket, { chip: true }) : "",
         f.ticket && !(f.tickets || []).length ? el("span", { class: "ag-tag", title: "The Jira ticket it was started from" }, f.ticket) : "",
+        iterationModeChip(f),
+        f.iteration && f.iteration.source ? el("span", { class: "ag-when" }, f.iteration.source) : "",
         f.project ? el("span", { class: "ag-when", title: f.project }, f.project) : ""),
       stackLine(f),
+      iterationSiblings(f),
       pills.length ? el("div", { class: "ag-pills", role: "toolbar", "aria-label": "Drawers" }, pills) : ""),
     progressCard(f));
 
@@ -361,6 +372,7 @@ function overview(f) {
       hero,
       f.toolbox ? "" : el("p", { class: "st missing" }, "Tatty can't find the TT toolbox, so it can't say where this feature stands."),
       banner, calm, sessionsPanel,
+      iterationsStrip(f), // iterations.js: a tile per iteration, and + New bug / + New task
       el("div", { class: "ag-split" }, list, cards)),
     scrim, sheet);
 
@@ -553,13 +565,13 @@ function engineeringBoard() {
     const feats = data.features || [];
     const waits = feats.map(f => ({ f, items: featureWaits(f) })).filter(x => x.items.length);
     const n = waits.reduce((a, x) => a + x.items.length, 0);
-    const live = feats.filter(f => f.live);
+    const live = feats.flatMap(f => [f, ...(f.iterations || [])]).filter(f => f.live); // (an iteration's session runs as a feature's does)
     summary.textContent = `${feats.length} feature${feats.length === 1 ? "" : "s"} · ${live.length} live · ${n} waiting on you`;
     inbox.querySelector(".ag-needs-n").textContent = String(n);
     inbox.classList.toggle("calm", !n);
     inbox.querySelector(".ag-needs-list").replaceChildren(...(n ? waits.map(({ f, items }) => el("div", { class: "ag-ib" },
       el("a", { class: "ag-ib-f", href: featureHref(f.name) }, el("b", {}, f.name), el("span", {}, f.title || "")),
-      items.map(it => el("div", { class: "ag-nrow", "data-label": SECTION_LABELS[it.key] || "" }, el("span", { class: "ag-ntext" }, it.text),
+      items.map(it => el("div", { class: "ag-nrow", "data-label": it.tag || SECTION_LABELS[it.key] || "" }, el("span", { class: "ag-ntext" }, it.text),
         el("a", { class: "go-btn ag-go", href: it.href }, it.go))))) : [el("p", { class: "ag-dim" }, "Nothing waits on you across the features.")]));
     running.replaceChildren(el("h3", { class: "ag-h3" }, "Running now"), ...(live.length ? live.map(f => el("div", { class: "ag-run" }, el("i", { class: "ag-pulse" }),
       el("div", {}, el("b", {}, `${f.name} · ${f.live.name}`), el("span", { class: "ag-dim" }, f.title || "")),

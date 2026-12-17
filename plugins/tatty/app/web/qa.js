@@ -340,8 +340,13 @@ async function renderQaBug(box, id) {
       try { await api("/api/qa/bug/jira", { id, project, client: qaClient }); }
       catch (e) { qaJiraJobs.delete("qabug:" + id); make.disabled = false; say(String(e.message || e), true); }
     });
+    // a bug on a feature under test can be fixed on that feature, as one of its iterations (iterations.js)
+    const iterate = bug.feature ? el("button", { type: "button", id: "qa-iterate", title: `A bug on ${bug.feature} with sections of its own, built beside it and brought into its branch`,
+      onclick: () => openIterationFor(bug.feature, "Bug", { title: bug.title, text: qaBugText(bug), source: { kind: "qa", ref: bug.id, label: bug.id },
+        from: `From QA: ${bug.id}. The bug stays as it is; the iteration's Ticket has its text.`, made: r => { location.hash = featureHref(r.name); } }) },
+      `Add to ${bug.feature} as an iteration`) : "";
     parts.push(el("div", { class: "qa-step qa-row" }, el("label", { class: "small dim" }, "Status "), status,
-      el("label", { class: "small dim" }, "Jira "), jira, proj, make, copy));
+      el("label", { class: "small dim" }, "Jira "), jira, proj, make, copy, iterate, iterationLinks(bug.iterations)));
   }
   parts.push(msg);
   box.replaceChildren(el("div", { class: "pad qa-bug" }, parts));
@@ -450,8 +455,21 @@ function qaRaise(feature, area, it) {
     steps: it.how || "", expected: it.expect || "", actual: it.note || "" } };
   location.hash = "#qa/bug/new";
 }
-const qaRaiseButton = (feature, area, it) =>
-  el("button", { type: "button", class: "qa-raise", "data-item": it.id, onclick: () => qaRaise(feature, area, it) }, "Raise a bug");
+const qaRaiseButton = (feature, area, it) => [
+  el("button", { type: "button", class: "qa-raise", "data-item": it.id, onclick: () => qaRaise(feature, area, it) }, "Raise a bug"), " ",
+  qaIterationButton(feature, area, it)];
+
+// A failure on a feature under test, as a bug iteration of that feature (iterations.js): built beside it, brought into its
+// branch. The iteration's Ticket gets the item's steps, what was expected and what was seen.
+function qaIterationButton(feature, area, it) {
+  return el("button", { type: "button", class: "qa-iterate", "data-item": it.id, title: `A bug on ${feature} with sections of its own, built beside it`,
+    onclick: () => openIterationFor(feature, "Bug", {
+      title: `${it.title} fails`, source: { kind: "qa", ref: it.bug || `${area.id} ${it.id}`, label: `${feature} ${area.id} ${it.id}${it.bug ? " (" + it.bug + ")" : ""}` },
+      from: `From QA: ${feature}, ${area.id} ${area.title}, item ${it.id}.`,
+      text: [`Failed in QA while testing ${area.id} ${area.title}, item ${it.id}: ${it.title}.`, "",
+        "### Steps", it.how || "(none written)", "", "### Expected", it.expect || "(none written)", "", "### Actual", it.note || "(not noted)"].join("\n") }) },
+    `Add to ${feature} as an iteration`);
+}
 
 // ------------------------------------------------------------- #qa/test/<feature>/<A1>: one area
 
@@ -497,7 +515,7 @@ function qaItemCard(feature, area, it, again) {
       el("ol", {}, steps.map(s => el("li", {}, s.replace(/^\d+\.\s*/, "")))),
       el("p", { class: "small" }, el("strong", {}, "Expected: "), it.expect)),
     el("div", { class: "qa-row" }, buttons, note, msg),
-    it.bug ? el("p", { class: "small" }, "Bug: ", el("a", { href: qaBugHref(it.bug) }, it.bug))
+    it.bug ? el("p", { class: "small" }, "Bug: ", el("a", { href: qaBugHref(it.bug) }, it.bug), " ", it.result === "fail" ? qaIterationButton(feature, area, it) : "")
       : it.result === "fail" ? el("p", { class: "small" }, qaRaiseButton(feature, area, it)) : "");
   return card;
 }

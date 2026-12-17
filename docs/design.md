@@ -986,7 +986,7 @@ folders and Claude Code's own install records; see
     (`Open` → `Decided` → `Applied` → `Done`) and "Decided n of N". Then a table and a
     section per suggestion `RS01…` (ids never reused): Severity, Dimension, Where, Finding,
     Options (`A — title: detail`, one marked recommended, "Leave as is" always last),
-    Decision (`A`, `Other: <words>` or `—`), Note, Result. The document is the one record
+    Decision (`A`, `Other: <words>`, `Iteration: <name>` (moved to an iteration of the feature, see "Iterations") or `—`), Note, Result. The document is the one record
     of where the step is (`Doc.phase()`), so a restart loses nothing; writes take a lock
     directory and replace the file whole (CRLF and a BOM are kept). `init --replace` keeps
     the old document in the feature's `.tt/Review Suggestions history/`. No findings: `done`
@@ -1142,6 +1142,84 @@ folders and Claude Code's own install records; see
   event, so they reach the page with the session; they are not a row in the
   activity feed. Nothing is read from the transcript files, and a session
   Tatty didn't start reports nothing.
+
+## Iterations: bugs and tasks on a feature
+
+A feature's workflow runs once, but a bug or a change of direction is often found after (or while) it is built,
+before it is merged. An **iteration** is such a bug or task raised on the feature: a feature of its own (its Ticket,
+documents, sections, sessions and route, Debug to the full plan) that runs beside the feature's workflow or after it
+and ends up on the feature's branch. Built in `app/iterations.py` (pure: the record and the names), `server.py`'s
+"iterations" (`iteration_op` behind `POST /api/iteration`), `sections.py` (`inp["iteration"]`), and on the pages
+`web/iterations.js` + `iterations.css`.
+
+- **Names and folders.** An iteration is `<feature>-B<n>` (a bug) or `<feature>-T<n>` (a task), counted per
+  feature and never given twice (`next_child_id`: past the counter and past any number in use, so a removed one's
+  number stays used). Its folder is inside the feature's, `<feature>/Iterations/<name>/`, so it goes wherever the
+  feature goes (a vault junction, Archive, Delete). The feature's own documents and sections never see it: Tatty's
+  `docs_of` / `notes_of` and the toolbox read only a folder's top level and `.tt/`. The record is
+  `<project home>/iterations.json` (`{next: {feature: {B, T}}, items: {name: {name, parent, kind, n, mode, created,
+  source, brought, conflict, task}}}`); `feature_dir(name)` falls back to it (`iteration_dir`, which checks the folder
+  really is inside the feature's), so every page, viewer, route and session works on an iteration unchanged. One level
+  only: an iteration takes no iterations, and a merged feature takes none (409).
+- **Its Ticket** (`iterations.ticket_md`): `# <name>: <title>`, Type, `Iteration of: <feature> (<title>)`, Source,
+  the person's words as the Description, and **The feature so far**: wikilinks to the feature's Ticket, plan or brief,
+  breakdown and status, so whichever route it takes reads what was built first.
+- **Its sections** are a feature's seven. A Bug is suggested Debug first. Its **Review** is left out ("<feature>'s
+  Review covers this iteration", the skip mark `iteration`, which the Needed box can't change). Its **Merge** is
+  **Bring into <feature>** (`sections.iteration_bring`): on the feature's branch it is done once it is built; on a
+  branch of its own it is ready once built, done once brought in, and under way while a Bring clashed (then its one
+  chain step is `tatty:iteration-merge`). A merged feature freezes its iterations: Start is refused.
+- **Where its code goes**, chosen when it is made or on its first Start (`iteration_branch`, called first by
+  `ensure_branch`):
+  - **On the feature's branch** (the default, mode `shared`): the iteration's `branches.json` row is only
+    `{"shared": <feature>}` and `branch_record` reads the feature's row in its place, so its sessions work in the
+    feature's checkout (the feature's checkout is put back on the feature's branch first, as the feature's own Start
+    does). Nothing that removes a worktree or gives a slot back acts on such a row. The Start panel and the form
+    warn when another session (the feature's or another iteration's) is running in that checkout
+    (`branch_info`'s `shareWarn`, `iteration_sharing`).
+  - **Own worktree** (mode `own`): a pool slot on a new branch from the feature's branch (the base is fixed). The
+    feature must have a branch already. **Bring into <feature>** (`iteration_bring_in`, `action: bring`) is the one
+    git write Tatty makes for iterations, and only when the person presses it: `git merge --no-ff --no-edit
+    <its branch>` in the feature's checkout. It is refused while a session is going in either, while either has
+    uncommitted changes, before its Build is done, when the feature's checkout is not on the feature's branch, and
+    once the feature is merged. A clash is undone at once (`git merge --abort`), its files recorded (`conflict`), and
+    **Resolve with Claude** starts `/tatty:iteration-merge` (plugin skill `iteration-merge`) in the feature's checkout:
+    it merges, resolves with the person, commits and never pushes, switches branch or rewrites history. **I merged
+    it** (`action: check`) looks for the branch in the feature's (`merge-base --is-ancestor`), as reading the page
+    after such a session does. Brought in, its slot goes back to the pool and its branch is kept.
+  - Either way its commits are on the feature's branch before the request: a Bring after the feature's review moves
+    the branch, so the feature's Review goes out of date by the head-moved rule. The feature's Merge card lists the
+    iterations not in yet as a warning, not a block, and the `/tatty:merge` facts gain `Open iterations:`.
+- **On the pages.** The feature's Overview has a strip of tiles between Needs you and the sections, one per iteration
+  (its id, title, a small track of its steps, its state word and where its code goes), with **+ New bug** and
+  **+ New task**, which open the form in a sheet: Bug or Task, title, words, **Write it for me** (a small model on
+  the tasks model writes the box from the words and the feature's Ticket and plan, as a task's does on the Tasks
+  board: `action: write`, answered by `taskwrite` events named for the feature), where its code goes, and Make. An
+  iteration's own page is a feature's Overview with the way back to its feature, its kind, a chip for where its code
+  goes, the feature's other iterations as chips, and **Make it a feature** (`detach`: its folder moves up to
+  `features/`) and **Remove** (only while it holds nothing but its Ticket) in place of Archive. What waits on the person
+  in an iteration (a question, a decision, a Bring ready or clashed) rolls up into the feature's Needs you, the Features
+  table (each iteration a sub-row under its feature's, whose session counts as the feature's) and the Engineering home,
+  tagged with the iteration's id. The `iteration` event (made, brought, clashed, removed) reads them again.
+- **Where one is raised from** (each sets `source` {kind, ref, label}, shown on its Ticket and page): the feature page;
+  **QA** (a failed item's **Add to <feature> as an iteration**, and a saved bug's, which copies the bug's text; the bug
+  lists the iterations made from it, `iterations_from`); **the Review page** (**Make it an iteration** beside the
+  options: the decision `Iteration: <name>`, which `reviewdoc.py` and `suggestions.sh` accept only for an iteration of
+  that feature, and `apply-review` records as `Skipped: moved to iteration <name>` and changes nothing for);
+  **a merge request thread** on your own request (**Make an iteration**: the Ticket gets the thread and its file and
+  line, and the reply draft gets "(Tracked as iteration <name>.)", sent only when you post it); and **the Tasks and
+  Jira boards** (a started card's menu and panel: **Add a bug / task to <feature>**). A feature started from a Tasks
+  board card puts each new iteration on that board too (`iteration_card`): a card of its type and title with
+  `Iteration of: <the feature's card>`, started as the iteration, so it moves as a feature's card does. A started
+  card lists its feature's iterations as sub-rows (`feature_workflow`'s `iterations`).
+- **Lifecycle.** Archiving a feature takes its iterations with it (their sessions ended, own worktrees given back, the
+  records kept for Restore); an iteration is never archived on its own. Deleting a feature deletes them and their
+  records. Cancel workflow on an iteration undoes only its own card's start and keeps it an iteration (Remove takes it
+  back).
+- **Tests:** the `iterations` section of `test-tatty.sh` (`tools/test-tatty-iterations.py`: the model, the sections,
+  shared and own branches with a real Bring and a clash, each source, and the lifecycle), and `features-check.py
+  --iterations` (the strip and Needs you, the form, an iteration's page and its Bring, the Features table's sub-rows,
+  drawn from the fixture's Demo with `api()` stood in for).
 
 ## Chats
 

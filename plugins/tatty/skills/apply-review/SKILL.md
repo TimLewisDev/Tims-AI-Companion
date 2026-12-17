@@ -66,6 +66,10 @@ Tatty and stop.
 3. **Sort them.**
    - Result already `Applied`, `Skipped` or `Blocked`: done, leave it (this
      session may be a restart).
+   - A decision `Iteration: <name>` means the person moved the suggestion to an
+     iteration of the feature (a bug or task of its own, built beside it). Change
+     nothing for it here; record it and go on:
+     `bash "<Script>" result "<Document>" RS04 skipped "moved to iteration <name>"`.
    - The chosen option is one of leaving it as it is (its title begins "Leave"),
      or the person's own words say to leave it: record it and go on:
      `bash "<Script>" result "<Document>" RS03 skipped "left as it is, by choice"`.

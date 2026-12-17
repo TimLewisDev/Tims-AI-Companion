@@ -1,0 +1,66 @@
+<!doctype html>
+<html lang="en" data-theme="dark" data-shade="dark">
+<head>
+<meta charset="utf-8">
+<title>Tatty: iterations on a feature (mock-up board, round one)</title>
+<!--
+  A mock-up board: three ways a feature could hold iterations (bugs and tasks raised on it after it was
+  planned or built, each with its own documents, sessions and route) on the feature's Overview, the form
+  that makes one, an iteration's own page with its "Bring into the feature" step, and the Features table.
+  It loads the app's own stylesheets by relative path, so the glass, the section list, the cards and the
+  table are the real ones; board.css adds only what the iterations need. The data is made up (board.js),
+  and what you do on the page changes it until Reset. Open it straight from the folder: no server, no
+  build step. Nothing uses a style attribute, as the app's CSP refuses them.
+-->
+<link rel="stylesheet" href="../../plugins/tatty/app/web/theme.css">
+<link rel="stylesheet" href="../../plugins/tatty/app/web/style.css">
+<link rel="stylesheet" href="../../plugins/tatty/app/web/glass.css">
+<link rel="stylesheet" href="../../plugins/tatty/app/web/overview.css">
+<link rel="stylesheet" href="board.css">
+</head>
+<body data-mode="engineering">
+<div class="sb" id="sb">
+  <b>Iterations</b>
+  <span class="seg" id="looks" aria-label="Look"></span>
+  <span class="seg" id="pages" aria-label="Page"></span>
+  <label id="childpick" hidden>Iteration <select aria-label="Which iteration"></select></label>
+  <span class="grow"></span>
+  <span class="seg" id="shade" aria-label="Light or dark"><button type="button" data-v="light">Light</button><button type="button" data-v="dark">Dark</button></span>
+  <button type="button" id="reset" title="Undo everything you did on the board">Reset</button>
+  <button type="button" id="notesbtn">Notes</button>
+</div>
+
+<!-- The glass's backdrop, as the app's index.html has it -->
+<div class="ag-mesh app-mesh" aria-hidden="true">
+  <div class="ag-ml a"><i class="ag-bl ag-bl1"></i><i class="ag-bl ag-bl2"></i></div>
+  <div class="ag-ml b"><i class="ag-bl ag-bl3"></i></div>
+  <div class="ag-grid"></div>
+</div>
+<div id="chrome">
+  <header>
+    <span class="chip now">Starfall</span>
+    <nav class="pnav" id="appnav">
+      <a href="#" data-page="hub">Projects</a>
+      <a href="#" data-page="mode">Home</a>
+      <a href="#" data-page="home">Features</a>
+      <a href="#" data-page="mrs">Merge requests</a>
+      <a href="#" data-page="qa">QA</a>
+      <a href="#" data-page="toolbox">Toolbox</a>
+    </nav>
+    <div class="where dim">C:/work/starfall</div>
+    <div class="badges"><span class="badge ok">connected</span><span class="gear">⚙</span><span class="badge" id="sesscount">1 session</span></div>
+  </header>
+</div>
+<div id="toasts" role="region" aria-label="What happened" aria-live="polite"></div>
+<main>
+  <section class="page on" id="fu-page"></section>
+</main>
+
+<aside class="notes" id="notes" hidden>
+  <button type="button" class="x" id="notesx" aria-label="Close the notes">×</button>
+  <div id="notesbody"></div>
+</aside>
+
+<script src="board.js"></script>
+</body>
+</html>

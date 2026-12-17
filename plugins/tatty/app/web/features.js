@@ -80,7 +80,7 @@ const sectionState = (f, key) => (sectionByKey(f, key) || {}).state || "";
 const sectionWord = s => (s.state === "done" && (s.stale || []).length ? SECTION_WORDS.stale : SECTION_WORDS[s.state] || "");
 // Merged: the Merge section is done, or was skipped on a feature whose build is done (a merge left out before sections existed).
 const buildDone = f => sectionState(f, "build") === "done";
-const featureMerged = f => { const m = sectionByKey(f, "merge"); return !!m && (m.state === "done" || (m.state === "skipped" && sectionState(f, "build") === "done")); };
+const featureMerged = f => { if (f && f.iteration) return !!f.iteration.parentMerged; const m = sectionByKey(f, "merge"); return !!m && (m.state === "done" || (m.state === "skipped" && sectionState(f, "build") === "done")); };
 
 const EVENTS = {
   "explore.focus_confirmed": "Exploration focus confirmed", "explore.documented": "Familiarisation written",
@@ -651,7 +651,7 @@ function focusAsk(id) {
 let featureFilter = "all", featureSearch = "";
 const FEATURE_FILTERS = [
   ["all", "All", () => true],
-  ["live", "Live", f => !!f.live],
+  ["live", "Live", f => !!f.live || (f.iterations || []).some(k => k.live)],
   ["needs", "Needs you", f => featureWaits(f).length > 0],
   ["blocked", "Waiting on a section", f => (f.sections || []).some(s => s.state === "blocked" && s.supplies)],
   ["stale", "Out of date", f => (f.sections || []).some(s => (s.stale || []).length)],
@@ -659,7 +659,8 @@ const FEATURE_FILTERS = [
 const TABLE_COLS = [["explore", "Ex"], ["debug", "Db"], ["plan", "Pl"], ["breakdown", "Bd"], ["build", "Bu"], ["review", "Rv"], ["merge", "Mg"]];
 
 function featureTable(features) {
-  const ordered = [...features.filter(f => f.live), ...features.filter(f => !f.live)];
+  const going = f => !!f.live || (f.iterations || []).some(k => k.live);
+  const ordered = [...features.filter(going), ...features.filter(f => !going(f))];
   const chips = el("div", { class: "ag-filters", role: "toolbar", "aria-label": "Show" });
   const tbody = el("tbody");
   const search = el("input", { type: "search", class: "ag-search", id: "feature-search", placeholder: "Filter by ID or title", "aria-label": "Filter by ID or title" });
@@ -671,8 +672,10 @@ function featureTable(features) {
       "aria-pressed": featureFilter === k ? "true" : "false", onclick: () => { featureFilter = k; paint(); } }, label, el("span", {}, String(features.filter(test).length)))));
     const test = FEATURE_FILTERS.find(([k]) => k === featureFilter)[2];
     const words = featureSearch.trim().toLowerCase();
-    const shown = ordered.filter(test).filter(f => !words || `${f.name} ${f.title || ""}`.toLowerCase().includes(words));
-    tbody.replaceChildren(...shown.map(featureRow));
+    const said = f => [f, ...(f.iterations || [])].map(x => `${x.name} ${x.title || ""}`).join(" ").toLowerCase();
+    const shown = ordered.filter(test).filter(f => !words || said(f).includes(words));
+    // a feature's iterations go under its row (iterations.js)
+    tbody.replaceChildren(...shown.flatMap(f => [featureRow(f), ...(f.iterations || []).map(iterationRow)]));
     empty.hidden = !!shown.length;
   };
   search.addEventListener("input", () => { featureSearch = search.value; paint(); });
@@ -694,9 +697,14 @@ function featureRow(f) {
   fill.style.transform = `scaleX(${needed.length ? done / needed.length : 0})`; // (through the DOM: the CSP refuses inline styles)
   meter.append(fill);
   const href = featureHref(f.name);
-  const row = el("tr", { class: "ag-frow" + (f.live ? " live" : ""), "data-name": f.name },
+  const kids = f.iterations || [];
+  const live = f.live || (kids.find(k => k.live) || {}).live; // (an iteration's session counts as the feature's)
+  const kidsLive = kids.filter(k => k.live).length;
+  const count = kids.length ? el("span", { class: "it-count", title: "Its iterations are the rows under it" },
+    `${kids.length} iteration${kids.length === 1 ? "" : "s"}`, kidsLive ? el("span", { class: "it-count-live" }, ` · ${kidsLive} live`) : "") : "";
+  const row = el("tr", { class: "ag-frow" + (live ? " live" : "") + (kids.length ? " it-parent" : ""), "data-name": f.name },
     el("td", {}, el("a", { class: "ag-fname", href }, el("b", {}, f.name), el("span", {}, f.title || "")),
-      next ? el("div", { class: "ag-fnext" }, "Next: " + (SECTION_LABELS[next.key] || next.key)) : ""),
+      next || count ? el("div", { class: "ag-fnext" }, next ? "Next: " + (SECTION_LABELS[next.key] || next.key) : "", next && count ? " · " : "", count) : ""),
     TABLE_COLS.map(([k]) => {
       const s = sectionByKey(f, k);
       const none = !s || (k === "debug" && s.state === "todo");
@@ -705,7 +713,7 @@ function featureRow(f) {
     }),
     el("td", {}, el("div", { class: "ag-mini" }, el("b", {}, `${done}/${needed.length}`), meter)),
     el("td", {}, waits ? el("span", { class: "ag-tag warn" }, `${waits} need${waits === 1 ? "s" : ""} you`) : ""),
-    el("td", {}, f.live ? el("span", { class: "ag-livechip sm", title: f.live.name }, el("i", { class: "ag-pulse" }), f.live.name) : ""),
+    el("td", {}, live ? el("span", { class: "ag-livechip sm", title: live.name }, el("i", { class: "ag-pulse" }), live.name) : ""),
     el("td", { class: "ag-dim ag-num-c" }, String(f.docs)),
     el("td", { class: "ag-dim" }, ago(f.updated)));
   // the whole row opens the feature (its link is the one keyboard stop)
@@ -730,7 +738,7 @@ function featureRowMenu(f, href) {
     } });
   items.push({ label: "Copy ID", ok: true, title: f.name, run: () => navigator.clipboard.writeText(f.name) });
   items.push({ label: "Copy folder path", ok: !!f.folder, why: "The folder isn't known", title: f.folder || "", run: () => navigator.clipboard.writeText(f.folder) });
-  items.push({ label: "Archive", ok: !f.live, why: "A session is running", title: "Move it to Archived. Restore brings it back.", run: () => archiveFeature(f) }); // archive.js
+  if (!f.iteration) items.push({ label: "Archive", ok: !f.live, why: "A session is running", title: "Move it to Archived. Restore brings it back.", run: () => archiveFeature(f) }); // archive.js (an iteration goes with its feature)
   return { items, label: "Ways to use this feature", heading: f.name };
 }
 
@@ -902,7 +910,7 @@ async function renderFeature(name, doc, at, board, commit, suggestions, diff, de
 let featureView = null;
 // The ids of the unanswered questions sessions of a feature have asked (they are not in what the server sends, so a page
 // drawn from it must be drawn again when they change).
-const asksSig = name => asksFor(name).map(a => a.id).join(",");
+const asksSig = name => [name, ...(((featureCache.get(name) || {}).iterations) || []).map(k => k.name)].flatMap(asksFor).map(a => a.id).join(",");
 const decideSig = f => `${((f.decide || {}).open || 0) + ((f.validate || {}).open || 0)}/${((f.decide || {}).apply || 0) + ((f.validate || {}).apply || 0)}`;
 
 // Reads the feature again and, when it has changed, redraws what shows it: the rail always, the overview too
@@ -1067,8 +1075,10 @@ function paintSessionNeeds(f) {
 // What waits on the person in a feature changed behind the page (a question asked or answered, a break recorded): whatever
 // shows it is drawn again, by the one read of the feature the page already makes.
 let engBoardRedraw = null; // set by the Engineering home's board (overview.js)
-function needsChanged(name) {
+function needsChanged(name, up = true) {
   if (!name) return;
+  const parent = up ? iterationParentName(name) : ""; // iterations.js: what waits in an iteration shows on its feature's page too
+  if (parent) needsChanged(parent, false);
   if (document.getElementById("session-needs") && document.getElementById("session-needs").dataset.feature === name) {
     if (featureCache.get(name)) paintSessionNeeds(featureCache.get(name)); // (the question is known at once)
     refreshRail(); // (the feature read again: a break or a decision may be behind the event)
@@ -1284,7 +1294,7 @@ function featureCalled(f) {
 const SKILL_NAMES = {
   "tt-familiarise": "Explore the code", "tt-familiarisation-doc": "Write it up", "tt-debug": "Debug", "tt-debug-doc": "Write up the bug",
   "tt-adversarial-plan": "Plan", "tt-lite-brief": "Lite brief", "tt-task-breakdown": "Break it into tasks", "tt-execute": "Build",
-  "tt-execute-lite": "Build from a brief", "tatty:review": "Review", "tatty:apply-review": "Apply the review's changes", "tatty:merge": "Merge",
+  "tt-execute-lite": "Build from a brief", "tatty:review": "Review", "tatty:apply-review": "Apply the review's changes", "tatty:merge": "Merge", "tatty:iteration-merge": "Resolve with Claude",
 };
 const skillName = id => SKILL_NAMES[id] || id;
 
@@ -1302,16 +1312,17 @@ function sharedRunning(f, key) {
 // The Start panel: the project, the branch, the stages, the model, and Start session. opts is { step, variant };
 // key is a section key or "quick".
 function startPanel(f, key, close, opts = {}) {
-  const label = key === "quick" ? "Quick start" : (SECTION_LABELS[key] || key);
+  const label = key === "quick" ? "Quick start" : ((sectionByKey(f, key) || {}).label || SECTION_LABELS[key] || key); // (an iteration's Merge is its "Bring into <feature>")
   const step = opts.step || firstSkill(f, key, opts.variant);
   const preview = el("code", {});
   const result = el("div", { class: "start-result" });
   const picker = modelPicker("start-" + key);
   const go = el("button", { type: "button", class: "primary", id: "start-session" }, "Start session");
   const review = step === "tatty:review" ? reviewStart(f, () => refresh(), "/tatty:review") : null;
+  const clash = step === ITERATION_MERGE_SKILL && f.iteration; // iterations.js
   const refresh = () => {
     preview.textContent = review ? review.cmd() : step ? "/" + step : "";
-    go.disabled = review ? !review.ready() : !f.project;
+    go.disabled = review ? !review.ready() : !f.project && !clash;
   };
   const panel = el("div", { class: "start-panel sec-panel" });
   // The branch the work will be on. By default a feature gets a branch in a worktree of its own (a separate folder,
@@ -1336,6 +1347,7 @@ function startPanel(f, key, close, opts = {}) {
         picker.choose(typeof s.model === "string" ? s.model : undefined, typeof s.effort === "string" ? s.effort : undefined);
       }
       if (!b.repo) { branchLine.replaceChildren(el("span", { class: "dim" }, b.note || "")); return; }
+      if (b.iteration && !paintIterationBranch(b)) return;
       if (b.isolated) {
         branchLine.replaceChildren(el("span", {}, "On branch ", code(b.branch), b.worktree ? [" in its own worktree ", code(b.worktree)] : " in its own worktree (the folder is made again at Start)"));
         wt.fields = () => ({});
@@ -1404,11 +1416,47 @@ function startPanel(f, key, close, opts = {}) {
       paint();
     } catch { /* the server says so at Start */ }
   };
+  // An iteration: on its feature's branch (in the feature's checkout), or, until it has started, on a branch of its own
+  // from that one (Own worktree). false when that is all the line says; true when it is a branch of its own (drawn as any).
+  function paintIterationBranch(b) {
+    const it = b.iteration, code = t => el("code", {}, t);
+    if (!it.parentReady) {
+      branchLine.replaceChildren(el("div", { class: "st missing" }, `${it.parent} has no branch yet: start one of its sections first, so this iteration has a branch to go on.`));
+      wt.fields = () => ({});
+      return false;
+    }
+    if (it.started && it.mode === "own") return true;
+    const warn = b.shareWarn ? el("div", { class: "st missing", id: "iter-share-warn" }, b.shareWarn) : "";
+    if (it.started) {
+      branchLine.replaceChildren(el("div", {}, "On ", code(it.parentBranch), `, ${it.parent}'s branch, in its checkout.`), warn);
+      wt.fields = () => ({});
+      return false;
+    }
+    if (wt.on === null) wt.on = it.mode === "own";
+    const box = el("input", { type: "checkbox", id: "own-worktree", "aria-label": "own worktree" });
+    box.checked = wt.on;
+    const detail = el("div", {});
+    const paint = () => {
+      const pool = b.pool && b.pool.total ? b.pool : null;
+      detail.replaceChildren(...[wt.on
+        ? (pool ? [el("div", {}, "A ready slot from the worktree pool is taken for a new branch ", code(b.newBranch), " from ", code(it.parentBranch), "."),
+          el("div", { class: pool.free ? "dim" : "st missing" }, `${pool.free} of ${pool.total} slots free.`, pool.free ? "" : " Start needs a free slot: add one on the Worktrees page.")]
+          : el("div", { class: "st missing" }, "This project has no worktree pool, and only the pool makes worktrees. ", el("a", { href: "#worktrees" }, "Create one on the Worktrees page"), "."))
+        : [el("div", {}, "On ", code(it.parentBranch), `, ${it.parent}'s branch, in its checkout: it is in the feature once it is built.`), warn]].flat());
+    };
+    box.addEventListener("change", () => { wt.on = box.checked; paint(); });
+    wt.fields = () => ({ isolate: wt.on === true });
+    branchLine.replaceChildren(el("label", { class: "own-worktree" }, box, ` Own worktree (a branch of its own from ${it.parentBranch}, brought into the feature once it is built)`), detail);
+    paint();
+    return false;
+  }
   const draw = () => {
     const others = sharedRunning(f, key);
     panel.replaceChildren(
       el("div", { class: "start-title" }, "Start a new Claude session"),
-      ...(review ? [review.node] : [projectLine(f, () => { draw(); refresh(); }), branchLine]),
+      ...(review ? [review.node] : clash ? [el("div", { class: "small", id: "iter-clash-where" }, "It runs in ", el("strong", {}, `${f.iteration.parent}'s checkout`),
+        " on ", el("code", {}, f.iteration.parentBranch || "its branch"), `, merges ${f.iteration.branch || "the iteration's branch"} in and resolves the clash with you. It never pushes.`)]
+        : [projectLine(f, () => { draw(); refresh(); }), branchLine]),
       others.length ? el("div", { class: "st missing sec-warn", id: "start-warn" },
         `${others.map(o => (o.running && o.running.name) || o.label).join(", ")} is running on the same documents. If you start ${label} now, both will work on them.`) : "",
       el("div", { class: "small" }, "running ", preview),
@@ -1417,7 +1465,7 @@ function startPanel(f, key, close, opts = {}) {
       picker.node,
       el("div", { class: "start-actions" }, go, el("button", { type: "button", onclick: close }, "Cancel")),
       result);
-    if (!review) showBranch().finally(() => opts.onReady && opts.onReady());
+    if (!review && !clash) showBranch().finally(() => opts.onReady && opts.onReady());
     else if (opts.onReady) opts.onReady();
   };
   go.addEventListener("click", async () => {
@@ -1522,11 +1570,13 @@ function sectionBody(f, s, open) {
   }
   if (run) body.append(el("div", { class: "sec-why" }, `${run.name || "A session"} is already running: open it from Active sessions, or stop it.`));
   if (s.key === "build") body.append(unitPanel(f));
+  if (s.key === "merge" && f.iteration) body.append(iterationBringBody(f)); // iterations.js
   return body;
 }
 
 // The running marker and the Start / Revise / Back buttons of one section's row.
 function sectionButtons(f, s, slot, clear, open) {
+  if (f.iteration && s.key === "merge") return iterationBringButtons(f, s, open); // iterations.js: Bring, or Resolve with Claude
   const merged = featureMerged(f);
   const chain = s.chain || [];
   const primary = s.next || chain[0];
@@ -1582,11 +1632,11 @@ function sectionButtons(f, s, slot, clear, open) {
 // Needed / Not needed: whether the section is part of this feature's route (stages.sh, through /api/stages).
 function neededBox(f, s) {
   const prow = ((f.profile && f.profile.stages) || []).find(r => r.key === s.key);
-  const locked = !prow || prow.locked || s.skipped === "legacy";
+  const locked = !prow || prow.locked || s.skipped === "legacy" || s.skipped === "iteration" || (!!f.iteration && s.key === "merge");
   const needed = el("input", { type: "checkbox", id: "needed-" + s.key, "aria-label": "Needed" });
   needed.checked = !prow || !!prow.on;
   needed.disabled = locked;
-  if (locked) needed.title = s.why || (prow && prow.why) || "This section can't be left out.";
+  if (locked) needed.title = s.why || (prow && prow.why) || (f.iteration && s.key === "merge" ? "An iteration is always brought into its feature." : "This section can't be left out.");
   needed.addEventListener("change", async () => {
     needed.disabled = true;
     if (typeof noteRowPositions === "function") noteRowPositions(f.name); // overview.js
@@ -2081,6 +2131,7 @@ function mergeCard(f) {
     m.branch ? el("div", { class: "small" }, "Branch ", el("code", {}, m.branch), m.base ? [" from ", el("code", {}, m.base)] : "",
       m.state === "merged" ? el("span", { class: "chip done" }, "merged") : m.state === "opened" ? el("span", { class: "chip now" }, "request open") : "") : el("div", { class: "small dim" }, "No branch is recorded for this feature yet."),
     chooser,
+    iterationsNotIn(f), // iterations.js: a warning, not a block
     m.url ? el("div", { class: "small" }, "Request: ", el("a", { href: m.url, target: "_blank", rel: "noopener" }, m.url)) : "",
     m.note ? el("div", { class: "small dim" }, m.note) : "",
     mrButton,

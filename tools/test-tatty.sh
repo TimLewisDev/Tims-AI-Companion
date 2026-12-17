@@ -327,6 +327,8 @@ hasnt "the greeting is the banner alone, with no table of where things stand" "$
 [ "$(code "$U/static/features.js")" = 200 ] && ok "features.js served" || bad "features.js served"
 [ "$(code "$U/static/overview.js")" = 200 ] && ok "overview.js served" || bad "overview.js served"
 [ "$(code "$U/static/overview.css")" = 200 ] && ok "overview.css served" || bad "overview.css served"
+[ "$(code "$U/static/iterations.js")" = 200 ] && ok "iterations.js served" || bad "iterations.js served"
+[ "$(code "$U/static/iterations.css")" = 200 ] && ok "iterations.css served" || bad "iterations.css served"
 [ "$(code "$U/static/glass.css")" = 200 ] && ok "glass.css served" || bad "glass.css served"
 curl -s "$U/" | grep -q 'href="/static/glass.css"' && ok "the page loads the glass" || bad "the page loads the glass"
 [ "$(code "$U/static/modes.js")" = 200 ] && ok "modes.js served" || bad "modes.js served"
@@ -6956,6 +6958,20 @@ while IFS= read -r line; do
 	case "$line" in "ok "* | *" passed, "*) ;; *) printf '%s\n' "$line" ;; esac
 done <"$T/sec.out"
 [ "$sec_rc" = 0 ] && ok "the sections checks ran to the end" || bad "the sections checks ran to the end" "exit $sec_rc: $(tail -n 3 "$T/sec.out")"
+fi
+if section iterations; then
+echo "# iterations: bugs and tasks on a feature"
+# tools/test-tatty-iterations.py is run like the sections checks: it keeps its own folders (a scratch root, a git repository
+# and made-up features), prints a line a check in this script's own format, counted here.
+$PY -I "$root/tools/test-tatty-iterations.py" >"$T/iter.out" 2>&1; iter_rc=$?
+while IFS= read -r line; do
+	case "$line" in
+	"ok "*) pass=$((pass + 1)) ;;
+	FAIL*) fail=$((fail + 1)) ;;
+	esac
+	case "$line" in "ok "* | *" passed, "*) ;; *) printf '%s\n' "$line" ;; esac
+done <"$T/iter.out"
+[ "$iter_rc" = 0 ] && ok "the iterations checks ran to the end" || bad "the iterations checks ran to the end" "exit $iter_rc: $(tail -n 3 "$T/iter.out")"
 fi
 section end # (a mark for TATTY_TIMES)
 echo "# close"

@@ -224,6 +224,31 @@ def bug_stack(inp):
     return bool(BUG_STACK.search(head))
 
 
+# An iteration (iterations.py) is built on its parent's branch or brought into it, so the parent's Review and Merge are its
+# own: its Review is not needed, and its Merge is the step that brings it into the parent.
+ITERATION_REVIEW_WHY = "{parent}'s Review covers this iteration."
+ITERATION_MERGE_SKILL = "tatty:iteration-merge"
+
+
+def iteration_bring(inp, states):
+    """(state, missing, supplies, why) of an iteration's Bring step (its Merge section). On the parent's branch it is done
+    once it is built; with a branch of its own it is brought in by a merge: done once brought, under way while a merge
+    clashed, ready once built."""
+    fu = inp["iteration"]
+    built = states["build"] == "done"
+    if fu.get("mode") != "own":
+        if built:
+            return "done", "", "", "Built on the feature's branch, so it is in the feature already."
+        return "todo", "", "", "On the feature's branch: it is in the feature once it is built."
+    if fu.get("brought"):
+        return "done", "", "", "Merged into the feature's branch."
+    if fu.get("conflict"):
+        return "doing", "", "", "Bringing it in clashed: nothing was merged."
+    if built:
+        return "todo", "", "", "Built: ready to bring into the feature's branch."
+    return "blocked", "Needs the build to be done.", "build", ""
+
+
 def quick_allowed(inp):
     """True when the feature has no plan, breakdown or familiarisation document and no debug log."""
     for kind in ("Tech Plan", "Task Breakdown", "Familiarisation"):
@@ -267,6 +292,8 @@ def _base_state(inp, key):
 
 
 def _skip_mark(inp, key):
+    if key == "review" and inp.get("iteration"):
+        return "iteration"
     if key == "review" and (inp.get("skips") or {}).get("review"):
         return "legacy"
     if key == "merge" and (inp.get("merge") or {}).get("skipped"):
@@ -419,26 +446,35 @@ def sections_of(inp):
       variants  {"plan": {"lite": [...]}, "build": {"nobreakdown": [...]}}: the other chains
       reviewed  the review document's reviewed head, "" when unknown
       head      the branch's current head, or None when git was not asked
+      iteration  for an iteration (iterations.py): {parent, kind, mode, brought, conflict}; its Review is skipped
+                ("iteration") and its Merge is the step that brings it into the parent
     Every item also carries `quickOk` (quick_allowed(inp)) and `stale`, a list of {pair, reason, units}.
     """
     states = {k: _base_state(inp, k) for k in SECTION_KEYS}
     skips = {k: _skip_mark(inp, k) for k in SECTION_KEYS}
     quick = quick_allowed(inp)
     items = []
+    fu = inp.get("iteration")
     for key in SECTION_KEYS:
         state, missing, supplies, why = states[key], "", "", ""
+        label = SECTION_LABELS[key]
         row = profile_row(inp, key)
-        if skips[key] == "legacy":
+        if skips[key] == "iteration":
+            why = ITERATION_REVIEW_WHY.format(parent=fu.get("parent", "The feature"))
+        elif skips[key] == "legacy":
             why = LEGACY_SKIP_WHY
         elif row and row.get("locked"):
             why = row.get("why", "")
-        if skips[key] is not None:
+        if fu and key == "merge" and skips[key] is None:
+            state, missing, supplies, why = iteration_bring(inp, states)
+            label = "Bring into " + fu.get("parent", "the feature")
+        elif skips[key] is not None:
             state = "skipped"
         elif state == "todo":
             missing, supplies = _need(inp, key, states, skips)
             if missing:
                 state = "blocked"
-        item = {"key": key, "label": SECTION_LABELS[key], "state": state, "why": why,
+        item = {"key": key, "label": label, "state": state, "why": why,
                 "missing": missing, "supplies": supplies, "docs": _docs_of_section(inp, key),
                 "skipped": skips[key], "stale": [], "chain": [], "next": None,
                 "suggested": False, "canStart": False, "running": None, "quickOk": False}
@@ -448,19 +484,23 @@ def sections_of(inp):
             alt = ((inp.get("variants") or {}).get("build") or {}).get("nobreakdown")
             if alt:
                 chain = list(alt)
+        if fu and key == "merge":
+            # bringing it in is a button, not a session: only a merge that clashed has a session (to resolve it)
+            chain = [ITERATION_MERGE_SKILL] if fu.get("mode") == "own" and fu.get("conflict") and not fu.get("brought") else []
         item["chain"] = chain
         item["running"] = _running(inp, key)
         item["next"] = _next(inp, key, chain, item["running"])
         item["stale"] = _stale(inp, key)
-        item["canStart"] = state not in ("blocked", "skipped") and item["running"] is None
+        item["canStart"] = state not in ("blocked", "skipped") and item["running"] is None and bool(chain or not fu or key != "merge")
         item["quickOk"] = quick
         if key == "plan" and inp.get("stages") is not None:
             item["stages"] = inp["stages"]
         items.append(item)
     by = {i["key"]: i for i in items}
     pick = next((k for k in SECTION_KEYS if by[k]["state"] == "doing" and by[k]["running"] is None), None)
-    if pick is None and bug_stack(inp) and by["debug"]["state"] == "todo" and by["debug"]["canStart"]:
-        pick = "debug"  # a stack of bugs is debugged first, all together
+    if (pick is None and (bug_stack(inp) or (fu or {}).get("kind") == "Bug")
+            and by["debug"]["state"] == "todo" and by["debug"]["canStart"]):
+        pick = "debug"  # a stack of bugs is debugged first, all together; so is a bug iteration
     if pick is None:
         pick = next((k for k in SECTION_KEYS if k != "debug" and by[k]["state"] == "todo"
                      and by[k]["canStart"]), None)

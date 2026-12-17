@@ -522,6 +522,22 @@ async function mrsDetail(box, key, tab0) {
         });
       });
       parts.splice(1, 0, el("label", { class: "mr-switch" }, tick, el("span", { class: "mr-knob", "aria-hidden": "true" }), el("span", {}, "Make this change")));
+      // or take it on later, as an iteration of the request's feature (iterations.js): the reply draft says where it went
+      if (view.data.feature) parts.push(el("button", { type: "button", class: "linkish mrs-iterate", title: `A task of its own on ${view.data.feature}, built beside it and brought into its branch`,
+        onclick: () => {
+          const at = t.path ? `${t.path}${t.line ? ":" + t.line : ""}` : "";
+          const first = ((t.notes[0] || {}).body || "").split("\n").map(x => x.trim()).find(Boolean) || "A change asked for in review";
+          openIterationFor(view.data.feature, "Task", {
+            title: first.replace(/[`*_#>]/g, "").slice(0, 120), source: { kind: "mr", ref: `${key} ${t.id}`, label: at || "a general comment" },
+            from: `From a merge request thread${at ? " on " + at : ""}. Nothing is sent: the reply draft gets a line saying where it went.`,
+            text: [at ? `Where: ${at}` : "", ...t.notes.map(n => `${n.author || "someone"}: ${n.body || ""}`)].filter(Boolean).join("\n\n"),
+            made: r => {
+              const s = replyOf(t.id), line = `(Tracked as iteration ${r.name}.)`;
+              if (!(s.text || "").includes(line)) { s.text = (s.text ? s.text.trimEnd() + "\n\n" : "") + line; s.edited = true; }
+              api1("draft", { tid: t.id, text: s.text }).catch(() => {});
+              paintThread(t.id);
+            } });
+        } }, "Make an iteration"));
       const res = st.result && st.result.status;
       if (res) parts.push(mrTip(el("span", { class: "chip " + (res === "applied" ? "done" : res === "blocked" ? "bad" : "todo") }, res === "applied" ? "made" : res),
         res === "applied" ? `Made${st.result.text ? " " + st.result.text : ""}: its reply draft says so.` : st.result.text || res));

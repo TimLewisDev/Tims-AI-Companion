@@ -23,11 +23,14 @@ async function reviewPage(f, main) {
     typeof featureDiagramHref === "function" ? [" · ", el("a", { href: featureDiagramHref(f.name, "review") }, "the diagram of what it changes")] : "");
 
   const counts = () => `${items.length - undecided().length} of ${items.length} decided`;
+  // a suggestion moved to an iteration of the feature (iterations.js): "Iteration: <name>"
+  const movedTo = i => (i.decision.startsWith("Iteration: ") ? i.decision.slice(11) : "");
 
   // After the changes were made: what became of each suggestion, and the way on.
   const afterwards = () => {
     const rows = items.map(i => el("div", { class: "rv-row" }, el("span", { class: "chip " + SEV_CHIP[i.severity] }, i.severity), el("strong", {}, i.id), " ", i.summary,
-      el("div", { class: "small dim" }, "You chose: ", i.decision.startsWith("Other: ") ? i.decision : `${i.decision} — ${i.chosen}`, " · ", el("strong", {}, i.result === "—" ? "no result recorded" : i.result))));
+      el("div", { class: "small dim" }, "You chose: ", i.decision.startsWith("Other: ") ? i.decision : movedTo(i) ? ["moved to ", el("a", { href: featureHref(movedTo(i)) }, movedTo(i))] : `${i.decision} — ${i.chosen}`,
+        " · ", el("strong", {}, i.result === "—" ? "no result recorded" : i.result))));
     const next = d.status === "Done" ? el("p", { class: "small" }, "The review is done. ", el("a", { href: featureHref(f.name) }, "On to the request →"))
       : el("div", { class: "start-actions" },
         el("a", { class: "go-btn", id: "rv-commit", href: featureCommitHref(f.name) }, "Choose what to commit…"),
@@ -42,7 +45,8 @@ async function reviewPage(f, main) {
     const done = items.length - undecided().length;
     if (!items.length) { put(head, facts, el("p", { class: "dim" }, "The review found nothing to decide on.")); return; }
     const i = items[at];
-    let choice = i.decision === "—" ? "" : (i.decision.startsWith("Other: ") ? "other" : i.decision);
+    let choice = i.decision === "—" ? "" : (i.decision.startsWith("Other: ") ? "other" : movedTo(i) ? "iteration" : i.decision);
+    let iterName = movedTo(i); // the iteration it was moved to, once made
     const other = el("textarea", { id: "rv-other", rows: 3, placeholder: "What should be done instead?", "aria-label": "your own answer" });
     other.value = i.decision.startsWith("Other: ") ? i.decision.slice(7) : "";
     const note = el("input", { id: "rv-note", placeholder: "A note for whoever makes the change (optional)", "aria-label": "note" });
@@ -64,15 +68,24 @@ async function reviewPage(f, main) {
     const last = i.decision === "—" && undecided().length === 1;
     const sync = () => {
       go.disabled = !choice || (choice === "other" && !other.value.trim());
-      go.textContent = last ? "Decide, and make the changes" : "Decide";
+      go.textContent = choice === "iteration" && !iterName ? "Make the iteration…" : last ? "Decide, and make the changes" : "Decide";
     };
     other.addEventListener("input", sync);
     const move = to => { at = Math.max(0, Math.min(items.length - 1, to)); draw(); };
-    go.addEventListener("click", async () => {
+    // "Make it an iteration": the form first (iterations.js), prefilled from the suggestion; the decision names what it made
+    go.addEventListener("click", () => {
+      if (choice !== "iteration" || iterName) { decide(); return; }
+      openIterationForm(f, /bug|defect|crash|security/i.test(i.dimension || "") || ["critical", "major"].includes(i.severity) ? "Bug" : "Task", {
+        title: i.summary, source: { kind: "review", ref: `${f.name} ${i.id}`, label: i.id },
+        from: `From review suggestion ${i.id}. The review leaves it alone; the iteration does it.`,
+        text: [i.where ? `Where: ${i.where}` : "", i.finding || "", "", `Raised as review suggestion ${i.id} on ${f.name}.`].filter((x, n, a) => x || a[n - 1]).join("\n"),
+        made: r => { iterName = r.name; decide(); } });
+    });
+    const decide = async () => {
       go.disabled = true; msg.textContent = "";
       if (last) tell("allow-foreground"); // the session the last answer opens may take the window forward
       try {
-        const r = await api("/api/review/decide", { name: f.name, id: i.id, choice, note: choice === "other" ? other.value : note.value });
+        const r = await api("/api/review/decide", { name: f.name, id: i.id, choice, note: choice === "other" ? other.value : choice === "iteration" ? iterName : note.value });
         featureCache.delete(f.name);
         i.decision = r.decision; i.note = choice === "other" ? "—" : (note.value.trim() || "—"); i.result = "—";
         const o = i.options.find(x => x.key === choice); i.chosen = o ? o.title : "";
@@ -91,7 +104,7 @@ async function reviewPage(f, main) {
         const nextOne = items.findIndex((x, n) => n > at && x.decision === "—");
         move(nextOne >= 0 ? nextOne : items.findIndex(x => x.decision === "—"));
       } catch (e) { msg.textContent = String(e.message || e); sync(); }
-    });
+    };
     const list = el("div", { class: "rv-list", role: "list" }, items.map((x, n) => el("button", { type: "button", class: "rv-dot" + (x.decision !== "—" ? " done" : "") + (n === at ? " now" : ""),
       title: `${x.id}: ${x.summary}`, "aria-label": `${x.id}: ${x.summary}`, onclick: () => move(n) }, x.decision !== "—" ? "✓" : String(n + 1))));
     put(head, facts, el("div", { class: "rv-progress" }, bar(done, items.length, counts())), list,
@@ -100,7 +113,9 @@ async function reviewPage(f, main) {
           i.dimension ? el("span", { class: "dim small" }, i.dimension) : "", i.where ? el("code", {}, i.where) : ""),
         el("h3", {}, i.summary),
         i.finding ? el("div", { class: "rv-finding" }, questionNode(i.finding)) : "",
-        el("div", { class: "rv-opts" }, i.options.map(o => option(o.key, o.title, o.detail, o.recommended)), option("other", "Something else", "", false)),
+        el("div", { class: "rv-opts" }, i.options.map(o => option(o.key, o.title, o.detail, o.recommended)), option("other", "Something else", "", false),
+          f.iteration || featureMerged(f) ? "" : option("iteration", "Make it an iteration", iterName ? `Moved to ${iterName}.`
+            : `A bug or task of its own on ${f.name}, built beside it with its own sections. This review changes nothing for it.`, false)),
         other, note, msg,
         el("div", { class: "start-actions" }, go,
           el("button", { type: "button", id: "rv-prev", disabled: at === 0, onclick: () => move(at - 1) }, "Back"),

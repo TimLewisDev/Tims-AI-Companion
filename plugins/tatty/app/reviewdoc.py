@@ -15,7 +15,7 @@ usage: suggestions.sh init <doc> --repo DIR --branch B --base B --head SHA [--re
        suggestions.sh add <doc>                spec on stdin (see parse_spec); several, split by a --- line
        suggestions.sh list <doc> [--tsv]       one line per suggestion
        suggestions.sh status <doc>             key=value lines: status, total, decided, applied, skipped, blocked
-       suggestions.sh decide <doc> RS01 <key|other> [--note TEXT]
+       suggestions.sh decide <doc> RS01 <key|other|iteration> [--note TEXT]   (iteration: --note names it, e.g. TAT-0001-T2)
        suggestions.sh result <doc> RS01 applied|skipped|blocked [TEXT]
        suggestions.sh finish <doc>             the implementation is done: Status Applied
        suggestions.sh done <doc>               the review is done: Status Done
@@ -32,6 +32,9 @@ from pathlib import Path
 STATUSES = ("Open", "Decided", "Applied", "Done")
 SEVERITIES = ("critical", "major", "minor", "nit")
 RESULTS = {"applied": "Applied", "skipped": "Skipped", "blocked": "Blocked"}
+# a suggestion moved to an iteration of the feature (a bug or task of its own, built beside it): "Iteration: <name>"
+ITERATION = "Iteration: "
+ITERATION_NAME = re.compile(r"^[A-Za-z0-9][A-Za-z0-9._-]*-[BT]\d{1,4}$")
 NONE = "—"
 HEAD_FIELDS = ("Repository", "Branch", "Base", "Reviewed", "Report")
 
@@ -93,7 +96,7 @@ class Doc:
         return "apply" if self.decided() == len(self.items) else "decide"
 
     def chosen(self, item):
-        """The option a decision points at, else None ('Other: ...' and undecided have none)."""
+        """The option a decision points at, else None ('Other: ...', 'Iteration: ...' and undecided have none)."""
         return next((o for o in item["options"] if o["key"] == item["decision"]), None)
 
     def next_id(self):
@@ -122,6 +125,10 @@ class Doc:
             if not note:
                 raise DocError("'other' needs the person's own words: --note TEXT")
             item["decision"], item["note"] = "Other: " + note, NONE
+        elif choice.lower() == "iteration":
+            if not ITERATION_NAME.match(note):
+                raise DocError("'iteration' needs the iteration's name: --note TAT-0001-T2")
+            item["decision"], item["note"] = ITERATION + note, NONE
         else:
             key = choice.upper()
             if not any(o["key"] == key for o in item["options"]):
@@ -243,7 +250,8 @@ def parse(text, name=""):
             i["finding"] = ""
         if not i["options"]:
             raise DocError(f"{i['id']}: has no options")
-        if i["decision"] != NONE and not i["decision"].startswith("Other: ") and not any(o["key"] == i["decision"] for o in i["options"]):
+        if (i["decision"] != NONE and not i["decision"].startswith("Other: ") and not any(o["key"] == i["decision"] for o in i["options"])
+                and not (i["decision"].startswith(ITERATION) and ITERATION_NAME.match(i["decision"][len(ITERATION):]))):
             raise DocError(f"{i['id']}: the decision {i['decision']} is not one of its options")
     return doc
 

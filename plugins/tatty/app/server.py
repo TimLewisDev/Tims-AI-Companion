@@ -73,6 +73,7 @@ import diagram as dg  # noqa: E402  reading C# into generated diagrams
 import worktreepool  # noqa: E402  ready worktrees to claim, so a feature starts on a branch switch
 import unityopen  # noqa: E402  open a worktree's Unity project in an Editor of its own
 import sections  # noqa: E402  which section each part of a feature is in, and the skills each one runs
+import iterations  # noqa: E402  a feature's iterations: bugs and tasks raised on it, each a feature of its own
 import docmodels  # noqa: E402  a feature's documents read into the models the document viewers draw
 WEB = HERE / "web"
 STATIC = {"index.html": "text/html", "app.js": "text/javascript", "modes.js": "text/javascript",
@@ -94,7 +95,7 @@ STATIC = {"index.html": "text/html", "app.js": "text/javascript", "modes.js": "t
           "diagram.js": "text/javascript", "diagram-layout.js": "text/javascript", "diagram.css": "text/css",
           "ids.js": "text/javascript", "split.js": "text/javascript", "split.css": "text/css",
           "chat.js": "text/javascript", "chat.css": "text/css", "archive.js": "text/javascript", "archive.css": "text/css",
-          "intake.js": "text/javascript", "intake.css": "text/css", "overview.js": "text/javascript", "overview.css": "text/css", "glass.css": "text/css",
+          "intake.js": "text/javascript", "intake.css": "text/css", "overview.js": "text/javascript", "overview.css": "text/css", "iterations.js": "text/javascript", "iterations.css": "text/css", "glass.css": "text/css",
           "review.js": "text/javascript", "commit.js": "text/javascript", "mr.js": "text/javascript", "mr.css": "text/css", "mrs.js": "text/javascript", "mrs.css": "text/css", "spinner.js": "text/javascript", "spinner.css": "text/css", "pool.js": "text/javascript", "pool.css": "text/css", "unitgate.js": "text/javascript", "commit.css": "text/css",
           "review-page.js": "text/javascript", "review-page.css": "text/css", "decide-page.js": "text/javascript", "validate-page.js": "text/javascript",
           "diff.js": "text/javascript", "diff.css": "text/css", "stages.js": "text/javascript",
@@ -2590,7 +2591,10 @@ def set_root(state, path, create):
 
 
 def feature_dir(name):
-    return area_dir("features", name)
+    """A feature's folder: a direct subfolder of <root>/features, else an iteration's inside its parent's (see
+    "iterations"), else None."""
+    d = area_dir("features", name)
+    return d if d is not None else iteration_dir(name)
 
 
 def area_dir(area, name):
@@ -2793,9 +2797,16 @@ def folder_feature(folder):
         return ""
     base = tatty_root()[0] / "features"
     try:
-        return next((d.name for d in sorted(base.iterdir()) if d.is_dir() and is_folder(folder, d)), "")
+        found = next((d.name for d in sorted(base.iterdir()) if d.is_dir() and is_folder(folder, d)), "")
     except OSError:
         return ""
+    if found:
+        return found
+    for rec in iterations_load()["items"].values():  # an iteration's ledger rows name its folder inside its parent's
+        d = iteration_dir(rec["name"])
+        if d is not None and is_folder(folder, d):
+            return rec["name"]
+    return ""
 
 
 def feature_link(feature):
@@ -3444,9 +3455,18 @@ def feature_summary(state, folder, detail=False, chains=None):
         tickets = jira_for_feature(folder.name)
         out["ticket"] = next(iter(tickets), "")  # the Jira ticket it was started from
         out["tickets"] = jira_stack_brief(folder.name, tickets)  # a Jira stack's, in its order: [{id, title, type}]
-        out["ticketOnly"] = [p.name for p in folder.iterdir()] == [f"{folder.name} - Ticket.md"]
+        out["ticketOnly"] = [p.name for p in folder.iterdir() if p.name != iterations.FOLDER] == [f"{folder.name} - Ticket.md"]
     out["sections"] = section_items(state, folder, docs, notes, out["review"], merge, detail, out.get("stages"), chains)
     out["suggested"] = next((s["key"] for s in out["sections"] if s.get("suggested")), None)
+    fu = iteration_of(folder)
+    out["iteration"] = iteration_view(fu) if fu else None
+    if not fu:  # (one level only: an iteration has none of its own)
+        out["iterations"] = iteration_rows(state, folder, chains)
+        if detail:  # what the form that makes one says it will be called
+            data = iterations_load()
+            out["iterationNext"] = {k: iterations.next_child_id(data, folder.name, k)[0] for k in iterations.KINDS}
+    elif detail:  # the other iterations of its feature, for the chips under its page's title
+        out["iteration"]["siblings"] = iteration_siblings(state, folder, fu, chains)
     return out
 
 
@@ -3891,7 +3911,14 @@ def branch_records():
 
 
 def branch_record(feature):
-    rec = branch_records().get(feature.lower())
+    """A feature's branch record. An iteration built on its feature's branch keeps only {"shared": <parent>}, and reads
+    as its parent's record (with "shared"), so its sessions, commits and drawer follow the parent's branch and checkout
+    wherever they are; nothing that removes a worktree or gives a slot back acts on such a record (see "iterations")."""
+    rows = branch_records()
+    rec = rows.get(feature.lower())
+    if isinstance(rec, dict) and rec.get("shared"):
+        parent = rows.get(str(rec["shared"]).lower())
+        return {**parent, "shared": str(rec["shared"])} if isinstance(parent, dict) and not parent.get("shared") else {}
     return rec if isinstance(rec, dict) else {}
 
 
@@ -4047,6 +4074,51 @@ def branch_info(state, folder, project, workdir="", pick=""):
                                              if k != folder.name.lower() and isinstance(r, dict) and same_folder(r.get("repo", ""), repo)
                                              and not r.get("worktree") and r.get("branch") != (out["branch"] or out["create"])
                                              and (r.get("merge") or {}).get("state") != "merged")
+    fu = iteration_of(folder)
+    if fu:
+        out.update(iteration_branch_info(state, folder, fu))
+    return out
+
+
+def iteration_branch_info(state, folder, fu):
+    """What the Start panel says about an iteration's branch: whose branch it goes on, whether it can still have one of
+    its own (until it has started on either), and which sessions already work in the checkout it would share."""
+    rows = branch_records()
+    raw = rows.get(folder.name.lower()) or {}
+    prec = rows.get(fu["parent"].lower()) or {}
+    own = bool(raw.get("branch")) and not raw.get("shared")
+    out = {"iteration": {"parent": fu["parent"], "mode": "own" if own else fu["mode"], "parentBranch": prec.get("branch", ""),
+                        "started": own or bool(raw.get("shared")), "parentReady": bool(prec.get("branch") and prec.get("repo"))}}
+    if not out["iteration"]["started"] and prec.get("repo"):
+        out.update(canIsolate=True, isolated=False, baseDefault=prec.get("branch", ""), baseFixed=True,
+                   newBranch=branch_name(prec["repo"], folder.name), pool=pool_summary(prec["repo"]))
+        out["noPool"] = not out["pool"].get("total")
+    if not own:
+        going = iteration_sharing(state, folder, fu)
+        out["sharing"] = going
+        if going:
+            g = going[0]
+            out["shareWarn"] = (f"{g['name']} is running in {fu['parent']}'s checkout"
+                                + (f" (and {len(going) - 1} more)" if len(going) > 1 else "")
+                                + ". On the feature's branch this iteration works in the same files: tick Own worktree to keep them apart.")
+    return out
+
+
+def iteration_sharing(state, folder, fu):
+    """The sessions going in the checkout an iteration on its feature's branch works in: the feature's own and its
+    other iterations' on that branch. [{feature, name, section}]."""
+    rows = branch_records()
+    names = [fu["parent"]] + [r["name"] for r in iterations.children_of(iterations_load(), fu["parent"])
+                              if r["name"].lower() != folder.name.lower()
+                              and (rows.get(r["name"].lower()) or {}).get("shared")]
+    out = []
+    for n in names:
+        d = feature_dir(n)
+        if d is None:
+            continue
+        for s in sessions_of(state, d):
+            if s["status"] in ("starting", "running", "lost"):
+                out.append({"feature": n, "name": s["name"], "section": s.get("section") or ""})
     return out
 
 
@@ -4713,7 +4785,12 @@ def review_suggestions(state, folder):
 
 
 def review_decide(state, folder, body):
-    """Record one decision; with the last one, start the session that applies them. (http code, answer)"""
+    """Record one decision; with the last one, start the session that applies them. (http code, answer)
+    A suggestion moved to an iteration (choice "iteration", the note its name) must name one of this feature's."""
+    if str(body.get("choice", "")).strip().lower() == "iteration":
+        rec = iterations.parent_of(iterations_load(), str(body.get("note", "")).strip())
+        if rec is None or rec["parent"].lower() != folder.name.lower():
+            return 409, {"error": f"That isn't one of {folder.name}'s iterations."}
     try:
         item = reviewdoc.change(review_doc_path(folder), lambda d: d.decide(str(body.get("id", "")), str(body.get("choice", "")), str(body.get("note", ""))))
     except reviewdoc.DocError as e:
@@ -4891,7 +4968,12 @@ def ensure_branch(folder, project, workdir, fresh, isolate=None, base="", wanted
     of its own, from `base` (else where the repo is), leaving the repo's checkout alone, whether
     it is unstarted or under way; a later Start finds that worktree again (re-making it if it was
     removed), whatever isolate says. A feature under way with no record adopts the branch the
-    repo is on. Not a git repo: nothing to do."""
+    repo is on. Not a git repo: nothing to do. An iteration goes on its feature's branch (iteration_branch)."""
+    fu = iteration_of(folder)
+    if fu:
+        got = iteration_branch(folder, fu, project, workdir, isolate, wanted, slot)
+        if got is not None:
+            return got
     repo = branch_repo(folder.name, project, workdir)
     if not repo:
         return True, {"note": "Not in a git repository: no branch was made."}
@@ -4937,6 +5019,46 @@ def ensure_branch(folder, project, workdir, fresh, isolate=None, base="", wanted
             return True, {"repo": repo, "note": "The repo is on a detached HEAD: no branch recorded."}
         save_branch(feature, {"repo": repo, "branch": here, "base": "", "created": time.time(), "merge": {}})
         return True, {"repo": repo, "branch": here, "base": "", "note": f"Working on {here}."}
+
+
+def iteration_branch(folder, fu, project, workdir, isolate, wanted="", slot=""):
+    """An iteration's branch before a session starts: (ok, info), or None when it has a branch of its own already (then
+    it is a feature like any other). On its feature's branch ("shared", the default) the feature's own checkout is put
+    on that branch (ensure_branch for the parent: switched back, or its worktree found) and the iteration records only
+    {"shared": <parent>}. With Own worktree (isolate, or the mode chosen when it was made) it gets a new branch from the
+    feature's, in a pool slot, and its mode becomes "own". The feature must have a branch already."""
+    raw = branch_records().get(folder.name.lower())
+    if isinstance(raw, dict) and raw.get("branch") and not raw.get("shared"):
+        return None
+    parent = feature_dir(fu["parent"])
+    prec = branch_records().get(fu["parent"].lower()) if parent is not None else None
+    if not isinstance(prec, dict) or not prec.get("branch") or not prec.get("repo"):
+        return False, {"error": f"{fu['parent']} has no branch yet: start one of its sections first, so this iteration has a branch to go on."}
+    if isolate is True or (fu["mode"] == "own" and isolate is not False):
+        repo = prec["repo"]
+        with BRANCH_LOCK:
+            ok, info = make_worktree(folder.name, repo, current_branch(repo), prec["branch"], {}, wanted, slot)
+        if ok and fu["mode"] != "own":
+            with ITERATIONS_LOCK:
+                iterations_save(iterations.with_change(iterations_load(), folder.name, mode="own"))
+        if ok:
+            info["note"] = f"A branch of its own from {fu['parent']}'s {prec['branch']}: " + info.get("note", "")
+        return ok, info
+    ok, info = ensure_branch(parent, project, workdir, False)
+    if not ok:
+        return ok, info
+    with BRANCH_LOCK:
+        rows = branch_records()
+        if not (rows.get(folder.name.lower()) or {}).get("shared"):
+            rows[folder.name.lower()] = {"shared": fu["parent"], "created": time.time()}
+            write_json(project_home() / "branches.json", rows)
+    if fu["mode"] != "shared":
+        with ITERATIONS_LOCK:
+            iterations_save(iterations.with_change(iterations_load(), folder.name, mode="shared"))
+    info = dict(info)
+    info["note"] = f"On {fu['parent']}'s branch {prec['branch']}, in its checkout. " + info.get("note", "")
+    info["shared"] = fu["parent"]
+    return True, info
 
 
 def set_branch(folder, project, branch, home_project=""):
@@ -5142,7 +5264,8 @@ def merge_row(folder):
     ctx = "\n".join(["Context from Tatty:", f"Feature: {folder.name}", f"Folder: {folder.as_posix()}",
                      f"Repository: {v['worktree'] or v['repo']}", f"Branch: {v['branch']}", f"Base: {v['base']}",
                      f"Host: {v['host'] or (merge_host(v['repo']) if v['repo'] else '')}", f"Request: {v['url']}",
-                     *([f"Request skill: {chosen}"] if chosen else [])])
+                     *([f"Request skill: {chosen}"] if chosen else []),
+                     *([f"Open iterations: {'; '.join(still)}"] if (still := iterations_open(folder)) else [])])
     return {"prefix": "", "kind": "primary", "phase": "merge", "skill": "tatty:merge", "verb": "", "arg": "",
             "text": "Get the work into a pull / merge request: review, commit, push and open it.",
             "hint": "\n" + ctx, "stage": "Merge"}
@@ -5331,6 +5454,11 @@ def section_items(state, folder, docs, notes, review, merge, detail, stages, cha
            "merge": merge, "skips": skips_of(folder), "sessions": sessions_of(state, folder),
            "finished": sections.finished_rows(texts.get("finished", "")), "runs": section_runs_get(folder),
            "chains": chains, "variants": variants, "stages": stages if detail else None}
+    fu = iteration_of(folder)
+    if fu and fu.get("conflict") and detail and iteration_check_brought(folder.name):  # its clash was resolved and committed
+        fu = iteration_of(folder)
+    if fu:
+        inp["iteration"] = iterations.section_input(fu)
     if detail:
         inp["commits"], inp["reviewed"], inp["head"] = section_git_facts(folder, merge, review_load(folder)[0])
     items = sections.sections_of(inp)
@@ -7378,6 +7506,12 @@ def feature_project(folder, docs):
         for m in re.finditer(r"Repo[^`\n]*`([A-Za-z]:[/\\][^`]+|/[^`]+)`", read_doc(folder, f) if f else ""):
             if os.path.isdir(m.group(1)):
                 return Path(m.group(1)).as_posix(), "docs"
+    fu = iteration_of(folder)
+    parent = feature_dir(fu["parent"]) if fu else None
+    if parent is not None:  # an iteration works where its feature does
+        got, _ = feature_project(parent, docs_of(parent))
+        if got:
+            return got, "parent"
     if hub_repo and os.path.isdir(hub_repo):  # the project's own default repo, when nothing says otherwise
         return hub_repo, "project"
     return None, None
@@ -7552,9 +7686,12 @@ def _start_session(state, folder, body):
         cmd += " " + CONTINUE_NOTE
     review_repo, why = "", ""
     skill = row.get("skill")
-    review = skill in (REVIEW_SKILL, SKILL_REVIEW, SKILL_APPLY)  # these only read, or edit the reviewed branch as it is
+    # these only read, or edit a branch as it is (the reviewed one; for an iteration's clash, the feature's)
+    review = skill in (REVIEW_SKILL, SKILL_REVIEW, SKILL_APPLY, sections.ITERATION_MERGE_SKILL)
     if skill == REVIEW_SKILL:  # the toolbox's "[branch]" is filled from the Start panel (never sent as it is)
         cmd, review_repo, why = review_request(body)
+    elif skill == sections.ITERATION_MERGE_SKILL:  # in the feature's own checkout, on its branch
+        cmd, review_repo, why = iteration_merge_session(folder)
     elif skill == SKILL_REVIEW:
         cmd, review_repo, why = review_session(folder, body)
     elif skill == SKILL_APPLY:
@@ -7680,6 +7817,450 @@ def new_numbered_feature(title):
     if not (root / "features").is_dir():
         return 400, {"error": "Set Tatty's root folder first."}
     return new_feature(next_feature_id(), title)
+
+
+# ---------------------------------------------------------------- iterations
+# An iteration is a bug or a task raised on a feature after it was planned or built (from its page, QA, a review
+# suggestion, a merge request thread or a board card). It is a feature of its own, with its own Ticket, documents,
+# sections, sessions and route, so it can run beside its feature's workflow or after it; its folder sits inside its
+# parent's (<parent>/Iterations/<parent>-B1), so it goes wherever the parent goes, and the parent's documents and
+# sections never see it (both Tatty and the toolbox read only a folder's top level and its .tt/). iterations.py keeps
+# the record (<project home>/iterations.json) and is pure; this is where it is read, written and acted on.
+# Its code goes on the parent's branch (mode "shared", the default) or on a branch of its own from it, in a worktree
+# pool slot ("own"), brought into the parent's branch by a merge the person presses (see "branches and merging").
+# Its Review is not needed (the parent's covers it) and its Merge is that Bring step (sections.iteration_bring).
+
+ITERATIONS_LOCK = threading.Lock()
+ITERATION_MERGED_TEXT = "This feature has been merged, so it takes no more iterations: make a new feature instead."
+# the parent's documents an iteration's Ticket points at, for its route to read first
+ITERATION_READS = ("Ticket", "Familiarisation", "Debug Report", "Tech Plan", "Lite Brief", "Task Breakdown", "Task Status")
+
+
+def iterations_file():
+    return project_home() / "iterations.json"
+
+
+def iterations_load():
+    return iterations.clean(read_json(iterations_file(), {}))
+
+
+def iteration_dir(name):
+    """An iteration's folder (<parent>/Iterations/<name>), or None: the name is one plain path part recorded as a
+    iteration of a feature under <root>/features, and the folder is really inside the parent's."""
+    if not name or name.startswith(".") or any(c in name for c in "/\\") or ".." in name:
+        return None
+    rec = iterations.parent_of(iterations_load(), name)
+    if rec is None:
+        return None
+    parent = area_dir("features", rec["parent"])
+    if parent is None:
+        return None
+    d = parent / iterations.FOLDER / rec["name"]
+    try:
+        inside = d.resolve().parent.parent == parent.resolve()
+    except OSError:
+        return None
+    return d if inside and d.is_dir() else None
+
+
+def iteration_of(folder):
+    """The record of the iteration whose folder this is, else None (a feature of its own)."""
+    rec = iterations.parent_of(iterations_load(), folder.name)
+    if rec is None:
+        return None
+    d = iteration_dir(folder.name)
+    return rec if d is not None and same_folder(d, folder) else None
+
+
+def iteration_source(raw):
+    """Where an iteration came from, checked: {kind, ref, label}."""
+    raw = raw if isinstance(raw, dict) else {}
+    kind = raw.get("kind") if raw.get("kind") in iterations.SOURCES else "feature"
+    one = lambda v: " ".join(str(v or "").split())[:200]
+    return {"kind": kind, "ref": one(raw.get("ref")), "label": one(raw.get("label"))}
+
+
+def iteration_view(rec, rows=None):
+    """An iteration's record as its page and its parent's page show it, with the branches its Bring goes from and into."""
+    rows = rows if rows is not None else branch_records()
+    own = rows.get(rec["name"].lower()) or {}
+    own = own if isinstance(own, dict) and own.get("branch") and not own.get("shared") else {}
+    return {"parent": rec["parent"], "parentTitle": feature_title(rec["parent"]), "kind": rec["kind"], "n": rec["n"],
+            "short": rec["name"][len(rec["parent"]) + 1:] if rec["name"].startswith(rec["parent"] + "-") else rec["name"],
+            "parentBranch": (rows.get(rec["parent"].lower()) or {}).get("branch", ""), "branch": own.get("branch", ""),
+            "parentMerged": merge_view(rec["parent"])["state"] == "merged",
+            "mode": rec["mode"], "source": iterations.source_line(rec.get("source")), "sourceKind": (rec.get("source") or {}).get("kind", "feature"),
+            "sourceRef": (rec.get("source") or {}).get("ref", ""), "created": rec.get("created") or 0,
+            "brought": rec.get("brought") or None, "conflict": rec.get("conflict") or None, "jira": rec.get("jira", "")}
+
+
+def iteration_rows(state, parent, chains=None):
+    """The parent's iterations as the Features list has each feature (feature_summary), with `iteration` (iteration_view)."""
+    out = []
+    for rec in iterations.children_of(iterations_load(), parent.name):
+        d = iteration_dir(rec["name"])
+        if d is not None:
+            out.append({**feature_summary(state, d, chains=chains), "iteration": iteration_view(rec)})
+    return out
+
+
+def iteration_siblings(state, folder, fu, chains=None):
+    """The other iterations of an iteration's feature, as iteration_rows has them."""
+    return [r for r in iteration_rows(state, feature_dir(fu["parent"]), chains) if r["name"].lower() != folder.name.lower()]
+
+
+def iterations_open(parent):
+    """The parent's iterations not in its branch yet, as lines for the merge session's facts: one on a branch of its
+    own until it is brought in, one on the feature's branch until its Task Status has every task done."""
+    out = []
+    rows = branch_records()
+    for rec in iterations.children_of(iterations_load(), parent.name):
+        d = iteration_dir(rec["name"])
+        if d is None:
+            continue
+        mine = rows.get(rec["name"].lower()) or {}
+        if mine.get("branch") and not mine.get("shared"):
+            if rec.get("brought"):
+                continue
+            why = "clashed, not brought in" if rec.get("conflict") else "on a branch of its own, not brought in"
+        else:
+            status = first_doc(docs_of(d), "Task Status")
+            tasks = progress_of(read_doc(d, status))[1] if status else {"done": 0, "total": 0}
+            if tasks["total"] and tasks["done"] == tasks["total"]:
+                continue
+            why = "on this branch, not built yet"
+        out.append(f"{rec['name']} ({feature_title(rec['name'], d) or rec['kind']}): {why}")
+    return out
+
+
+def iterations_from(kind, ref):
+    """The iterations made from one thing elsewhere (a QA bug, a review suggestion, a merge request thread, a board card):
+    [{name, parent, title}] whose source is that kind and reference."""
+    ref = " ".join(str(ref or "").split())
+    if not ref:
+        return []
+    return [{"name": r["name"], "parent": r["parent"], "title": feature_title(r["name"])}
+            for r in iterations_load()["items"].values()
+            if (r.get("source") or {}).get("kind") == kind and (r.get("source") or {}).get("ref") == ref]
+
+
+def live_in(state, folder):
+    """The names of the sessions going in a feature's folder."""
+    return [s["name"] for s in sessions_of(state, folder) if s["status"] in ("starting", "running", "lost")]
+
+
+def new_iteration(state, parent_name, kind, title, text="", source=None, mode="shared"):
+    """Make an iteration of a feature: its folder inside the parent's, its Ticket and its record. (http code, answer).
+    Refused for an iteration (one level only) and for a merged feature."""
+    parent = area_dir("features", str(parent_name or ""))
+    if parent is None:
+        if iteration_dir(str(parent_name or "")) is not None:
+            return 409, {"error": "An iteration can't have iterations of its own: add this one to its feature."}
+        return 404, {"error": "No such feature."}
+    if kind not in iterations.KINDS:
+        return 400, {"error": "An iteration is a Bug or a Task."}
+    title = clean_title(title)
+    if not title:
+        return 400, {"error": "Say what it is, e.g. The switch forgets its choice after a reload."}
+    if merge_view(parent.name)["state"] == "merged":
+        return 409, {"error": ITERATION_MERGED_TEXT}
+    mode = mode if mode in iterations.MODES else "shared"
+    src = iteration_source(source)
+    text = str(text or "").replace("\r", "").strip()[:20000]
+    with ITERATIONS_LOCK:
+        data = iterations_load()
+        name, n = iterations.next_child_id(data, parent.name, kind)
+        if not name:
+            return 409, {"error": "This feature has as many iterations of that kind as it can hold."}
+        if area_dir("features", name) is not None:
+            return 409, {"error": f"There's a feature called {name} already. Rename or archive it first."}
+        d = parent / iterations.FOLDER / name
+        if d.exists():
+            return 409, {"error": f"{name}'s folder is there already ({d.as_posix()}), but Tatty has no record of it. Move it aside first."}
+        picks = [(r["doc"], r["file"]) for r in docs_of(parent) if r["prefix"] and r["doc"] in ITERATION_READS]
+        md = iterations.ticket_md(name, kind, title, parent.name, feature_title(parent.name, parent), src, text, picks)
+        try:
+            lp(d).mkdir(parents=True)
+            lp(d / f"{name} - Ticket.md").write_text(md, encoding="utf-8")
+        except OSError as e:
+            return 500, {"error": f"The iteration's folder could not be made: {e}"}
+        rec = {"name": name, "parent": parent.name, "kind": kind, "n": n, "mode": mode, "created": time.time(), "source": src}
+        iterations_save(iterations.with_child(data, rec))
+    set_feature_title(name, title)
+    card = iteration_card(state, parent.name, name, kind, title, text)
+    if card:
+        with ITERATIONS_LOCK:
+            iterations_save(iterations.with_change(iterations_load(), name, task=card))
+    state.emit("iteration", feature=parent.name, child=name, action="new")
+    return 200, {"ok": True, "name": name, "parent": parent.name, "folder": d.as_posix(), "title": title,
+                 "link": feature_link(name)}
+
+
+def iterations_save(data):
+    write_json(iterations_file(), data)
+
+
+def iteration_card(state, parent, name, kind, title, text):
+    """When the feature was started from a Tasks board card, its iteration becomes a card on that board too, beside the
+    feature's: its type and title, the words it was made with, an "Iteration of" field naming the feature's card, and
+    started as the iteration (so it moves as a feature's card does). {board, id}, else None (nothing written)."""
+    found = task_for_feature(parent)
+    if not found:
+        return None
+    folder, ptid = found
+    try:
+        with task_store(folder)["lock"]:
+            b = task_board(folder, strict=True)
+            by, _ = task_ids(task_index(folder))
+            pt = by.get(ptid)
+            to = task_place(b, pt["status"]) if pt else "backlog"
+            if to not in task_targets(b):
+                to = "backlog"
+            t = task_create_locked(folder, b, by, title, to, "", [], text, extra=[("Feature", name), ("Iteration of", ptid)],
+                                   kind=kind)
+            b["started"][t["id"]] = name
+            task_board_save(folder, b)
+    except (BoardBroken, OSError, ValueError, KeyError):
+        return None
+    task_said(state, folder, "", [t["id"]])
+    return {"board": folder.name, "id": t["id"]}
+
+
+def iteration_remove(state, name):
+    """Take back an iteration that has nothing yet but its Ticket (and no session): its folder and record go. Its number
+    is not given again. (http code, answer)."""
+    d = iteration_dir(name)
+    if d is None:
+        return 404, {"error": "No such iteration."}
+    going = live_in(state, d)
+    if going:
+        return 409, {"error": f"{going[0]} is running in it: stop it first."}
+    ticket = f"{d.name} - Ticket.md"
+    extra = [p.name for p in lp(d).iterdir() if p.name != ticket]
+    if extra:
+        return 409, {"error": "It has work of its own already, so it can't be taken back: archive it with its feature, or make it a feature of its own."}
+    with ITERATIONS_LOCK:
+        rec = iterations.parent_of(iterations_load(), d.name)
+        try:
+            if (lp(d) / ticket).exists():
+                os.remove(lp(d) / ticket)
+            os.rmdir(lp(d))
+            box = d.parent
+            if box.name == iterations.FOLDER and not any(lp(box).iterdir()):
+                os.rmdir(lp(box))
+        except OSError as e:
+            return 500, {"error": f"It could not be removed: {e}"}
+        iterations_save(iterations.without_child(iterations_load(), d.name))
+    forget_feature_records(d.name)
+    card = (rec or {}).get("task") or {}
+    board = tasks_dir(card["board"]) if card.get("board") else None
+    if board and card.get("id"):  # the card it made on its feature's board stays, no longer started
+        try:
+            task_unstart(state, board, card["id"], "")
+        except (BoardBroken, OSError):
+            pass
+    state.emit("iteration", feature=rec["parent"] if rec else "", child=d.name, action="remove")
+    return 200, {"ok": True, "name": d.name, "parent": rec["parent"] if rec else ""}
+
+
+def iteration_detach(state, name):
+    """Make an iteration a feature of its own: its folder moves up to <root>/features and its record goes. One that was
+    built on its parent's branch loses that branch record, so its next Start gives it a branch of its own (the commits
+    already on the parent's branch stay there). (http code, answer)."""
+    d = iteration_dir(name)
+    if d is None:
+        return 404, {"error": "No such iteration."}
+    going = live_in(state, d)
+    if going:
+        return 409, {"error": f"{going[0]} is running in it: stop it first."}
+    dest = tatty_root()[0] / "features" / d.name
+    if dest.exists() or is_link(dest):
+        return 409, {"error": f"There's a feature called {d.name} already. Rename or archive it first."}
+    with ITERATIONS_LOCK:
+        rec = iterations.parent_of(iterations_load(), d.name)
+        old_board = board_path(d)
+        try:
+            shutil.move(str(lp(d)), str(lp(dest)))  # (the parent may be a link to another drive)
+        except OSError as e:
+            return 500, {"error": f"It could not be moved: {e}"}
+        iterations_save(iterations.without_child(iterations_load(), d.name))
+    rekey_feature(d, dest, old_board)
+    if rec and rec["mode"] == "shared":
+        with BRANCH_LOCK:
+            rows = branch_records()
+            if (rows.get(d.name.lower()) or {}).get("shared"):
+                rows.pop(d.name.lower(), None)
+                write_json(project_home() / "branches.json", rows)
+    state.emit("iteration", feature=rec["parent"] if rec else "", child=d.name, action="detach")
+    return 200, {"ok": True, "name": d.name, "folder": dest.as_posix(), "link": feature_link(d.name)}
+
+
+def iteration_branches(name):
+    """(rec, child branch record, parent branch record, the parent's checkout, error): what bringing an iteration in
+    works with, from the raw records (an iteration with a branch of its own has a record of its own). error is an
+    (http code, answer) pair, else None."""
+    rec = iterations.parent_of(iterations_load(), name)
+    if rec is None or iteration_dir(name) is None:
+        return rec, {}, {}, "", (404, {"error": "No such iteration."})
+    rows = branch_records()
+    crec = rows.get(name.lower()) or {}
+    prec = rows.get(rec["parent"].lower()) or {}
+    if rec["mode"] != "own" or crec.get("shared") or not crec.get("branch"):
+        return rec, crec, prec, "", (409, {"error": f"It is built on {rec['parent']}'s branch, so there is nothing to bring in."})
+    if not prec.get("branch") or not prec.get("repo"):
+        return rec, crec, prec, "", (409, {"error": f"{rec['parent']} has no branch to bring it into."})
+    into = work_repo(prec)
+    if not into or not os.path.isdir(into):
+        return rec, crec, prec, "", (409, {"error": f"{rec['parent']}'s checkout ({into or 'none'}) isn't there."})
+    return rec, crec, prec, into, None
+
+
+def iteration_merged(crec, prec, into):
+    """True when the iteration's branch is already part of the feature's (merged by Tatty, a session or by hand)."""
+    return git(into, "merge-base", "--is-ancestor", crec["branch"], prec["branch"])[0] == 0
+
+
+def iteration_check_brought(name):
+    """An iteration whose bringing in clashed: if its branch is in the feature's now (the session resolving it, or the
+    person, committed the merge), record it brought. True when it was."""
+    rec, crec, prec, into, err = iteration_branches(name)
+    if err or not rec.get("conflict") or rec.get("brought") or not iteration_merged(crec, prec, into):
+        return False
+    sha = git(into, "rev-parse", prec["branch"])[1]
+    with ITERATIONS_LOCK:
+        iterations_save(iterations.with_change(iterations_load(), name, brought={"at": time.time(), "sha": sha}, conflict=None))
+    remove_feature_worktree(name)  # its slot goes back to the pool; the branch is kept
+    return True
+
+
+def iteration_bring_in(state, name):
+    """Bring an iteration built on a branch of its own into its feature's branch: `git merge --no-ff` (git's own message)
+    in the feature's checkout, only when the person presses Bring. Refused while either side has a session going or
+    uncommitted files, before the iteration is built, and once the feature is merged. A clash is undone at once
+    (`git merge --abort`) and recorded, and its session (tatty:iteration-merge) resolves it. Done, the iteration's slot
+    goes back to the pool and its branch is kept. (http code, answer)."""
+    rec, crec, prec, into, err = iteration_branches(name)
+    if err:
+        return err
+    parent = feature_dir(rec["parent"])
+    if merge_view(rec["parent"])["state"] == "merged":
+        return 409, {"error": f"{rec['parent']} has been merged already: bring this into a new feature instead."}
+    if rec.get("brought"):
+        return 409, {"error": f"It is in {rec['parent']} already."}
+    d = iteration_dir(name)
+    going = live_in(state, d) + live_in(state, parent)
+    if going:
+        return 409, {"error": f"{going[0]} is running: stop it, or wait for it to finish, first."}
+    build = next((s for s in feature_summary(state, d)["sections"] if s["key"] == "build"), {})
+    if build.get("state") != "done":
+        return 409, {"error": "Build it first: its Build isn't done."}
+    mine = work_repo(crec)
+    if git(mine, "status", "--porcelain", "--untracked-files=no")[1].strip():
+        return 409, {"error": f"Its worktree ({mine}) has uncommitted changes: commit them on its Commit page first."}
+    here = current_branch(into)
+    if here != prec["branch"]:
+        return 409, {"error": f"{into} is on {here or 'a detached HEAD'}, not {prec['branch']}: start one of {rec['parent']}'s sections to put it back, then bring this in."}
+    if git(into, "status", "--porcelain", "--untracked-files=no")[1].strip():
+        return 409, {"error": f"{rec['parent']}'s checkout ({into}) has uncommitted changes: commit them first."}
+    if iteration_merged(crec, prec, into):
+        code, out = 0, "Already up to date."
+    else:
+        code, out = git(into, "merge", "--no-ff", "--no-edit", crec["branch"], timeout=600)
+    if code != 0:
+        files = [f for f in git(into, "diff", "--name-only", "--diff-filter=U")[1].splitlines() if f.strip()][:50]
+        git(into, "merge", "--abort")
+        with ITERATIONS_LOCK:
+            iterations_save(iterations.with_change(iterations_load(), name, conflict={"at": time.time(), "files": files}))
+        state.emit("iteration", feature=rec["parent"], child=name, action="conflict")
+        said = ", ".join(files[:5]) + (f" and {len(files) - 5} more" if len(files) > 5 else "")
+        return 409, {"error": f"It clashes with {rec['parent']}'s branch" + (f" in {said}" if files else f": {out[-300:]}")
+                     + ". Nothing was merged: Resolve with Claude merges it with you.", "conflict": True, "files": files}
+    sha = git(into, "rev-parse", "HEAD")[1]
+    with ITERATIONS_LOCK:
+        iterations_save(iterations.with_change(iterations_load(), name, brought={"at": time.time(), "sha": sha}, conflict=None))
+    note = remove_feature_worktree(name)
+    state.emit("iteration", feature=rec["parent"], child=name, action="bring")
+    return 200, {"ok": True, "name": name, "sha": sha, "into": prec["branch"], "note": note}
+
+
+def iteration_merge_row(folder):
+    """The session that resolves an iteration's clashed Bring (skill tatty:iteration-merge), with its facts as plain lines."""
+    rec, crec, prec, into, _err = iteration_branches(folder.name)
+    rec = rec or {}
+    files = ((rec.get("conflict") or {}).get("files") or [])
+    ctx = "\n".join(["Context from Tatty:", f"Feature: {rec.get('parent', '')}", f"Iteration: {folder.name}",
+                     f"Folder: {folder.as_posix()}", f"Repository: {into}", f"Into: {prec.get('branch', '')}",
+                     f"From: {crec.get('branch', '')}", f"Clashed: {', '.join(files) or 'not known'}"])
+    return {"prefix": "", "kind": "primary", "phase": "bring", "skill": sections.ITERATION_MERGE_SKILL, "verb": "", "arg": "",
+            "text": "Merge the iteration into its feature's branch and resolve the clash.", "hint": "\n" + ctx,
+            "stage": "Bring into " + rec.get("parent", "the feature")}
+
+
+def iteration_merge_session(folder):
+    """(command, the folder it runs in, why not): the clash session runs in the feature's own checkout, which must be on
+    the feature's branch with nothing uncommitted."""
+    rec, crec, prec, into, err = iteration_branches(folder.name)
+    if err:
+        return "", "", err[1]["error"]
+    if not rec.get("conflict"):
+        return "", "", "Bringing it in hasn't clashed: press Bring instead."
+    if current_branch(into) != prec["branch"]:
+        return "", "", f"{into} isn't on {prec['branch']}: start one of {rec['parent']}'s sections to put it back first."
+    return command(iteration_merge_row(folder)), into, ""
+
+
+def iteration_cascade(state, folder, forget=False):
+    """For Archive and Delete of a feature: its iterations' sessions and chats are ended and their own worktrees given
+    back (their folders move or go with the parent's); with `forget` (Delete) their records go too. (stopped, notes)."""
+    stopped, notes = 0, []
+    kids = iterations.children_of(iterations_load(), folder.name)
+    for rec in kids:
+        d = folder / iterations.FOLDER / rec["name"]
+        if d.is_dir():
+            n, _said = end_feature_work(state, d, rec["name"])
+            stopped += n
+        note = remove_feature_worktree(rec["name"])
+        if note:
+            notes.append(note)
+        if forget:
+            forget_feature_records(rec["name"])
+            clear_start_choices(d)
+            jira_unstart(rec["name"])
+    if forget and kids:
+        with ITERATIONS_LOCK:
+            data = iterations_load()
+            for rec in kids:
+                data = iterations.without_child(data, rec["name"])
+            iterations_save(data)
+    return stopped, notes
+
+
+def iteration_op(state, body):
+    """POST /api/iteration: {action: new, feature (the parent), kind, title, text, source, mode} | {action:
+    remove|detach|bring|check, feature (the iteration)}. (http code, answer)."""
+    body = body if isinstance(body, dict) else {}
+    action, name = str(body.get("action") or ""), str(body.get("feature") or "")
+    if action == "new":
+        return new_iteration(state, name, str(body.get("kind") or ""), body.get("title"), body.get("text"),
+                            body.get("source"), "own" if body.get("isolate") is True or body.get("mode") == "own" else "shared")
+    if action == "write":  # "Write it for me" on the form: the text comes back as a taskwrite event
+        return iteration_write_start(state, body, str(body.get("client") or ""))
+    if action == "write-cancel":
+        return task_write_cancel(state, None, body, "")
+    if action == "remove":
+        return iteration_remove(state, name)
+    if action == "detach":
+        return iteration_detach(state, name)
+    if action == "bring":
+        return iteration_bring_in(state, name)
+    if action == "check":  # after a clash: is it in the feature now?
+        if iterations.parent_of(iterations_load(), name) is None:
+            return 404, {"error": "No such iteration."}
+        brought = iteration_check_brought(name)
+        if brought:
+            state.emit("iteration", feature=iterations.parent_of(iterations_load(), name)["parent"], child=name, action="bring")
+        return 200, {"ok": True, "brought": brought}
+    return 400, {"error": "No such action."}
 
 
 # ---------------------------------------------------------------- feature titles
@@ -7839,6 +8420,9 @@ def section_start(state, folder, body):
         old = toolbox_too_old()
         if old:
             return None, (409, {"error": old})
+    fu = iteration_of(folder)
+    if fu and merge_view(fu["parent"])["state"] == "merged":
+        return None, (409, {"error": f"{fu['parent']} has been merged, so its iterations can't start anything: make a new feature instead."})
     built = feature_summary(state, folder)["sections"]
     if key in sections.SECTION_KEYS:  # a second session of a running section is refused before anything is written
         refusal = section_refusal(state, folder, key, built)
@@ -8102,6 +8686,8 @@ def section_row(folder, key, skill, log, items, docs, plan_file, focus):
             row = {**found, "section": key}
     elif skill == "tatty:merge":
         row = {**merge_row(folder), "section": key, "stage": sections.SECTION_LABELS[key]}
+    elif skill == sections.ITERATION_MERGE_SKILL:  # an iteration's Bring that clashed (see "iterations")
+        row = {**iteration_merge_row(folder), "section": key}
     else:
         row["arg"], row["hint"] = folder.as_posix(), f"Prefix: {name}"
     return row, None
@@ -12006,6 +12592,10 @@ def feature_workflow(state, name):
     now = next((x for x in sess if x["status"] != "ended"), sess[0] if sess else None)
     return {"feature": name, "sections": [{"key": x["key"], "state": x["state"]} for x in s["sections"]],
             "suggested": s["suggested"],
+            # its iterations, for the card's sub-rows: in (on its branch, or brought in), and live
+            "iterations": [{"name": k["name"], "title": k["title"], "kind": k["iteration"]["kind"], "short": k["iteration"]["short"],
+                            "in": next((x["state"] == "done" for x in k["sections"] if x["key"] == "merge"), False), "live": bool(k["live"])}
+                           for k in s.get("iterations") or []],
             "ticketOnly": [p.name for p in folder.iterdir()] == [f"{folder.name} - Ticket.md"],
             "session": {"tag": now["tag"], "name": now["name"], "status": now["status"]} if now else None}
 
@@ -13108,6 +13698,9 @@ def workflow_cancel(state, name, client=""):
     if tickets:
         answer["ticket"] = tickets[0]
     left = [p.name for p in folder.iterdir()]
+    if iteration_of(folder) is not None:  # an iteration stays one (only its card's start is undone): Remove takes it back
+        answer["kept"] = len(left)
+        return 200, answer
     if left == [f"{folder.name} - Ticket.md"]:
         trash = folder.parent / ".deleted"
         try:
@@ -13684,8 +14277,11 @@ def pool_release_slot(state, pool, slot):
     switch the slot (maybe another feature's by then) back to its branch. Refused while a session runs in it."""
     path = pool.slot_path(slot).as_posix()
     with BRANCH_LOCK:
-        mine = [(k, r) for k, r in branch_records().items() if isinstance(r, dict) and r.get("worktree") and same_folder(r["worktree"], path)]
+        rows = branch_records()
+        mine = [(k, r) for k, r in rows.items() if isinstance(r, dict) and r.get("worktree") and same_folder(r["worktree"], path)]
         keys = {k for k, _ in mine}
+        # an iteration built on one of these features' branches works in the same slot, so its sessions count too
+        keys |= {k for k, r in rows.items() if isinstance(r, dict) and str(r.get("shared") or "").lower() in keys}
         with state.cond:
             live = [s for s in state.sessions.values() if s.get("feature") and not s.get("closed")
                     and s["feature"].lower() in keys and state.session_view(s)["status"] in ("starting", "running")]
@@ -13726,6 +14322,8 @@ def remove_feature_worktree(name):
     (never forced); its branch is left. Returns a sentence for the person, "" when there was none to remove."""
     with BRANCH_LOCK:
         rec = branch_record(name)
+        if rec.get("shared"):  # an iteration on its feature's branch: the worktree is the feature's
+            return ""
         wt, repo = str(rec.get("worktree") or ""), str(rec.get("repo") or "")
         if not wt or not repo or not os.path.isdir(repo):
             return ""
@@ -13777,8 +14375,13 @@ def feature_archive(state, name):
     folder = feature_dir(name)
     if not folder:
         return 404, {"error": "no such feature"}
+    fu = iteration_of(folder)
+    if fu:
+        return 409, {"error": f"An iteration is archived with {fu['parent']}. Remove it, or make it a feature of its own first."}
     stopped, said = end_feature_work(state, folder, folder.name)
-    wt_note = remove_feature_worktree(folder.name)  # a Start after Restore makes it again from the branch
+    more, notes = iteration_cascade(state, folder)  # its iterations go with it (their records stay, for Restore)
+    stopped += more
+    wt_note = " ".join([remove_feature_worktree(folder.name), *notes]).strip()  # a Start after Restore makes it again from the branch
     base = tatty_root()[0] / "archive"
     dest, n = base / folder.name, 1
     while dest.exists() or is_link(dest):
@@ -13844,6 +14447,9 @@ def feature_delete(state, name, archived, confirm, client=""):
     board = board_path(folder)
     stopped, said = end_feature_work(state, folder, folder.name)
     other = feature_dir(folder.name) if archived else None  # a live feature of the same name keeps its records
+    fu = None if archived else iteration_of(folder)
+    more, fu_notes = iteration_cascade(state, folder, forget=not other)  # its iterations go with it, for good
+    stopped += more
     answer = {"ok": True, "feature": folder.name, "stopped": stopped, "said": said, "task": None, "removed": 0}
     found = None if other else task_for_feature(folder.name)
     if found:
@@ -13868,10 +14474,19 @@ def feature_delete(state, name, archived, confirm, client=""):
     except OSError:
         pass
     if not other:
-        answer["worktree"] = remove_feature_worktree(folder.name)
+        answer["worktree"] = " ".join([remove_feature_worktree(folder.name), *fu_notes]).strip()
         forget_feature_records(folder.name)
         clear_start_choices(folder)
         jira_unstart(folder.name)
+    if fu:  # an iteration deleted on its own: its parent no longer lists it (its number is not given again)
+        with ITERATIONS_LOCK:
+            iterations_save(iterations.without_child(iterations_load(), folder.name))
+        box = folder.parent
+        try:
+            if box.name == iterations.FOLDER and not any(box.iterdir()):
+                os.rmdir(box)
+        except OSError:
+            pass
     archived_set(folder.name, None)
     return 200, answer
 
@@ -13998,13 +14613,20 @@ def task_write_start(state, folder, b, client):
         return 400, {"error": "Give it a title or a line first."}
     if len(str(b.get("note", ""))) > MAX_NOTE or len(str(b.get("title", ""))) > 300:
         return 400, {"error": f"Keep the title under 300 characters and the description under {MAX_NOTE}."}
-    claude = claude_path()
-    if not claude:
-        return 501, {"error": NO_CLAUDE}
     where = str(b.get("folder", "")).strip()
     if context == "project" and (not where or not os.path.isdir(where)):
         return 400, {"error": "Choose a folder that exists for Claude to read."}
-    prompt = task_write_prompt(folder, b, shape, context)
+    if not claude_path():
+        return 501, {"error": NO_CLAUDE}
+    return task_write_launch(state, folder, client, run_id, task_write_prompt(folder, b, shape, context), context, where)
+
+
+def task_write_launch(state, folder, client, run_id, prompt, context, where):
+    """Run a "Write it for me" (a task's, or an iteration's): a headless claude on the tasks model, with no tools, or
+    (context "project") reading `where`. Its answer is a "taskwrite" event named for `folder`. (http code, answer)."""
+    claude = claude_path()
+    if not claude:
+        return 501, {"error": NO_CLAUDE}
     argv = [state.bash, claude] if claude.endswith(".sh") else [claude]
     argv += ["-p", "--output-format", "stream-json", "--verbose", "--system-prompt", TASK_WRITE_SYSTEM,
              "--setting-sources", "user", "--no-session-persistence", "--disable-slash-commands", "--strict-mcp-config"]
@@ -14095,6 +14717,57 @@ def task_write_work(state, name, client, r, argv, prompt, cwd, timeout):
     cost = float(final.get("total_cost_usd") or 0) if final else 0.0
     state.emit("taskwrite", name=name, client=client, runId=r["runId"], done=True, ok=not error, error=error,
                text="" if error else text, cost=round(cost, 4))
+
+
+ITERATION_WRITE_BUG = ("It is a bug. Write it up as: a line `### What happens`, what goes wrong; `### Expected`, what "
+                      "should happen; `### Steps`, numbered steps to see it where the note gives them (else one line "
+                      "saying they are not known); then `### Acceptance criteria` and 2 to 6 items of the form "
+                      "`- [ ] ...`.")
+ITERATION_WRITE_PART = 3000  # characters of each of the feature's documents given as context
+
+
+def iteration_write_prompt(parent, b, shape, context):
+    """The prompt for an iteration's "Write it for me": what was typed, and the feature it is raised on (its Ticket and
+    the start of its plan or brief), so the text fits what was built."""
+    kind = "Bug" if b.get("kind") == "Bug" else "Task"
+    lines = [f"An iteration ({kind.lower()}) of the feature {parent.name}: {feature_title(parent.name, parent) or parent.name}.",
+             f"Its title: {str(b.get('title', '')).strip() or '(none yet)'}", "",
+             "The person's note (rough; may be empty):", str(b.get("note", "")).strip() or "(empty)", ""]
+    docs = docs_of(parent)
+    for kind_ in ("Ticket", "Lite Brief", "Tech Plan"):
+        f = first_doc(docs, kind_)
+        text = read_doc(parent, f).strip() if f else ""
+        if text:
+            cut = text[:ITERATION_WRITE_PART] + ("\n[…]" if len(text) > ITERATION_WRITE_PART else "")
+            lines += [f"The feature's {kind_} (for context; do not repeat it):", cut, ""]
+    if context == "project":
+        lines += ["You may read files in the current folder (Read, Glob, Grep) to ground the text in what is really there. "
+                  "Look briefly, only for what this iteration touches.", ""]
+    lines.append(ITERATION_WRITE_BUG if kind == "Bug" else TASK_WRITE_SHAPES[shape])
+    return "\n".join(lines) + "\n"
+
+
+def iteration_write_start(state, b, client):
+    """"Write it for me" on the form that makes an iteration: (http code, answer); the answer is a "taskwrite" event
+    named for the parent, and nothing is written to a file."""
+    parent = area_dir("features", str(b.get("feature") or ""))
+    if parent is None:
+        return 404, {"error": "No such feature."}
+    run_id, shape, context = str(b.get("runId", "")), str(b.get("shape", "both")), str(b.get("context", "board"))
+    if not TASK_WRITE_RUN.match(run_id):
+        return 400, {"error": "runId: 6 to 40 letters, digits, - or _"}
+    if shape not in TASK_WRITE_SHAPES:
+        return 400, {"error": "shape: detail, criteria or both"}
+    if context not in ("board", "project"):
+        return 400, {"error": "context: board or project"}
+    if not str(b.get("title", "")).strip() and not str(b.get("note", "")).strip():
+        return 400, {"error": "Give it a title or a line first."}
+    if len(str(b.get("note", ""))) > MAX_NOTE or len(str(b.get("title", ""))) > 300:
+        return 400, {"error": f"Keep the title under 300 characters and the description under {MAX_NOTE}."}
+    where = (feature_project(parent, docs_of(parent))[0] or "") if context == "project" else ""
+    if context == "project" and not where:
+        return 400, {"error": f"{parent.name} has no project yet for Claude to read."}
+    return task_write_launch(state, parent, client, run_id, iteration_write_prompt(parent, b, shape, context), context, where)
 
 
 def task_write_cancel(state, folder, b, client):
@@ -15165,6 +15838,7 @@ def qa_bug_view(state, bug_id):
         row[name] = qa_unesc(v)
     row["evidence"] = "" if row["evidence"] == "none" else row["evidence"]
     row["environment"] = "" if row["environment"] == "none" else row["environment"]
+    row["iterations"] = iterations_from("qa", bug_id)  # the iterations made from it (see "iterations")
     return 200, row
 
 
@@ -17221,6 +17895,10 @@ class Handler(BaseHTTPRequestHandler):
         if path == "/api/new-feature":
             # {title}: named by the next number under the project's short name; {name} (an older page): as typed
             code, answer = new_numbered_feature(b["title"]) if "title" in b else new_feature(b.get("name", ""))
+            return self.send(code, answer)
+        if path == "/api/iteration":
+            # a feature's iterations: new (on the parent), remove or detach (the iteration); see "iterations"
+            code, answer = iteration_op(st, b)
             return self.send(code, answer)
         if path == "/api/new-design":
             code, answer = new_design(st, b.get("name", ""), b.get("intake", ""))

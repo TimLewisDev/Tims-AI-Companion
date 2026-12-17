@@ -247,6 +247,13 @@ function makeTaskBoard(o) {
     const words = wfWords(((s.data || {}).workflows || {})[id]);
     return words ? words.join(" · ") : "";
   }
+  // The iterations of the feature a card started (iterations.js), as sub-rows under its line: each a link to its page.
+  function wfIterations(id) {
+    const its = ((((s.data || {}).workflows || {})[id] || {}).iterations) || [];
+    return its.length ? el("div", { class: "small tb-iters" }, its.map(k => el("a", { class: "tb-iter" + (k.in ? " in" : "") + (k.live ? " live" : ""),
+      href: featureHref(k.name), title: `${k.name}: ${k.title || ""}${k.in ? " (in the feature)" : ""}`, onclick: e => e.stopPropagation() },
+      el("span", { class: "it-elbow", "aria-hidden": "true" }, "└"), taskTypeIcon(k.kind), el("b", {}, k.short), el("span", {}, k.title || "")))) : "";
+  }
 
   function card(x) {
     if (isStack(x)) return stackCard(x);
@@ -255,6 +262,7 @@ function makeTaskBoard(o) {
       "aria-label": `${x.id}: ${x.title}` },
       ...o.cardBody(x),
       started ? el("div", { class: "small jstarted" }, wfLine(x.id) || "Feature: " + started) : "",
+      started ? wfIterations(x.id) : "",
       o.cardFoot ? o.cardFoot(x) : "");
     return setContextMenu(node, () => cardMenu(x, node, started)); // split.js
   }
@@ -326,7 +334,13 @@ function makeTaskBoard(o) {
     const stack = isStack(x);
     const name = stack ? stackLabel(x) : x.id;
     const items = [{ label: "Open", ok: true, title: stack ? "Open the stack's panel" : `Open this ${o.noun}'s panel`, run: () => o.open(x.id) }];
-    if (typeof started === "string" && started) items.push({ label: "Go to its feature", ok: true, title: started, run: () => { location.hash = featureHref(started); } });
+    if (typeof started === "string" && started) {
+      items.push({ label: "Go to its feature", ok: true, title: started, run: () => { location.hash = featureHref(started); } });
+      // more work found on the feature it started: an iteration of that feature (iterations.js), built beside it
+      for (const kind of ["Bug", "Task"]) items.push({ label: `Add a ${kind.toLowerCase()} to ${started}…`, ok: true, title: `A ${kind.toLowerCase()} on ${started} with sections of its own, brought into its branch`,
+        run: () => openIterationFor(started, kind, { source: { kind: o.item === "jira" ? "jira" : "tasks", ref: x.id, label: x.id },
+          from: `From the ${o.item === "jira" ? "Jira" : "Tasks"} board: ${name} started ${started}.` }) });
+    }
     if (stacking()) {
       items.push({ label: s.picked.has(x.id) ? "Unpick" : "Pick (Ctrl+click)", ok: true, title: "Pick it, with others, to stack them", run: () => togglePick(x.id) });
       if (stack) {
@@ -813,8 +827,14 @@ function makeTaskBoard(o) {
           sess ? el("a", { href: "#workflows/" + encodeURIComponent(sess.tag), onclick: () => c.close(true), title: sess.name }, words[2])
             : el("span", { class: "dim" }, words[2]))
           : el("div", { class: "dim small" }, w && w.missing ? (w.archived ? "Its feature is archived: restore it on the Features page, or cancel the workflow." : "Its feature folder is gone.") : "Where it stands shows once the board has been read."),
+        wfIterations(c.id),
         el("div", { class: "start-actions" },
-          el("a", { href: featureHref(c.feature), onclick: () => c.close(true) }, c.feature + " →"), " ", cancel));
+          el("a", { href: featureHref(c.feature), onclick: () => c.close(true) }, c.feature + " →"), " ", cancel,
+          // found more to do on it: an iteration of that feature (iterations.js)
+          w && !w.missing ? ["Bug", "Task"].map(kind => el("button", { type: "button", id: `${o.item}-iterate-${kind.toLowerCase()}`,
+            title: `A ${kind.toLowerCase()} on ${c.feature} with sections of its own, built beside it and brought into its branch`,
+            onclick: () => openIterationFor(c.feature, kind, { source: { kind: o.item === "jira" ? "jira" : "tasks", ref: c.id, label: c.id },
+              from: `From the ${o.item === "jira" ? "Jira" : "Tasks"} board: ${c.id} started ${c.feature}.` }) }, `+ ${kind} on it`)) : ""));
     };
     fill();
     s.wfFill = fill;

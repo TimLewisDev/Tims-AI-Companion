@@ -1,0 +1,156 @@
+/* The iterations mock-up board: its bar and notes (not part of any look), then what the iterations add to the
+   app's own glass, Overview and Features table (overview.css): the rows, tiles and tracks of the three looks,
+   the form that makes one, and an iteration's Bring step. Every rule here starts with .fu- or a board part. */
+
+body { --ag-acc2: color-mix(in srgb, var(--accent) 50%, #a07bff); }
+#chrome { position: relative; z-index: 2; }
+main { position: relative; z-index: 1; }
+
+/* ---------------------------------------------------------------- the board's bar */
+.sb { position: relative; z-index: 70; display: flex; flex-wrap: wrap; gap: 6px 14px; align-items: center; padding: 6px 14px;
+  background: #101216; color: #d8dde3; font-size: 12.5px; border-bottom: 1px solid #2a2e35; }
+.sb b { color: #fff; font-size: 13px; margin-right: 4px; }
+.sb label { display: inline-flex; gap: 5px; align-items: center; }
+.sb label[hidden] { display: none; }
+.sb select, .sb button { font-size: 12.5px; background: #1c1f25; color: #e6e6e6; border: 1px solid #3a3f48; border-radius: 6px; padding: 3px 8px; cursor: pointer; box-shadow: none; }
+.sb select { max-width: 320px; }
+.sb button.on { background: #7d5bbd; border-color: #7d5bbd; color: #fff; }
+.sb .seg { display: inline-flex; align-items: center; }
+.sb .seg button { border-radius: 0; margin-left: -1px; }
+.sb .seg button:first-child { border-radius: 6px 0 0 6px; }
+.sb .seg button:last-child { border-radius: 0 6px 6px 0; }
+.sb .nm { opacity: .75; }
+.sb .grow { flex: 1; }
+
+/* ---------------------------------------------------------------- the notes */
+.notes { position: fixed; top: 46px; right: 14px; bottom: 14px; width: min(520px, 44vw); overflow: auto; z-index: 80; background: var(--glass-solid, var(--panel));
+  color: var(--ink); border: 1px solid var(--line); border-radius: 12px; padding: 18px 22px; box-shadow: 0 18px 50px rgba(0,0,0,.35); }
+.notes[hidden] { display: none; }
+.notes h3 { margin: 14px 0 4px; font-size: 16px; }
+.notes h3:first-of-type { margin-top: 0; }
+.notes h4 { margin: 12px 0 2px; font-size: 13px; color: var(--accent); }
+.notes p, .notes li { margin: 4px 0; font-size: 13px; }
+.notes .x { position: sticky; top: 0; float: right; }
+.fu-toast .fu-sub { font-size: 12px; opacity: .8; }
+
+/* ---------------------------------------------------------------- shared parts */
+.fu-ic { display: inline-flex; vertical-align: -3px; }
+.fu-ic-bug { color: color-mix(in srgb, var(--bad, #e5534b) 85%, var(--glass-ink, var(--ink))); }
+.fu-ic-task { color: color-mix(in srgb, var(--accent) 80%, var(--glass-ink, var(--ink))); }
+.fu-id { font: 600 11.5px var(--mono); letter-spacing: .02em; }
+.fu-mode.own { color: var(--ag-acc2); border-color: color-mix(in srgb, var(--ag-acc2) 40%, transparent); }
+.fu-kindtag { display: inline-flex; align-items: center; gap: 4px; }
+.fu-crumbline { display: flex; align-items: center; gap: 10px; }
+.fu-crumb { text-decoration: none; color: var(--glass-ink, var(--ink)); font-size: 12px; padding: 3px 9px; }
+.fu-crumb:hover { border-color: var(--accent); }
+.fu-body { margin: 2px 0; font-size: 12.5px; color: var(--glass-dim, var(--dim)); }
+.fu-stale { margin-top: 2px; }
+button.sm { font-size: 12px; padding: 3px 10px; }
+
+/* Needs you: a line per thing, tagged with its section or the iteration's id */
+.fu-need { display: flex; align-items: center; gap: 10px; padding: 6px 4px; font-size: 13px; }
+.fu-need + .fu-need { border-top: 1px solid var(--glass-line, var(--line)); }
+.fu-needtag { font: 600 11px var(--mono); }
+.fu-need .grow, .fu-row .grow, .fu-form-h .grow { flex: 1; }
+
+/* the Bring step: the branch it comes from and the one it goes into, and a clash */
+.fu-flow { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; font: 11.5px var(--mono); }
+.fu-arrow { color: var(--glass-faint, var(--dim)); }
+.fu-arrow.done { color: var(--ok); }
+.fu-clash { display: flex; flex-direction: column; gap: 3px; padding: 8px 10px; border-radius: 9px; font-size: 12.5px;
+  border: 1px solid color-mix(in srgb, var(--warn) 35%, transparent); background: color-mix(in srgb, var(--warn) 8%, transparent); }
+.fu-clash code { font: 12px var(--mono); }
+
+/* ---------------------------------------------------------------- the form */
+.fu-form { display: flex; flex-direction: column; gap: 9px; padding: 14px 16px; border-radius: 14px; }
+.fu-form.flat { padding: 0; background: none; border: 0; box-shadow: none; }
+.fu-form-h { display: flex; align-items: center; gap: 8px; }
+.fu-form-h h3 { margin: 0; }
+.fu-row { display: flex; align-items: center; gap: 10px; flex-wrap: wrap; }
+.fu-kinds { display: inline-flex; }
+.fu-kinds button { display: inline-flex; align-items: center; gap: 4px; border-radius: 0; margin-left: -1px; }
+.fu-kinds button:first-child { border-radius: 8px 0 0 8px; }
+.fu-kinds button:last-child { border-radius: 0 8px 8px 0; }
+.fu-kinds button.on { background: color-mix(in srgb, var(--accent) 22%, transparent); border-color: var(--accent); }
+.fu-in { width: 100%; box-sizing: border-box; font: inherit; font-size: 13px; }
+textarea.fu-in { resize: vertical; }
+.fu-where { display: grid; grid-template-columns: 1fr 1fr; gap: 8px; }
+.fu-opt { display: flex; gap: 8px; align-items: flex-start; padding: 9px 11px; border-radius: 10px; cursor: pointer;
+  border: 1px solid var(--glass-line, var(--line)); background: var(--glass-soft, transparent); }
+.fu-opt.on { border-color: var(--accent); background: color-mix(in srgb, var(--accent) 10%, transparent); }
+.fu-opt span { display: flex; flex-direction: column; gap: 2px; }
+.fu-opt small { color: var(--glass-dim, var(--dim)); font-size: 11.5px; }
+.fu-warn { margin: 0; color: var(--warn); }
+.fu-warn[hidden] { display: none; }
+.fu-hint { margin: 0; }
+.fu-sheet { width: min(560px, 50vw); }
+
+/* ---------------------------------------------------------------- F1: a group in the list, and its card */
+.g-fu { border-top: 1px dashed var(--glass-line, var(--line)); padding-top: 8px; }
+.fu-grp-h { color: var(--ag-acc2) !important; }
+.fu-row1 { gap: 6px; }
+.fu-row1 .ag-name { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.fu-row1.g-needs .fu-id { color: var(--warn); }
+.fu-addrow { display: flex; gap: 6px; padding: 6px 8px 0; }
+.fu-kidcard .ag-h2 { display: flex; align-items: center; gap: 6px; }
+.fu-track { display: flex; gap: 6px; flex-wrap: wrap; }
+.fu-step { display: inline-flex; align-items: center; gap: 5px; font-size: 12px; padding: 3px 9px 3px 6px; border-radius: 999px;
+  background: var(--glass-soft, transparent); border: 1px solid var(--glass-line, var(--line)); }
+.fu-step.st-running, .fu-step.st-doing { border-color: color-mix(in srgb, var(--accent) 50%, transparent); }
+.fu-step.st-stale { border-color: color-mix(in srgb, var(--warn) 50%, transparent); }
+
+/* ---------------------------------------------------------------- F2: the strip of tiles */
+.fu-strip { display: flex; flex-direction: column; gap: 8px; }
+.fu-strip-h { display: flex; align-items: baseline; gap: 10px; }
+.fu-strip-h .grow { flex: 1; }
+.fu-tiles { display: grid; grid-template-columns: repeat(auto-fill, minmax(230px, 1fr)); gap: 10px; }
+.fu-tile { display: flex; flex-direction: column; gap: 7px; text-align: left; padding: 11px 12px; border-radius: 14px; cursor: pointer; font: inherit; color: inherit; }
+.fu-tile:hover { border-color: var(--accent); }
+.fu-tile.g-needs { border-color: color-mix(in srgb, var(--warn) 45%, transparent); }
+.fu-tile-h { display: flex; align-items: center; gap: 6px; }
+.fu-tile-h .grow, .fu-tile-f .grow { flex: 1; }
+.fu-tile-t { font-size: 13px; font-weight: 600; line-height: 1.3; min-height: 2.6em; }
+.fu-mini { display: flex; gap: 3px; }
+.fu-mstep { flex: 1; min-width: 0; display: flex; flex-direction: column; gap: 3px; font-size: 9.5px; letter-spacing: .04em; text-transform: uppercase; color: var(--glass-faint, var(--dim)); }
+.fu-mstep b { font-weight: 500; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.fu-mstep i { display: block; height: 4px; border-radius: 2px; background: var(--glass-line, var(--line)); }
+.fu-mstep.st-done i { background: var(--ok); }
+.fu-mstep.st-doing i, .fu-mstep.st-running i { background: var(--accent); }
+.fu-mstep.st-stale i { background: var(--warn); }
+.fu-mstep.st-blocked i { background: repeating-linear-gradient(90deg, var(--glass-line, var(--line)) 0 3px, transparent 3px 6px); }
+.fu-tile-f { display: flex; align-items: center; gap: 6px; }
+.fu-modeword { font-size: 11px; color: var(--glass-dim, var(--dim)); }
+.fu-modeword.own { color: var(--ag-acc2); }
+.fu-sibs { display: flex; align-items: center; gap: 6px; flex-wrap: wrap; }
+.fu-sib { text-decoration: none; color: var(--glass-ink, var(--ink)); font: 600 11px var(--mono); }
+
+/* ---------------------------------------------------------------- F3: tracks over the split */
+.fu-tracks { display: flex; gap: 4px; flex-wrap: wrap; border-bottom: 1px solid var(--glass-line, var(--line)); padding: 0 2px; }
+.fu-tab { display: inline-flex; align-items: center; gap: 6px; padding: 7px 12px; border-radius: 10px 10px 0 0; border: 1px solid transparent; border-bottom: 0;
+  background: none; box-shadow: none; color: var(--glass-dim, var(--dim)); font-size: 12.5px; margin-bottom: -1px; }
+.fu-tab b { font: 600 11.5px var(--mono); color: var(--glass-ink, var(--ink)); }
+.fu-tab small { font-size: 11.5px; }
+.fu-tab.on { background: var(--glass-soft, var(--panel)); border-color: var(--glass-line, var(--line)); color: var(--glass-ink, var(--ink));
+  box-shadow: inset 0 2px 0 var(--accent); }
+.fu-tab.g-needs b { color: var(--warn); }
+.fu-tab.add { color: var(--accent); }
+.fu-trackhead { display: flex; align-items: center; gap: 10px; flex-wrap: wrap; padding: 8px 12px; border-radius: 12px; font-size: 13px; }
+.fu-trackhead .grow { flex: 1; }
+
+/* ---------------------------------------------------------------- the Features table */
+.fu-tableh { display: flex; align-items: center; gap: 10px; }
+.fu-tableh .grow { flex: 1; }
+.fu-small { font-size: 26px; margin: 0; }
+.fu-count { margin-left: 4px; color: var(--ag-acc2); }
+.fu-count-live { color: var(--accent); }
+.fu-caret { color: var(--glass-faint, var(--dim)); }
+.fu-sub td { background: color-mix(in srgb, var(--ag-acc2) 4%, transparent); }
+.fu-sub .ag-fname { padding-left: 14px; display: inline-flex; gap: 6px; align-items: center; }
+.fu-elbow { color: var(--glass-faint, var(--dim)); font-family: var(--mono); }
+.fu-pills { display: flex; gap: 4px; flex-wrap: wrap; margin-top: 4px; }
+.fu-pill { display: inline-flex; align-items: center; gap: 3px; font: 600 10.5px var(--mono); padding: 1px 7px 1px 4px; border-radius: 999px;
+  border: 1px solid var(--glass-line, var(--line)); background: var(--glass-soft, transparent); }
+.fu-pill.g-needs { border-color: color-mix(in srgb, var(--warn) 50%, transparent); color: var(--warn); }
+.fu-meter i { display: block; height: 100%; transform-origin: left; }
+.fu-fill-0 { transform: scaleX(0); } .fu-fill-1 { transform: scaleX(.25); } .fu-fill-2 { transform: scaleX(.5); }
+.fu-fill-3 { transform: scaleX(.75); } .fu-fill-4 { transform: scaleX(1); }

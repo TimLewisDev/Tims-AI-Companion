@@ -7,8 +7,8 @@ the production mode's Jira board (from a sample board) and task boards
 (check_tasks), and the design mode's User Stories board (check_stories). Uses
 page-check.py's DevTools client. Standard library only.
 
-usage: features-check.py <browser exe> <page url> [feature | --stories | --tasks | --export | --whiteboard | --notepad | --diagram | --tabs | --needs | --actions | --sections | --split | --chats | --settings | --archive | --stages | --review | --commit | --mr | --pool | --suggestions | --decide | --loading | --launcher | --modes | --debug | --diff | --documents | --brainstorm | --jira | --validate | --intake | --qa | --mrs | --viewers]
-       features-check.py attach <devtools port> [feature | --stories | --tasks | --export | --whiteboard | --notepad | --diagram | --tabs | --needs | --actions | --sections | --split | --chats | --settings | --archive | --stages | --review | --commit | --mr | --pool | --suggestions | --decide | --loading | --launcher | --modes | --debug | --diff | --documents | --brainstorm | --jira | --validate | --intake | --qa | --mrs | --viewers]
+usage: features-check.py <browser exe> <page url> [feature | --stories | --tasks | --export | --whiteboard | --notepad | --diagram | --tabs | --needs | --actions | --sections | --split | --chats | --settings | --archive | --stages | --review | --commit | --mr | --pool | --suggestions | --decide | --loading | --launcher | --modes | --debug | --diff | --documents | --brainstorm | --jira | --validate | --intake | --qa | --mrs | --viewers | --iterations]
+       features-check.py attach <devtools port> [feature | --stories | --tasks | --export | --whiteboard | --notepad | --diagram | --tabs | --needs | --actions | --sections | --split | --chats | --settings | --archive | --stages | --review | --commit | --mr | --pool | --suggestions | --decide | --loading | --launcher | --modes | --debug | --diff | --documents | --brainstorm | --jira | --validate | --intake | --qa | --mrs | --viewers | --iterations]
 --settings only the Settings page's connections, session and step models, and a model picker; it
 changes a step's model and puts it back, so run it on a server with a throwaway TT_CONFIG_DIR;
 --tabs only the workflow tabs on the Features page, from sample sessions (nothing is started);
@@ -39,6 +39,8 @@ sending what the card shows and going to the new feature's page, and a bug's hin
 (the page's api() stood in for: nothing is made);
 --decide      only the Decide page and its overview line (the page's api() stood in for: nothing is written);
 --debug       only Settings' Debug section (coins in and out, unlocks locked again) and the shop's line saying whose wallet it is (the page's api() stood in: nothing is written);
+--iterations  only a feature's iterations: the Overview's strip and Needs you, the form, an iteration's page and its Bring, the
+Features table's sub-rows (drawn from the fixture's Demo with made-up iterations; the page's api() stood in for: nothing is written);
 --viewers     only the document viewers: every document of the fixture features (Demo, Draft, Lite, Bugfix and Views, copied in
 from tools/fixtures/viewers) at Gist, Read and Everything with no page error, landing on items through /at/ links, the depth kept
 per kind, the documents strip, the hover card, the Trace drawer and the right-click menu on an ID, a missing ID, and the plain
@@ -1960,6 +1962,111 @@ def check_needs(p):
     wait(p, "location.hash === '#feature/Demo'")
     res["back"] = p.js("location.hash")
     p.js("api = window.__real.api; location.hash = '#home'; 1")
+    res["problems"] = problems
+    return res
+
+
+def check_iterations(p):
+    """A feature's iterations (iterations.js), drawn from the fixture's Demo with made-up iterations (the page's api() is
+    stood in for: nothing is made, merged or started): the Overview's strip (a tile per iteration, their waits in Needs you
+    tagged with their ids), the form + New bug opens (its fields, Own worktree, Make sending what it shows), an
+    iteration's page (the way back to its feature, its siblings, Make it a feature and Remove in place of Archive, its
+    Review left out, its Bring: Bring into, and Resolve with Claude after a clash) and the Features table's sub-rows."""
+    res, problems = {}, []
+    p.js("""(() => { window.__errs = []; window.addEventListener('error', e => window.__errs.push(String(e.message))); window.addEventListener('unhandledrejection', e => window.__errs.push(String(e.reason && e.reason.stack || e.reason))); })(); 1""")
+    p.js("""(async () => {
+      window.__real = { api }; window.__sent = [];
+      const real = await window.__real.api('/api/feature?name=Demo');
+      const plain = s => ({ ...s, running: null, stale: [] });
+      const kid = (n, kind, title, mode, b) => {
+        const name = 'Demo-' + n;
+        const sections = real.sections.map(s => s.key === 'review' ? { ...plain(s), state: 'skipped', skipped: 'iteration', why: "Demo's Review covers this iteration.", chain: [], canStart: false }
+          : s.key === 'merge' ? { ...plain(s), label: 'Bring into Demo', state: b.state, why: b.why || '', chain: b.chain || [], canStart: !!(b.chain || []).length, docs: [] }
+          : s.key === 'build' ? { ...plain(s), state: b.built ? 'done' : 'todo' } : plain(s));
+        return { ...real, name, title, live: null, sessions: [], sections, suggested: kind === 'Bug' ? 'debug' : 'explore', ticketOnly: n === 'B2',
+          iterations: undefined, iterationNext: undefined, docList: real.docList.filter(d => d.doc === 'Ticket'),
+          iteration: { parent: 'Demo', parentTitle: real.title || '', kind, n: +n.slice(1), short: n, mode, branch: mode === 'own' ? 'feature/' + name : '',
+            parentBranch: 'feature/Demo', parentMerged: false, source: 'Raised on the feature page', brought: b.brought || null, conflict: b.conflict || null } };
+      };
+      const kids = {
+        'Demo-B1': kid('B1', 'Bug', 'The switch forgets its choice', 'shared', { state: 'todo' }),
+        'Demo-T1': kid('T1', 'Task', 'Add a sepia shade', 'own', { state: 'todo', built: true, why: 'Built: ready to bring in.' }),
+        'Demo-T2': kid('T2', 'Task', 'Wider line spacing', 'own', { state: 'doing', built: true, conflict: { at: 1, files: ['reader.css'] }, chain: ['tatty:iteration-merge'] }),
+        'Demo-B2': kid('B2', 'Bug', 'Made by the form', 'shared', { state: 'todo' }),
+      };
+      const list = ['Demo-B1', 'Demo-T1', 'Demo-T2'].map(n => kids[n]);
+      const flat = k => ({ ...k, iteration: { ...k.iteration, siblings: undefined } });
+      for (const n of Object.keys(kids)) kids[n].iteration.siblings = list.filter(k => k.name !== n).map(flat);
+      const parent = { ...real, iterations: list.map(flat), iterationNext: { Bug: 'Demo-B2', Task: 'Demo-T3' }, merge: { ...(real.merge || {}), branch: 'feature/Demo' } };
+      api = async (path, body) => {
+        if (path === '/api/iteration') { window.__sent.push(body); return body.action === 'new' ? { ok: true, name: 'Demo-B2' } : { ok: true }; }
+        const m = /^\\/api\\/feature\\?name=([^&]+)/.exec(path);
+        if (m) { const n = decodeURIComponent(m[1]); if (n === 'Demo') return parent; if (kids[n]) return kids[n]; }
+        if (path === '/api/features') { const d = await window.__real.api(path); return { ...d, features: d.features.map(f => f.name === 'Demo' ? { ...f, iterations: list.map(flat) } : f) }; }
+        return window.__real.api(path, body);
+      };
+      featureCache.clear(); location.hash = '#feature/Demo'; window.__ready = 1; })(); 1""")
+    wait(p, "window.__ready === 1 && !!document.querySelector('#page-feature .it-strip .it-tile')")
+    res["strip"] = p.js("""({ tiles: [...document.querySelectorAll('.it-tile')].map(t => t.dataset.name + ' · ' + t.querySelector('.it-tile-f').innerText.replace(/\\s+/g, ' ')),
+        needs: [...document.querySelectorAll('.ag-needs .it-need')].map(n => n.dataset.label + ': ' + n.innerText.replace(/\\s+/g, ' ')),
+        buttons: [...document.querySelectorAll('.it-strip-h button')].map(b => b.id) })""")
+    if len(res["strip"]["tiles"]) != 3:
+        problems.append(f"strip tiles: {res['strip']['tiles']}")
+    if [n.split(":")[0] for n in res["strip"]["needs"]] != ["T1", "T2"]:
+        problems.append(f"Needs you lines: {res['strip']['needs']}")
+    p.js("document.getElementById('iter-new-bug').click(); 1")
+    wait(p, "!!document.getElementById('iter-form')")
+    res["form"] = p.js("""(() => { const f = document.getElementById('iter-form');
+        document.getElementById('iter-title').value = 'Made by the form'; document.getElementById('iter-where-own').click();
+        return { kinds: [...f.querySelectorAll('.it-kinds button')].map(b => b.textContent.trim() + (b.classList.contains('on') ? '*' : '')),
+          named: f.querySelector('.it-row .ag-dim').textContent, write: !!document.getElementById('iter-write'),
+          where: [...f.querySelectorAll('.it-opt')].map(o => o.querySelector('b').textContent + (o.classList.contains('on') ? '*' : '')) }; })()""")
+    if res["form"]["kinds"] != ["Bug*", "Task"] or "Demo-B2" not in res["form"]["named"] or res["form"]["where"] != ["On Demo's branch", "Own worktree*"]:
+        problems.append(f"form: {res['form']}")
+    p.js("document.getElementById('iter-make').click(); 1")
+    wait(p, "decodeURIComponent(location.hash) === '#feature/Demo-B2' && !!document.querySelector('.it-crumbline')")
+    res["made"] = p.js("({ sent: window.__sent.filter(b => b.action === 'new'), hash: decodeURIComponent(location.hash), sheet: !!document.getElementById('iter-form') })")
+    sent = (res["made"]["sent"] or [{}])[0]
+    if not (sent.get("feature") == "Demo" and sent.get("kind") == "Bug" and sent.get("title") == "Made by the form" and sent.get("isolate") is True) or res["made"]["sheet"]:
+        problems.append(f"Make: {res['made']}")
+    p.js("location.hash = '#feature/Demo-T1'; 1")
+    wait(p, "!!document.getElementById('iter-bring')")
+    res["t1"] = p.js("""({ crumb: document.querySelector('.it-crumbline').innerText.replace(/\\s+/g, ' '),
+        siblings: [...document.querySelectorAll('#iter-siblings .it-sib')].map(a => a.textContent.replace(/\\s+/g, '')),
+        acts: [...document.querySelectorAll('.ov-acts button')].map(b => b.id || b.textContent), archive: !!document.getElementById('feature-archive-more'),
+        review: (document.querySelector('#sec-review .sec-state') || {}).textContent, reviewLocked: (document.getElementById('needed-review') || {}).disabled,
+        bring: document.getElementById('iter-bring').textContent, mergeLabel: document.querySelector('#sec-merge .sec-name').textContent })""")
+    t1 = res["t1"]
+    if (not t1["crumb"].startswith("← Demo") or len(t1["siblings"]) != 2 or t1["archive"] or "iter-detach" not in t1["acts"]
+            or not t1["reviewLocked"] or t1["bring"] != "Bring into Demo" or t1["mergeLabel"] != "Bring into Demo"):
+        problems.append(f"Demo-T1's page: {t1}")
+    p.js("document.getElementById('iter-bring').click(); 1")
+    wait(p, "window.__sent.some(b => b.action === 'bring')")
+    res["bringSent"] = p.js("window.__sent.filter(b => b.action === 'bring')")
+    if res["bringSent"] != [{"action": "bring", "feature": "Demo-T1"}]:
+        problems.append(f"Bring sent: {res['bringSent']}")
+    p.js("location.hash = '#feature/Demo-T2'; 1")
+    wait(p, "!!document.querySelector('#sec-merge .it-clash')")
+    res["t2"] = p.js("""({ clash: document.querySelector('.it-clash').innerText.replace(/\\s+/g, ' '),
+        buttons: [...document.querySelectorAll('#sec-merge .sec-btns button')].map(b => b.id + (b.disabled ? ' (disabled)' : '')),
+        needs: [...document.querySelectorAll('.ag-needs .it-need')].map(n => n.dataset.label) })""")
+    if "reader.css" not in res["t2"]["clash"] or res["t2"]["buttons"][:3] != ["start-merge", "iter-bring-again", "iter-check"] or res["t2"]["needs"] != ["Bring"]:
+        problems.append(f"Demo-T2's clash: {res['t2']}")
+    p.js("document.getElementById('start-merge').click(); 1")
+    wait(p, "!!document.getElementById('iter-clash-where')")
+    res["resolve"] = p.js("({ where: document.getElementById('iter-clash-where').innerText.replace(/\\s+/g, ' '), runs: [...document.querySelectorAll('code')].map(c => c.textContent).find(t => t.startsWith('/tatty:')) })")
+    if res["resolve"]["runs"] != "/tatty:iteration-merge" or "Demo's checkout" not in res["resolve"]["where"]:
+        problems.append(f"Resolve with Claude: {res['resolve']}")
+    p.js("featureFilter = 'all'; featureSearch = ''; location.hash = '#home'; renderHome(); 1")
+    wait(p, "document.querySelectorAll('#page-home .it-sub').length === 3")
+    res["table"] = p.js("""[...document.querySelectorAll('#page-home #feature-table tbody tr')].map(r => (r.classList.contains('it-sub') ? '  ' : '') + r.dataset.name)""")
+    at = res["table"].index("Demo") if "Demo" in res["table"] else -1
+    if at < 0 or res["table"][at + 1:at + 4] != ["  Demo-B1", "  Demo-T1", "  Demo-T2"]:
+        problems.append(f"Features table: {res['table']}")
+    res["pageErrors"] = p.js("window.__errs.slice()")
+    if res["pageErrors"]:
+        problems.append(f"page errors: {res['pageErrors']}")
+    p.js("api = window.__real.api; featureCache.clear(); 1")
     res["problems"] = problems
     return res
 
@@ -4264,13 +4371,13 @@ def main(argv):
         time.sleep(0.5)
         leave_hub(p)
         out = {}
-        if feature in ("--stories", "--tasks", "--jira", "--export", "--whiteboard", "--notepad", "--diagram", "--tabs", "--needs", "--actions", "--sections", "--split", "--chats", "--settings", "--archive", "--stages", "--review", "--commit", "--mr", "--mrs", "--pool", "--suggestions", "--decide", "--validate", "--intake", "--loading", "--launcher", "--modes", "--debug", "--diff", "--qa", "--documents", "--brainstorm", "--viewers"):
+        if feature in ("--stories", "--tasks", "--jira", "--export", "--whiteboard", "--notepad", "--diagram", "--tabs", "--needs", "--actions", "--sections", "--split", "--chats", "--settings", "--archive", "--stages", "--review", "--commit", "--mr", "--mrs", "--pool", "--suggestions", "--decide", "--validate", "--intake", "--loading", "--launcher", "--modes", "--debug", "--diff", "--qa", "--documents", "--brainstorm", "--viewers", "--iterations"):
             out[feature[2:]] = {"--stories": check_stories, "--tasks": check_tasks, "--jira": check_jira, "--export": check_export,
                                 "--whiteboard": check_whiteboard, "--notepad": check_notepad, "--diagram": check_diagram, "--tabs": check_tabs, "--needs": check_needs, "--actions": check_actions, "--sections": check_sections, "--split": check_split,
-                                "--chats": check_chats, "--settings": check_settings, "--archive": check_archive, "--stages": check_stages, "--review": check_review, "--commit": check_commit, "--mr": check_mr, "--mrs": check_mrs, "--pool": check_pool, "--suggestions": check_suggestions, "--decide": check_decide, "--validate": check_validate, "--intake": check_intake, "--loading": check_loading, "--launcher": check_launcher, "--modes": check_modes, "--debug": check_debug, "--diff": check_diff, "--qa": check_qa, "--documents": check_documents, "--brainstorm": check_brainstorm, "--viewers": check_viewers}[feature](p)
+                                "--chats": check_chats, "--settings": check_settings, "--archive": check_archive, "--stages": check_stages, "--review": check_review, "--commit": check_commit, "--mr": check_mr, "--mrs": check_mrs, "--pool": check_pool, "--suggestions": check_suggestions, "--decide": check_decide, "--validate": check_validate, "--intake": check_intake, "--loading": check_loading, "--launcher": check_launcher, "--modes": check_modes, "--debug": check_debug, "--diff": check_diff, "--qa": check_qa, "--documents": check_documents, "--brainstorm": check_brainstorm, "--viewers": check_viewers, "--iterations": check_iterations}[feature](p)
             print(json.dumps(out, indent=1))
             return 1 if (out.get("actions", {}).get("problems") or out.get("needs", {}).get("problems") or out.get("settings", {}).get("sectionSkills", {}).get("problems")
-                         or out.get("viewers", {}).get("problems")) else 0
+                         or out.get("viewers", {}).get("problems") or out.get("iterations", {}).get("problems")) else 0
         wait(p, "document.querySelectorAll('#page-home .ag-frow, #page-hub .hub-card, #page-hub .hub-new').length > 0")
         leave_hub(p)
         wait(p, "document.querySelectorAll('#page-home .ag-frow').length > 0")

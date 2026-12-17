@@ -1,0 +1,95 @@
+/* A feature's iterations (iterations.js), in the Overview's glass (overview.css): the strip of tiles on a feature's
+   Overview and the sheet that makes one, an iteration's own page head and its Bring step, and the Features table's
+   sub-rows. Every rule here starts with .it- or sits under one. */
+
+.ag { --it-acc: color-mix(in srgb, var(--accent) 50%, #a07bff); }
+
+/* ---------------------------------------------------------------- the strip */
+.it-strip { display: flex; flex-direction: column; gap: 8px; }
+.it-strip-h { display: flex; align-items: baseline; gap: 10px; flex-wrap: wrap; }
+.it-strip-h .grow, .it-tile-h .grow, .it-tile-f .grow { flex: 1; }
+.it-tiles { display: grid; grid-template-columns: repeat(auto-fill, minmax(230px, 1fr)); gap: 10px; }
+.ag a.it-tile { display: flex; flex-direction: column; gap: 7px; padding: 11px 12px; border-radius: 14px; text-decoration: none; color: var(--glass-ink, var(--ink)); }
+.ag a.it-tile:hover, .ag a.it-tile:focus-visible { border-color: var(--accent); }
+.it-tile.g-needs { border-color: color-mix(in srgb, var(--warn) 45%, transparent); }
+.it-tile-h { display: flex; align-items: center; gap: 6px; }
+.it-id { font: 600 11.5px var(--mono); letter-spacing: .02em; }
+.it-tile-t { font-size: 13px; font-weight: 600; line-height: 1.3; min-height: 2.6em; }
+.it-mini { display: flex; gap: 3px; }
+.it-mstep { flex: 1; min-width: 0; display: flex; flex-direction: column; gap: 3px; font-size: 9.5px; letter-spacing: .04em; text-transform: uppercase; color: var(--glass-faint, var(--dim)); }
+.it-mstep b { font-weight: 500; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.it-mstep i { display: block; height: 4px; border-radius: 2px; background: var(--glass-line, var(--line)); }
+.it-mstep.st-done i { background: var(--ok); }
+.it-mstep.st-doing i, .it-mstep.st-running i { background: var(--accent); }
+.it-mstep.st-stale i { background: var(--warn); }
+.it-mstep.st-blocked i { background: repeating-linear-gradient(90deg, var(--glass-line, var(--line)) 0 3px, transparent 3px 6px); }
+.it-tile-f { display: flex; align-items: center; gap: 6px; }
+.it-modeword { font-size: 11px; color: var(--glass-dim, var(--dim)); }
+.it-modeword.own { color: var(--it-acc); }
+
+/* ---------------------------------------------------------------- the sheet that makes one */
+.it-sheet { width: min(560px, 50vw); }
+.it-form { display: flex; flex-direction: column; gap: 9px; }
+.it-row { display: flex; align-items: center; gap: 10px; flex-wrap: wrap; }
+.it-field { display: flex; flex-direction: column; gap: 3px; }
+.it-in { width: 100%; box-sizing: border-box; font: inherit; font-size: 13px; }
+textarea.it-in { resize: vertical; }
+.it-kinds { display: inline-flex; }
+.it-kinds button { display: inline-flex; align-items: center; gap: 4px; border-radius: 0; margin-left: -1px; }
+.it-kinds button:first-child { border-radius: 8px 0 0 8px; margin-left: 0; }
+.it-kinds button:last-child { border-radius: 0 8px 8px 0; }
+.it-kinds button.on { background: color-mix(in srgb, var(--accent) 22%, transparent); border-color: var(--accent); }
+.it-where { display: grid; grid-template-columns: 1fr 1fr; gap: 8px; }
+.it-opt { display: flex; gap: 8px; align-items: flex-start; padding: 9px 11px; border-radius: 10px; cursor: pointer;
+  border: 1px solid var(--glass-line, var(--line)); background: var(--glass-soft, transparent); }
+.it-opt.on { border-color: var(--accent); background: color-mix(in srgb, var(--accent) 10%, transparent); }
+.it-opt span { display: flex; flex-direction: column; gap: 2px; }
+.it-opt small { color: var(--glass-dim, var(--dim)); font-size: 11.5px; }
+.it-warn { margin: 0; color: var(--warn); }
+.it-warn[hidden] { display: none; }
+.it-hint, .it-msg { margin: 0; }
+.it-msg:empty { display: none; }
+.it-msg { color: var(--warn); }
+
+/* ---------------------------------------------------------------- an iteration's page */
+.it-crumbline { display: flex; align-items: center; gap: 10px; flex-wrap: wrap; }
+.ag a.it-crumb { text-decoration: none; color: var(--glass-ink, var(--ink)); font-size: 12px; padding: 3px 9px; }
+.ag a.it-crumb:hover { border-color: var(--accent); }
+.it-kindtag { display: inline-flex; align-items: center; gap: 4px; }
+.it-mode.own { color: var(--it-acc); border-color: color-mix(in srgb, var(--it-acc) 40%, transparent); }
+.it-sibs { display: flex; align-items: center; gap: 6px; flex-wrap: wrap; }
+.ag a.it-sib { display: inline-flex; align-items: center; gap: 3px; text-decoration: none; color: var(--glass-ink, var(--ink)); font: 600 11px var(--mono); }
+.ag a.it-sib:hover { border-color: var(--accent); }
+.it-sib.g-needs { border-color: color-mix(in srgb, var(--warn) 45%, transparent); }
+
+/* its Bring step: the branch it comes from and the one it goes into, and a clash */
+.it-bring { display: flex; flex-direction: column; gap: 6px; }
+.it-body { margin: 2px 0; font-size: 12.5px; color: var(--glass-dim, var(--dim)); }
+.it-flow { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; font: 11.5px var(--mono); }
+.it-arrow { color: var(--glass-faint, var(--dim)); }
+.it-arrow.done { color: var(--ok); }
+.it-clash { display: flex; flex-direction: column; gap: 3px; padding: 8px 10px; border-radius: 9px; font-size: 12.5px;
+  border: 1px solid color-mix(in srgb, var(--warn) 35%, transparent); background: color-mix(in srgb, var(--warn) 8%, transparent); }
+.it-clash code { font: 12px var(--mono); }
+
+/* ---------------------------------------------------------------- the Features table */
+.it-count { color: var(--it-acc, var(--accent)); }
+.it-count-live { color: var(--accent); }
+.it-sub td { background: color-mix(in srgb, var(--it-acc, var(--accent)) 4%, transparent); }
+.it-sub .ag-fname { padding-left: 14px; display: inline-flex; gap: 6px; align-items: center; }
+.it-elbow { color: var(--glass-faint, var(--dim)); font-family: var(--mono); }
+
+.it-sub .ag-fnext { padding-left: 30px; }
+.ag.it-host { position: fixed; inset: 0; z-index: 60; min-height: 0; pointer-events: none; }
+.ag.it-host > * { pointer-events: auto; }
+.it-from { margin: 0; }
+
+/* ---------------------------------------------------------------- the Tasks and Jira boards: a started card's iterations */
+.tb-iters { display: flex; flex-direction: column; gap: 2px; margin-top: 4px; }
+a.tb-iter { display: flex; align-items: center; gap: 5px; min-width: 0; text-decoration: none; color: inherit; }
+a.tb-iter:hover { color: var(--accent); }
+a.tb-iter b { font: 600 11px var(--mono); }
+a.tb-iter > span:last-child { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+a.tb-iter.in > span:last-child { text-decoration: line-through; opacity: .7; }
+a.tb-iter.live b { color: var(--accent); }
+.it-made a { font-family: var(--mono); }
