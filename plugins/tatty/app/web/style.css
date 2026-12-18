@@ -469,6 +469,16 @@ button.action-main:not(.primary) { background: var(--panel); }
 .live-recover { display: flex; flex-wrap: wrap; gap: .5rem; align-items: center; margin: .4rem 0; }
 .live-questions:empty { display: none; }
 .live-questions .card.ask { border-width: 2px; }
+/* A question waiting for an answer stands out from the options under it: the question
+   sits in a tinted panel with an accent bar, its closing ask larger, and the card's
+   title in the accent colour. Answered cards (.done) keep the plain look. */
+.card.ask:not(.done) > h4 { color: var(--accent); text-transform: uppercase; letter-spacing: .04em; font-size: 11.5px; }
+.card.ask:not(.done) .q > .qfmt, .card.ask:not(.done) .q > .text {
+  background: color-mix(in srgb, var(--accent) 12%, var(--panel)); border-left: 4px solid var(--accent);
+  border-radius: 6px; padding: 8px 12px; margin: 4px 0 10px; }
+.card.ask:not(.done) .q > .text { font-size: 1.05em; }
+.card.ask:not(.done) .q .ask-line { font-size: 1.05em; color: var(--ink); }
+.card.ask:not(.done) .q > .head { font-weight: 600; margin-top: 4px; }
 /* The questions already answered: small boxes titled by the question, opened by a click.
    An answered question flies here (features.js settleAnswered). Like the status bar,
    that motion is not gated on prefers-reduced-motion: a default here, not a veto. */

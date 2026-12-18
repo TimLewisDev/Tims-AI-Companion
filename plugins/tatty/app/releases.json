@@ -1,8 +1,15 @@
 [
  {
+  "version": "0.94.0",
+  "date": "2026-12-18",
+  "commit": "14e23e7",
+  "summary": "a question waiting for your answer stands out: the question sits in a tinted panel with an accent bar, its closing ask is larger and the card's title takes the accent colour, so it is no longer lost among the options",
+  "notes": []
+ },
+ {
   "version": "0.93.0",
   "date": "2026-12-18",
-  "commit": "77bd0d1",
+  "commit": "671dd1a",
   "summary": "patch notes in Settings: under Updates, a Patch notes section opens to the last 10 releases with Show more for 10 older ones, read from releases.json that tools/make-releases.py writes from the release commits and GET /api/releases serves",
   "notes": []
  },
