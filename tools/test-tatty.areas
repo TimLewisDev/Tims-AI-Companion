@@ -25,6 +25,9 @@ file	tools/test-tatty.sections	*
 file	tools/test-tatty.areas	*
 file	tools/test-compact-chat.py	compactchat
 file	tools/test-tatty-cache.py	cache
+file	tools/test-tatty-jira.py	jira
+file	tools/jira-stub.py	jira,qa
+file	plugins/tatty/app/jirarest.py	jira,qa
 file	tools/test-tatty-diagram.py	diagrams
 file	plugins/tatty/app/diagram.py	diagrams
 file	plugins/tatty/app/docmodels/*	docmodels

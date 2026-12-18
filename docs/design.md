@@ -1434,20 +1434,27 @@ header, the ticket's panel and what a drop does.
 The production mode's page (`#jira`, `jira.js`, on the shared board above). The
 rules it keeps are in the toolbox contract's "Jira" section; how it is built:
 
-- **Reading Jira costs tokens.** Tatty can only reach the Atlassian MCP server
-  through Claude, so the server runs `claude -p` (`jira_claude`) with a JSON
-  schema for the answer, and keeps what comes back under `<home>/jira`. The
-  page reads that (`GET /api/jira`, free) and asks for a run only on a click:
-  `POST /api/jira/refresh`, `/api/jira/issue`, `/api/jira/move`, each a job on
-  a thread of its own (`jira_job`), one of a kind at a time (409 otherwise),
-  announced as `jira` events when it starts and ends.
-- **Keeping the runs small.** Measured on a real board: loading every MCP
-  server and the default system prompt put about 80k tokens in each turn's
-  context; the one Jira server (`--strict-mcp-config` with its entry from
-  `~/.claude.json`), a one-line system prompt and `--tools ""` put about 16k,
-  most of it cached between runs. A board of six tickets took about 20 s and
-  60k tokens over its turns ($0.04); a ticket about 20 s and 40k ($0.035).
-  `--bare` would be smaller still, but it drops the MCP servers.
+- **Reading Jira costs nothing but a moment.** The server calls Jira Cloud's REST
+  API with the person's API token (`jirarest.py`: `search/jql` for the board,
+  `issue/<KEY>` and `issue/<KEY>/transitions` for a ticket, `transitions` and `issue`
+  for the writes) and keeps what comes back under `<home>/jira`. `POST
+  /api/jira/refresh`, `/api/jira/issue` and `/api/jira/move` are each a job on a
+  thread of its own (`jira_job`), one of a kind at a time (409 otherwise), announced
+  as `jira` events when it starts and ends. The page reads `GET /api/jira` when it
+  opens and asks for a board read when the kept one is older than two minutes, then
+  every five while it is open.
+- **Details load in the background.** A finished board read starts the `details`
+  job (`jira_prefetch_work`): every ticket with no kept detail, or whose board
+  `updated` differs from the kept one's, is read four at a time, each landing as a
+  `jira` event for `issue:<KEY>` (the page redraws once a moment, not once a
+  ticket) and `GET /api/jira` says `details: {done, total}` while it runs. Opening
+  a ticket the job hasn't reached reads it at once, and so does Start (a started
+  ticket is always written from its own detail).
+- **The sign-in** is `<home>/jira/auth.json` (site, email, token; `POST
+  /api/jira/auth` checks it with Jira before keeping it, `GET` says only whether
+  it is there). On Windows the token is protected with DPAPI through `ctypes`, so
+  no process is started; elsewhere the file is mode 0600. The tests point the
+  server at `tools/jira-stub.py` with `TATTY_JIRA_BASE`.
 - **The board** is a column per status. The MCP server can't read a board's own
   column setup, so statuses are the columns: those of the tickets on the board
   and those a ticket's moves go to (remembered in `<home>/jira/layout.json`,
@@ -1460,7 +1467,7 @@ rules it keeps are in the toolbox contract's "Jira" section; how it is built:
   beside `issues`.
 - **Dragging a card** to another status asks Jira to make that move
   (`POST /api/jira/reorder` for the place, then `/api/jira/move` with `to`,
-  which is a headless run of a few seconds): the card stays where it was
+  which is a call or two to Jira): the card stays where it was
   dropped, dimmed, until the `jira` event says how it went, and goes back with
   Jira's reason if there is no such move. In the same status a drop only
   records the place. A move the person picks is made even to In Progress for a
@@ -1493,7 +1500,7 @@ rules it keeps are in the toolbox contract's "Jira" section; how it is built:
   links to it; the last project and work
   folder (`jiraProject`, `jiraWorkdir`) start the next form. **Cancel workflow**
   ends the sessions and unlinks the ticket (it stays where it is in Jira: moving
-  it back would cost a run), and so does deleting the feature.
+  it back is the person's to do), and so does deleting the feature.
 - **Stacks of tickets** live only in Tatty: `<home>/jira/stacks.json`
   (`{next, stacks: {S<n>: {title, cards}}}`, `POST /api/jira/stack`: make, add,
   remove, reorder, unstack, rename). Jira is never told. A stack is drawn in
@@ -1860,12 +1867,12 @@ written but through `bug.sh` and `test.sh`; the model only drafts.
   to read and change: **Save bug** is what writes it (`bug.sh new`). **Talk it
   through in Claude** opens a session running `/tt-qa-bug` instead. A saved bug
   has its status, a Jira key, **Copy as text** and **Create in Jira**.
-- **Create in Jira** is the one place Tatty writes more than a transition: a
-  headless run over the Atlassian MCP with `createJiraIssue` (and
-  `getAccessibleAtlassianResources`, `getJiraProjectIssueTypesMetadata`),
-  through the Jira board's own `jira_claude` and `jira_job`. The project key is
+- **Create in Jira** is the one place Tatty writes more than a transition: one
+  `POST issue` to Jira's REST API (`jirarest.create_issue`) with the Jira board's sign-in,
+  run as a `jira_job`. The project key is
   asked once and remembered in the browser; the issue type is Bug, or the
-  project's closest. The new key is kept on the bug (`bug.sh set jira`).
+  project's closest (asked of `createmeta` only if Jira refuses the name). The new key
+  is kept on the bug (`bug.sh set jira`).
 - **A feature's plan** (`#qa/test/<feature>`, from the features Tatty lists).
   With no areas it offers **Break it into areas with Claude**: a headless run
   that may read the feature's own documents   (Read, Glob, Grep; the `qaPlanModel` setting, `claude:haiku` unless
@@ -2202,7 +2209,7 @@ every picker read the same provider and model state from it.
   offered. Turning one off leaves running sessions and their steps alone.
 - **Defaults and ownership.** Each surface has its own default, used when its
   choice is blank: Start and sessions `claude:sonnet`, kept by the toolbox in its
-  `session` role; chat (`chatModel`) `claude:sonnet`; Jira (`jiraModel`) and the
+  `session` role; chat (`chatModel`) `claude:sonnet`; the
   helpers `claude:haiku`. The helpers are Tatty settings, with the same name in the
   API: `storiesModel` (User Stories), `tasksModel` (writing a task), `qaModel`
   (drafting a bug), `qaPlanModel` (breaking a plan into areas) and `docReviewModel` (reviewing a

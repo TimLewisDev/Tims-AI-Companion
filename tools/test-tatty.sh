@@ -70,8 +70,8 @@ cat >"$T/claude.sh" <<'EOS'
 [ "${1:-}" = -p ] && case "$*" in *"You review a colleague"*) exec bash "$(dirname "$0")/claude-mrs.sh" "$@" ;; esac
 # the same page's second look at the comments the person made (it names its job in the system prompt): the stand-in is claude-again.sh, made with its tests
 [ "${1:-}" = -p ] && case "$*" in *"whether the author has dealt with"*) exec bash "$(dirname "$0")/claude-again.sh" "$@" ;; esac
-# the QA mode's drafts (they name their job in the system prompt) and Jira's answer to a create: the stand-in is claude-qa.sh, made with its tests
-[ "${1:-}" = -p ] && case "$*" in *"You turn a tester"*|*"You break a feature"*|*mcp__atlassian__createJiraIssue*) exec bash "$(dirname "$0")/claude-qa.sh" "$@" ;; esac
+# the QA mode's drafts (they name their job in the system prompt): the stand-in is claude-qa.sh, made with its tests
+[ "${1:-}" = -p ] && case "$*" in *"You turn a tester"*|*"You break a feature"*) exec bash "$(dirname "$0")/claude-qa.sh" "$@" ;; esac
 # a chat's turn (it names its conversation): the stand-in is claude-chat.sh, made with its tests
 [ "${1:-}" = -p ] && case "$*" in *--session-id*|*--resume*) exec bash "$(dirname "$0")/claude-chat.sh" "$@" ;; esac
 # the summary a small model writes of a side chat's context
@@ -87,22 +87,6 @@ if [ "${1:-}" = -p ]; then case "$*" in *"who is reviewing them"*)
 	printf '%s\n' "$@" >"$d/diff.args"
 	echo '{"type":"result","is_error":false,"result":"An addendum by the model.","total_cost_usd":0.001}'
 	exit 0 ;; esac; fi
-# A headless run for the Jira board: which job it is shows in the one MCP tool
-# it may use; it keeps its arguments (one a line) and answers with the canned
-# jira-<job>.out (jira-fail: Jira refuses; jira-slow: it takes a while).
-if [ "$1" = -p ]; then
-	d=$(dirname "$0")
-	case "$*" in
-	*mcp__atlassian__searchJiraIssuesUsingJql*) job=board ;;
-	*mcp__atlassian__getJiraIssue*) job=issue ;;
-	*mcp__atlassian__transitionJiraIssue*) job=move ;;
-	*) job=other ;;
-	esac
-	printf '%s\n' "$@" >"$d/jira-$job.args"
-	[ -f "$d/jira-slow" ] && sleep 2
-	if [ -f "$d/jira-fail" ]; then echo '{"is_error":true,"result":"Failed to search issues: Forbidden"}'; else cat "$d/jira-$job.out"; fi
-	exit 0
-fi
 if [ "$1 $2" = "plugin update" ]; then
 	sed -i -E "s/(\"$3\":\[\{\"scope\":\"user\",\"version\":\")[^\"]*/\199.0.0/" "$CLAUDE_CONFIG_DIR/plugins/installed_plugins.json"
 fi
@@ -117,7 +101,7 @@ export TATTY_THEMES=on
 # Settings' debug coins, with a password of the tests' own (server.py keeps only a hash of the real one).
 export TATTY_DEBUG_KEY=1c8bfe8f801d79745c4631d09fff36c82aa37fc4cce4fc946683d7b336b63032
 # (the server holds its log open until it has shut down: try again a few times rather than leave the folder behind)
-cleanup() { bash "$W" close >/dev/null 2>&1; local i; for i in 1 2 3 4 5 6 7 8; do rm -rf "$T" 2>/dev/null; [ -e "$T" ] || return 0; sleep 1; done; }
+cleanup() { bash "$W" close >/dev/null 2>&1; kill "$JIRA_STUB" >/dev/null 2>&1; local i; for i in 1 2 3 4 5 6 7 8; do rm -rf "$T" 2>/dev/null; [ -e "$T" ] || return 0; sleep 1; done; }
 trap cleanup EXIT
 pass=0; fail=0
 
@@ -298,6 +282,13 @@ json() { $PY -c "import json,sys; d=json.load(open(sys.argv[1])); print($2)" "$T
 # pick <file> <python expression over d>: print what the JSON answer holds
 pick() { $PY -c "import json, sys; d = json.load(open(sys.argv[1], encoding='utf-8')); print($2)" "$1"; }
 TOOLBOX=0; [ -n "${TATTY_TOOLBOX:-}" ] && TOOLBOX=1
+# Jira's REST API is a stand-in (tools/jira-stub.py) that the server is pointed at; the sign-in it expects is me@example.com:tok-123.
+# It keeps what it was asked in $T/jira-stub/requests.log, and its switches are files in that folder (see its header).
+mkdir -p "$T/jira-stub"
+$PY -I "$root/tools/jira-stub.py" "$T/jira-stub" >/dev/null 2>&1 &
+JIRA_STUB=$!; disown "$JIRA_STUB" # (so the suite's own `wait`s don't wait for it)
+for _ in $(seq 1 50); do [ -s "$T/jira-stub/port" ] && break; sleep 0.1; done
+export TATTY_JIRA_BASE="http://127.0.0.1:$(cat "$T/jira-stub/port")"
 
 expect "usage" 2 bash "$W"
 expect "status before open" 1 bash "$W" status
@@ -3609,63 +3600,85 @@ write_installed
 fi
 if section jira; then
 echo "# the Jira board"
-# The claude stand-in answers the headless runs (see claude.sh above): a board of
-# three good tickets and one with no proper key, a ticket's detail, and a move.
-cat >"$T/jira-board.out" <<'EOJ'
-{"is_error":false,"total_cost_usd":0.02,"usage":{"input_tokens":10,"cache_read_input_tokens":15000,"output_tokens":500},
- "structured_output":{"site":"https://example.atlassian.net/","cloudId":"c-1","issues":[
-  {"key":"ABC-1","summary":"Fix the thing","type":"Bug","status":"Open","statusCategory":"todo","priority":"P2","parentKey":"ABC-9","parentSummary":"The epic"},
-  {"key":"ABC-2","summary":"Under way","type":"Story","status":"In Review","statusCategory":"inprogress"},
-  {"key":"ABC-3","summary":"Done one","type":"Task","status":"Closed","statusCategory":"done"},
-  {"key":"not a key","summary":"x","type":"Bug","status":"Open","statusCategory":"todo"}]}}
-EOJ
-cat >"$T/jira-issue.out" <<'EOJ'
-{"is_error":false,"usage":{"input_tokens":5},"structured_output":{"key":"ABC-1","summary":"Fix the thing","type":"Bug","status":"Open",
- "description":"### Steps\n\n1. Open it\n\n![](blob:https://media.example/abc)","labels":["ui"],
- "transitions":[{"id":"7","name":"Start work","to":"In Progress"},{"id":"5","name":"Send to review","to":"In Review"},{"id":"3","name":"Closed","to":"Closed"}]}}
-EOJ
-echo '{"is_error":false,"usage":{},"structured_output":{"ok":true}}' >"$T/jira-move.out"
-printf '{"mcpServers":{"atlassian":{"type":"http","url":"https://mcp.example/v1/mcp"},"other":{"type":"http","url":"https://x"}}}' >"$CLAUDE_CONFIG_DIR/.claude.json"
+# Jira is the stand-in at $TATTY_JIRA_BASE: three good tickets and one with no proper key, a ticket's detail, and the moves.
+# $JS_LOG says what it was asked, a call a line; its switches are files in $JS_DIR.
+JS_DIR="$T/jira-stub"; JS_LOG="$JS_DIR/requests.log"
 jira_wait() { for _ in $(seq 1 50); do get /api/jira >"$T/jb"; [ "$(pick "$T/jb" "len(d['busy'])")" = 0 ] && return 0; sleep 0.2; done; return 1; }
+jcalls() { grep -c "$1" "$JS_LOG" || true; }
+nomove() { ! grep -q "POST .*/transitions" "$JS_LOG"; }
+auth() { curl -s -o "$T/ja" -w '%{http_code}' -H "X-TT-Token: $K" -H 'Content-Type: application/json' -d "$1" "$U/api/jira/auth"; }
+: >"$JS_LOG"
 get /api/jira >"$T/jb"
 [ "$(pick "$T/jb" "(d['fetchedAt'], len(d['issues']))")" = "(0, 0)" ] && ok "no board until it is fetched" || bad "no board until it is fetched" "$(head -c 200 "$T/jb")"
 hasnt "looking spends nothing" "$T/claude.log" "-p "
+# nothing is read until Jira is connected
+[ "$(pick "$T/jb" "d['connected']")" = False ] && ok "Jira isn't connected until it is signed in to" || bad "Jira isn't connected until it is signed in to"
+[ "$(code -H "X-TT-Token: $K" -H 'Content-Type: application/json' -d '{}' "$U/api/jira/refresh")" = 409 ] && ok "a refresh without a sign-in is refused" || bad "a refresh without a sign-in is refused"
+post /api/jira/refresh '{}' >"$T/ja"
+has "and says what to do" "$T/ja" "isn't connected"
+[ "$(code -H "X-TT-Token: $K" -H 'Content-Type: application/json' -d '{"key":"ABC-1"}' "$U/api/jira/start")" = 409 ] && ok "so is a start" || bad "so is a start"
+[ ! -s "$JS_LOG" ] && ok "and Jira was asked nothing" || bad "and Jira was asked nothing" "$(cat "$JS_LOG")"
+[ "$(auth '{"site":"not a host","email":"me@example.com","token":"tok-123"}')" = 400 ] && ok "the site is a host name" || bad "the site is a host name" "$(cat "$T/ja")"
+[ "$(auth '{"site":"example.atlassian.net","email":"me","token":"tok-123"}')" = 400 ] && ok "the email is an address" || bad "the email is an address" "$(cat "$T/ja")"
+[ "$(auth '{"site":"example.atlassian.net","email":"me@example.com","token":""}')" = 400 ] && ok "a token is needed" || bad "a token is needed" "$(cat "$T/ja")"
+[ "$(auth '{"site":"example.atlassian.net","email":"me@example.com","token":"wrong-token"}')" = 400 ] && has "a token Jira refuses is said so" "$T/ja" "reconnect Jira in Settings" || bad "a token Jira refuses is said so" "$(cat "$T/ja")"
+hasnt "the refused token isn't echoed" "$T/ja" "wrong-token"
+get /api/jira/auth >"$T/ja"
+[ "$(pick "$T/ja" "d['configured']")" = False ] && ok "and isn't kept" || bad "and isn't kept"
+[ "$(auth '{"site":"https://Example.atlassian.net/browse/X","email":"me@example.com","token":"tok-123"}')" = 200 ] && has "a token Jira accepts is kept, as whom" "$T/ja" "Test Person" || bad "a token Jira accepts is kept" "$(cat "$T/ja")"
+get /api/jira/auth >"$T/ja"
+[ "$(pick "$T/ja" "(d['configured'], d['site'], d['email'])")" = "(True, 'example.atlassian.net', 'me@example.com')" ] && ok "the page is told the site and who, from a typed address" || bad "the page is told the site and who" "$(cat "$T/ja")"
+hasnt "never the token" "$T/ja" "tok-123"
+[ -f "$TATTY_HOME/jira/auth.json" ] && ok "the sign-in is kept in Tatty's home" || bad "the sign-in is kept in Tatty's home"
+hasnt "with the token unreadable" "$TATTY_HOME/jira/auth.json" "tok-123"
+get /api/settings >"$T/st"
+hasnt "it isn't a setting" "$T/st" "tok-123"
+hasnt "and no model is a setting of Jira's" "$T/st" "jiraModel"
+get /api/jira >"$T/jb"
+[ "$(pick "$T/jb" "d['connected']")" = True ] && ok "the board says it is connected" || bad "the board says it is connected"
 [ "$(code -H "X-TT-Token: $K" -H 'Content-Type: application/json' -d '{}' "$U/api/jira/refresh")" = 202 ] && ok "refresh starts" || bad "refresh starts"
 jira_wait && ok "and finishes" || bad "and finishes"
 [ "$(pick "$T/jb" "','.join(i['key'] for i in d['issues'])")" = "ABC-1,ABC-2,ABC-3" ] && ok "only well-formed tickets are kept, in Jira's order" || bad "only well-formed tickets are kept, in Jira's order" "$(head -c 400 "$T/jb")"
 [ -f "$TATTY_HOME/jira/board.json" ] && ok "the board is kept in Tatty's home" || bad "the board is kept in Tatty's home"
 [ "$(pick "$T/jb" "d['issues'][0]['url']")" = "https://example.atlassian.net/browse/ABC-1" ] && ok "each ticket links to Jira" || bad "each ticket links to Jira" "$(pick "$T/jb" "d['issues'][0]")"
-[ "$(pick "$T/jb" "d['usage']['tokens']")" = 15510 ] && ok "the tokens it took are kept" || bad "the tokens it took are kept"
-has "the board run may search" "$T/jira-board.args" "mcp__atlassian__searchJiraIssuesUsingJql"
-hasnt "but not move tickets" "$T/jira-board.args" "mcp__atlassian__transitionJiraIssue"
-has "with no built-in tools" "$T/jira-board.args" "--tools"
-has "on the small model" "$T/jira-board.args" "haiku"
-[ "$($PY -c "import sys; a=open(sys.argv[1], encoding='utf-8').read().splitlines(); print(a[a.index('--model')+1])" "$T/jira-board.args")" = haiku ] &&
-	ok "Jira passes the bare default model" || bad "Jira passes the bare default model" "$(cat "$T/jira-board.args")"
-has "loading only the Jira server" "$T/jira-board.args" '{"mcpServers": {"atlassian": {"type": "http", "url": "https://mcp.example/v1/mcp"}}}'
-has "and only that" "$T/jira-board.args" "--strict-mcp-config"
-has "with the JQL from Settings" "$T/jira-board.args" "sprint in openSprints()"
-touch "$T/jira-slow"
+[ "$(pick "$T/jb" "(d['usage']['seconds'] >= 0, 'tokens' in d['usage'])")" = "(True, False)" ] && ok "how long it took is kept, and no tokens were spent" || bad "how long it took is kept" "$(pick "$T/jb" "d['usage']")"
+has "the board is searched with the JQL from Settings" "$JS_DIR/search.json" "sprint in openSprints()"
+has "asking only for the fields the board shows" "$JS_DIR/search.json" '"parent"'
+hasnt "no model is asked" "$T/claude.log" "-p "
+[ "$(pick "$T/jb" "sorted(d['cached'])")" = "['ABC-1', 'ABC-2', 'ABC-3']" ] && ok "every ticket's detail is read after the board, with no click" || bad "every ticket's detail is read after the board" "$(pick "$T/jb" "d['cached']")"
+[ "$(jcalls 'GET /rest/api/3/issue/ABC-1$')" = 1 ] && ok "each ticket once" || bad "each ticket once" "$(cat "$JS_LOG")"
+post /api/jira/refresh '{}' >/dev/null; jira_wait
+[ "$(jcalls 'GET /rest/api/3/issue/ABC-1$')" = 1 ] && ok "a refresh reads again only what changed in Jira: nothing, here" || bad "a refresh reads again only what changed in Jira" "$(cat "$JS_LOG")"
+printf '2026-12-02T09:00:00.000+0000' >"$JS_DIR/updated-ABC-2"
+post /api/jira/refresh '{}' >/dev/null; jira_wait
+[ "$(jcalls 'GET /rest/api/3/issue/ABC-2$')" = 2 ] && [ "$(jcalls 'GET /rest/api/3/issue/ABC-1$')" = 1 ] && ok "a ticket that changed in Jira is read again, the others aren't" || bad "a ticket that changed in Jira is read again" "$(cat "$JS_LOG")"
+touch "$JS_DIR/slow"
 post /api/jira/refresh '{}' >/dev/null
 [ "$(code -H "X-TT-Token: $K" -H 'Content-Type: application/json' -d '{}' "$U/api/jira/refresh")" = 409 ] && ok "one refresh at a time" || bad "one refresh at a time"
-jira_wait; rm -f "$T/jira-slow"
-has "the next run knows the site" "$T/jira-board.args" "cloudId c-1"
-touch "$T/jira-fail"
+jira_wait; rm -f "$JS_DIR/slow"
+echo 403 >"$JS_DIR/fail"
 post /api/jira/refresh '{}' >/dev/null; jira_wait
 [ "$(pick "$T/jb" "len(d['issues'])")" = 3 ] && ok "a failed refresh keeps the board" || bad "a failed refresh keeps the board"
 has "and says why" "$T/jb" "Forbidden"
-rm -f "$T/jira-fail"
+echo 401 >"$JS_DIR/fail"
+post /api/jira/refresh '{}' >/dev/null; jira_wait
+has "a token Jira no longer takes says to reconnect" "$T/jb" "reconnect Jira in Settings"
+rm -f "$JS_DIR/fail"
+touch "$JS_DIR/rate"
+post /api/jira/refresh '{}' >/dev/null; jira_wait
+[ ! -e "$JS_DIR/rate" ] && [ "$(pick "$T/jb" "(d['error'], len(d['issues']))")" = "('', 3)" ] && ok "a 429 is tried again, once" || bad "a 429 is tried again" "$(pick "$T/jb" "d['error']")"
 get "/api/jira/issue?key=ABC-1" >"$T/ji"
-has "a ticket isn't loaded until asked" "$T/ji" '"cached": false'
+has "a ticket's detail is kept" "$T/ji" "### Steps"
+has "with its sub-tasks" "$T/ji" "A sub-task"
+has "and its links" "$T/ji" '"relation": "blocks"'
 [ "$(code -H "X-TT-Token: $K" -H 'Content-Type: application/json' -d '{"key":"ZZZ-1"}' "$U/api/jira/issue")" = 400 ] && ok "only tickets on the board are loaded" || bad "only tickets on the board are loaded"
 [ "$(code -H "X-TT-Token: $K" "$U/api/jira/issue?key=..%2Fboard")" = 400 ] && ok "a ticket key is only a key" || bad "a ticket key is only a key"
 post /api/jira/issue '{"key":"ABC-1"}' >/dev/null; jira_wait
 get "/api/jira/issue?key=ABC-1" >"$T/ji"
 has "a ticket loaded" "$T/ji" "### Steps"
 has "its pictures stay in Jira" "$T/ji" "(picture in Jira)"
-hasnt "as links only" "$T/ji" "blob:"
-hasnt "the ticket run may only read" "$T/jira-issue.args" "mcp__atlassian__transitionJiraIssue"
-[ "$(code -H "X-TT-Token: $K" -H 'Content-Type: application/json' -d '{"key":"ABC-2"}' "$U/api/jira/start")" = 400 ] && ok "a workflow needs the ticket loaded" || bad "a workflow needs the ticket loaded"
+has "its moves are Jira's own" "$T/ji" '"to": "In Review"'
+[ "$(code -H "X-TT-Token: $K" -H 'Content-Type: application/json' -d '{"key":"ABC-2"}' "$U/api/jira/start")" = 400 ] && ok "a workflow needs a project" || bad "a workflow needs a project"
 [ "$(code -H "X-TT-Token: $K" -H 'Content-Type: application/json' -d '{"key":"ABC-1"}' "$U/api/jira/start")" = 400 ] && ok "and a project" || bad "and a project"
 post /api/jira/start "{\"key\":\"ABC-1\",\"project\":\"$HERE\"}" >"$T/js"
 has "a workflow starts from a ticket" "$T/js" '"ok": true'
@@ -3682,9 +3695,7 @@ get "/api/sessions?name=ABC-1" >"$T/f"
 [ "$(pick "$T/f" "len(d)")" = 0 ] && ok "no session is started for it" || bad "no session is started for it" "$(head -c 300 "$T/f")"
 has "the ticket moves" "$T/js" '"moving": true'
 jira_wait
-has "by the transition to In Progress" "$T/jira-move.args" "transition id 7"
-has "the move run may move" "$T/jira-move.args" "mcp__atlassian__transitionJiraIssue"
-hasnt "and do nothing else" "$T/jira-move.args" "mcp__atlassian__getJiraIssue"
+has "by the transition to In Progress" "$JS_LOG" "POST /rest/api/3/issue/ABC-1/transitions id=7"
 [ "$(pick "$T/jb" "d['issues'][0]['status'] + '/' + d['issues'][0]['statusCategory']")" = "In Progress/inprogress" ] && ok "the board shows it moved" || bad "the board shows it moved" "$(pick "$T/jb" "d['issues'][0]")"
 [ "$(pick "$T/jb" "d['started'].get('ABC-1')")" = "ABC-1" ] && ok "the board knows its feature" || bad "the board knows its feature"
 [ "$(pick "$T/jb" "d['project']")" = "$HERE" ] && ok "the project is remembered for the next" || bad "the project is remembered for the next" "$(pick "$T/jb" "d['project']")"
@@ -3692,29 +3703,28 @@ get "/api/feature?name=$($PY -c 'import urllib.parse; print(urllib.parse.quote("
 has "it is one of the features, its ticket first" "$T/j" '"doc": "Ticket"'
 [ "$(pick "$T/j" "d['title']")" = "Fix the thing" ] && ok "its title is the ticket's summary" || bad "its title is the ticket's summary" "$(pick "$T/j" "d.get('title')")"
 [ "$(code -H "X-TT-Token: $K" -H 'Content-Type: application/json' -d "{\"key\":\"ABC-1\",\"project\":\"$HERE\"}" "$U/api/jira/start")" = 409 ] && ok "not started twice into the same folder" || bad "not started twice into the same folder"
-rm -f "$T/jira-move.args"
+: >"$JS_LOG"
 post /api/jira/move '{"key":"ABC-2"}' >/dev/null; jira_wait
-[ ! -f "$T/jira-move.args" ] && ok "a ticket under way isn't moved" || bad "a ticket under way isn't moved"
+nomove && ok "a ticket under way isn't moved" || bad "a ticket under way isn't moved"
 get /api/events >"$T/ev"
 has "and the page is told so" "$T/ev" "ABC-2 is already In Review"
 [ "$(code "$U/static/jira.js")" = 200 ] && ok "jira.js served" || bad "jira.js served"
 # a request opened for ABC-1's feature sends the ticket to In Review, whatever the board had said
-rm -f "$T/jira-move.args"
+: >"$JS_LOG"
 post /api/merge '{"name":"ABC-1","action":"opened","url":"https://git.example/mr/3"}' >"$T/j"
 has "an opened request is recorded" "$T/j" '"state": "opened"'
 jira_wait
-has "the ticket goes to In Review (by the transition's id)" "$T/jira-move.args" "transition id 5"
-has "naming the status" "$T/jira-move.args" "the move to In Review"
+has "the ticket goes to In Review (by the transition's id)" "$JS_LOG" "/transitions id=5"
 [ "$(pick "$T/jb" "d['issues'][0]['status'] + '/' + d['issues'][0]['statusCategory']")" = "In Review/inprogress" ] && ok "the board shows it in review" || bad "the board shows it in review" "$(pick "$T/jb" "d['issues'][0]")"
-rm -f "$T/jira-move.args"
+: >"$JS_LOG"
 post /api/jira/move '{"key":"ABC-1","to":"In Review"}' >/dev/null; jira_wait
-[ ! -f "$T/jira-move.args" ] && ok "a ticket already there isn't moved again" || bad "a ticket already there isn't moved again"
+nomove && ok "a ticket already there isn't moved again" || bad "a ticket already there isn't moved again"
 post /api/jira/move '{"key":"ABC-1","to":"Closed"}' >/dev/null; jira_wait
-has "a status picked from the ticket's moves" "$T/jira-move.args" "transition id 3"
+has "a status picked from the ticket's moves" "$JS_LOG" "/transitions id=3"
 [ "$(pick "$T/jb" "d['issues'][0]['status'] + '/' + d['issues'][0]['statusCategory']")" = "Closed/done" ] && ok "and the board shows it, done" || bad "and the board shows it, done" "$(pick "$T/jb" "d['issues'][0]")"
-rm -f "$T/jira-move.args"
+: >"$JS_LOG"
 post /api/jira/move '{"key":"ABC-1","to":"Nowhere"}' >/dev/null; jira_wait
-[ ! -f "$T/jira-move.args" ] && ok "a status Jira doesn't offer isn't asked for" || bad "a status Jira doesn't offer isn't asked for"
+nomove && ok "a status Jira doesn't offer isn't asked for" || bad "a status Jira doesn't offer isn't asked for"
 get /api/events >"$T/ev"
 has "and the page is told" "$T/ev" "Jira offers ABC-1 no move to Nowhere"
 # the Jira board, laid out and started the way a task is
@@ -3724,9 +3734,9 @@ wcancel() { curl -s -o "$T/wc" -w '%{http_code}' -H "X-TT-Token: $K" -H 'Content
 post /api/jira/issue '{"key":"ABC-2"}' >/dev/null; jira_wait
 post /api/jira/issue '{"key":"ABC-3"}' >/dev/null; jira_wait
 # a status picked (a drop on a column) is moved to even when it is In Progress and the ticket is under way
-rm -f "$T/jira-move.args"
+: >"$JS_LOG"
 post /api/jira/move '{"key":"ABC-2","to":"In Progress"}' >/dev/null; jira_wait
-has "a ticket under way is moved to In Progress when that is picked" "$T/jira-move.args" "transition id 7"
+has "a ticket under way is moved to In Progress when that is picked" "$JS_LOG" "/transitions id=7"
 [ "$(code -H "X-TT-Token: $K" -H 'Content-Type: application/json' -d "{\"key\":\"ABC-2\",\"project\":\"$HERE\",\"workdir\":\"$FX/nope\"}" "$U/api/jira/start")" = 400 ] && ok "a work folder must exist" || bad "a work folder must exist"
 post /api/jira/start "{\"key\":\"ABC-2\",\"project\":\"$HERE\",\"workdir\":\"$FX\",\"mode\":\"lite\",\"feature\":\"ABC-2 - Under way\"}" >"$T/js"
 has "a start from a ticket takes a work folder (an old mode field is ignored)" "$T/js" '"ok": true'
@@ -3742,8 +3752,10 @@ jira_wait
 post /api/jira/start "{\"key\":\"ABC-2\",\"project\":\"$HERE\"}" >"$T/js"
 has "a second start is refused, naming the feature" "$T/js" '"feature": "ABC-2 - Under way"'
 has "and why" "$T/js" "A workflow was started from this ticket already."
+rm -f "$TATTY_HOME/jira/issues/ABC-3.json"; n3=$(jcalls 'GET /rest/api/3/issue/ABC-3$')
 post /api/jira/start "{\"key\":\"ABC-3\",\"project\":\"$HERE\",\"workdir\":\"$HERE\",\"name\":\"ABC-3 - Done one\"}" >"$T/js"
 has "a start with only the name asked for (the old field) still works" "$T/js" '"feature": "ABC-3 - Done one"'
+[ "$(jcalls 'GET /rest/api/3/issue/ABC-3$')" = $((n3 + 1)) ] && ok "a start reads a ticket the background read hasn't reached" || bad "a start reads a ticket the background read hasn't reached" "$(cat "$JS_LOG")"
 hasnt "a card start makes no worktree unless asked" "$T/js" '.worktrees/'
 hasnt "a work folder that is the project isn't a split" "$T/js" "--add-dir"
 hasnt "and the ticket has no work-folder section" "$FX/features/ABC-3 - Done one/ABC-3 - Done one - Ticket.md" "## Working folder"
@@ -3756,14 +3768,14 @@ post /api/jira/refresh '{}' >/dev/null; jira_wait
 get "/api/feature?name=ABC-2%20-%20Under%20way" >"$T/j"
 [ "$(pick "$T/j" "(d['ticket'], d['task'])")" = "('ABC-2', None)" ] && ok "a feature knows its ticket" || bad "a feature knows its ticket" "$(pick "$T/j" "(d['ticket'], d['task'])")"
 # cancel: the session ended, the ticket unlinked (Jira is not asked to move it back), the ticket-only folder out of the way
-rm -f "$T/jira-move.args"
+: >"$JS_LOG"
 [ "$(wcancel '{"name":"ABC-2 - Under way"}')" = 200 ] && ok "a ticket's workflow is cancelled" || bad "a ticket's workflow is cancelled" "$(cat "$T/wc")"
 has "nothing was running, so no session ended" "$T/wc" '"stopped": 0'
 has "it names the ticket" "$T/wc" '"ticket": "ABC-2"'
 has "its ticket-only folder was removed" "$T/wc" '"folder": "removed"'
 [ ! -e "$FX/features/ABC-2 - Under way" ] && ls "$FX/features/.deleted/ABC-2 - Under way/"*Ticket.md >/dev/null 2>&1 && ok "into features/.deleted, not gone" || bad "into features/.deleted, not gone" "$(ls -a "$FX/features" "$FX/features/.deleted")"
 jira_wait
-[ ! -f "$T/jira-move.args" ] && ok "and Jira isn't asked to move the ticket back" || bad "and Jira isn't asked to move the ticket back"
+nomove && ok "and Jira isn't asked to move the ticket back" || bad "and Jira isn't asked to move the ticket back"
 [ "$(pick "$T/jb" "('ABC-2' in d['started'], 'ABC-2' in d['workflows'])")" = "(False, False)" ] && ok "the board forgets the start" || bad "the board forgets the start" "$(pick "$T/jb" "(d['started'], d['workflows'])")"
 hasnt "begun.json too" "$TATTY_HOME/jira/begun.json" "ABC-2"
 post /api/jira/start "{\"key\":\"ABC-2\",\"project\":\"$HERE\",\"workdir\":\"$FX\"}" >"$T/js"
@@ -3811,14 +3823,12 @@ jl '{"op":"show","status":"in review"}' >/dev/null
 [ "$(jl '{"op":"order","order":["closed","open","nope"]}')" = 200 ] && [ "$(cols)" = "closed,open,in progress,in review" ] && ok "the whole order can be set (the unknown is ignored, the rest keep their order)" || bad "the whole order can be set" "$(cols)"
 jl '{"op":"order","order":["open","in progress","in review","closed"]}' >/dev/null
 # a new status, a status with odd characters, a second ticket in a column
-cat >"$T/jira-board.out" <<'EOJ'
-{"is_error":false,"total_cost_usd":0.02,"usage":{"input_tokens":10},
- "structured_output":{"site":"https://example.atlassian.net/","cloudId":"c-1","issues":[
-  {"key":"ABC-1","summary":"Fix the thing","type":"Bug","status":"Open","statusCategory":"todo"},
-  {"key":"ABC-2","summary":"Under way","type":"Story","status":"QA","statusCategory":"inprogress"},
-  {"key":"ABC-3","summary":"Done one","type":"Task","status":"Closed","statusCategory":"done"},
-  {"key":"ABC-4","summary":"Another","type":"Task","status":"Closed","statusCategory":"done"},
-  {"key":"ABC-5","summary":"Odd","type":"Task","status":"Won't Fix/../x <b>","statusCategory":"done"}]}}
+cat >"$JS_DIR/board.json" <<'EOJ'
+[{"key":"ABC-1","summary":"Fix the thing","type":"Bug","status":"Open","cat":"new"},
+ {"key":"ABC-2","summary":"Under way","type":"Story","status":"QA","cat":"indeterminate"},
+ {"key":"ABC-3","summary":"Done one","type":"Task","status":"Closed","cat":"done"},
+ {"key":"ABC-4","summary":"Another","type":"Task","status":"Closed","cat":"done"},
+ {"key":"ABC-5","summary":"Odd","type":"Task","status":"Won't Fix/../x <b>","cat":"done"}]
 EOJ
 post /api/jira/refresh '{}' >/dev/null; jira_wait
 [ "$(pick "$T/jb" "','.join(c['id'] for c in d['columns'])")" = "open,in progress,in review,closed,qa,won't fix/../x <b>" ] && ok "a status seen for the first time comes after the ones placed, by category; one nobody is in now stays" || bad "a new status comes last" "$(pick "$T/jb" "[c['id'] for c in d['columns']]")"
@@ -3839,9 +3849,9 @@ post /api/jira/refresh '{}' >/dev/null; jira_wait
 [ "$(rjl '{"key":"ABC-1","to":"nowhere","before":null}')" = 400 ] && ok "only in a column of the board" || bad "only in a column of the board"
 [ "$(rjl '{"key":"ABC-1","to":"qa","before":"x"}')" = 400 ] && ok "before is a ticket or null" || bad "before is a ticket or null"
 # a card dropped on a status nobody is in: the ticket's own move to it
-rm -f "$T/jira-move.args"
+: >"$JS_LOG"
 post /api/jira/move '{"key":"ABC-1","to":"In Progress"}' >/dev/null; jira_wait
-has "goes by the move the ticket offers" "$T/jira-move.args" "transition id 7"
+has "goes by the move the ticket offers" "$JS_LOG" "/transitions id=7"
 [ "$(pick "$T/jb" "[c['id'] for c in d['columns'] if 'ABC-1' in [t['key'] for t in c['tasks']]]")" = "['in progress']" ] && ok "and the card is in that column" || bad "and the card is in that column" "$(pick "$T/jb" "[(c['id'], [t['key'] for t in c['tasks']]) for c in d['columns']]")"
 # a layout file that won't read is ignored
 printf '{ nope' >"$TATTY_HOME/jira/layout.json"
@@ -3859,12 +3869,23 @@ jstacks() { pick "$T/jl" "[(t['id'], t['type'], [x['key'] for x in t['cards']]) 
 [ "$(code -H "X-TT-Token: $K" -H 'Content-Type: application/json' -d "{\"key\":\"ABC-3\",\"project\":\"$HERE\"}" "$U/api/jira/start")" = 409 ] && ok "jira stack: a ticket in it isn't started by itself" || bad "jira stack: a ticket in it isn't started by itself"
 [ "$(jst "{\"op\":\"reorder\",\"stack\":\"$JS\",\"id\":\"ABC-3\",\"before\":\"ABC-4\"}")" = 200 ] && [ "$(jstacks)" = "[('$JS', 'Stack', ['ABC-3', 'ABC-4'])]" ] && ok "jira stack: reordered" || bad "jira stack: reordered" "$(jstacks)"
 [ "$(jst "{\"op\":\"rename\",\"stack\":\"$JS\",\"title\":\"Closing pair\"}")" = 200 ] && [ "$(pick "$T/jl" "[t['title'] for c in d['columns'] for t in c['tasks'] if t.get('stack')]")" = "['Closing pair']" ] && ok "jira stack: renamed" || bad "jira stack: renamed" "$(cat "$T/jl")"
+rm -f "$TATTY_HOME/jira/issues/ABC-4.json"
 get "/api/jira/stack-ticket?stack=$JS" >"$T/j"
-[ "$(pick "$T/j" "d['missing']")" != "[]" ] && ok "jira stack: its Ticket says which tickets aren't loaded" || bad "jira stack: its Ticket says which aren't loaded" "$(head -c 300 "$T/j")"
+[ "$(pick "$T/j" "d['missing']")" = "['ABC-4']" ] && ok "jira stack: its Ticket says which tickets aren't read" || bad "jira stack: its Ticket says which aren't read" "$(head -c 300 "$T/j")"
 [ "$(jst '{"op":"make","ids":["ZZZ-9"]}')" = 409 ] && ok "jira stack: only tickets of the board" || bad "jira stack: only tickets of the board" "$(cat "$T/jl")"
 jst "{\"op\":\"remove\",\"stack\":\"$JS\",\"id\":\"ABC-3\"}" >/dev/null
 [ "$(jst "{\"op\":\"remove\",\"stack\":\"$JS\",\"id\":\"ABC-4\"}")" = 200 ] && [ "$(pick "$T/jl" "(d['stack'], d['dropped'])")" = "('', ['$JS'])" ] && ! grep -q "\"$JS\"" "$TATTY_HOME/jira/stacks.json" &&
 	ok "jira stack: one whose last ticket is taken out isn't kept" || bad "jira stack: an empty one isn't kept" "$(head -c 300 "$T/jl")"
+# the token went nowhere in the clear, and no model was asked for any of it
+get "/api/events?since=0" >"$T/ev"
+hasnt "the token isn't in the events" "$T/ev" "tok-123"
+[ -z "$(grep -rl 'tok-123' "$TATTY_HOME" 2>/dev/null)" ] && ok "nor written anywhere in Tatty's home" || bad "nor written anywhere in Tatty's home" "$(grep -rl 'tok-123' "$TATTY_HOME")"
+hasnt "no model was asked for any of Jira" "$T/claude.log" "-p "
+[ "$(auth '{"clear":true}')" = 200 ] && [ "$(pick "$T/ja" "d['configured']")" = False ] && ok "Disconnect forgets the sign-in" || bad "Disconnect forgets the sign-in" "$(cat "$T/ja")"
+[ ! -e "$TATTY_HOME/jira/auth.json" ] && ok "and its file" || bad "and its file"
+[ "$(code -H "X-TT-Token: $K" -H 'Content-Type: application/json' -d '{}' "$U/api/jira/refresh")" = 409 ] && ok "so a refresh is refused again" || bad "so a refresh is refused again"
+# jirarest.py against the same stand-in (its own checks)
+$PY -I "$root/tools/test-tatty-jira.py" >"$T/jira-unit.out" 2>&1 && ok "jirarest: $(grep -c '^ok' "$T/jira-unit.out") checks of the REST calls and the description converters pass" || bad "jirarest's own checks" "$(grep FAIL "$T/jira-unit.out" | head -5)"
 
 fi
 if section tasks; then
@@ -4304,7 +4325,7 @@ post /api/root "{\"path\":\"$FX\"}" >/dev/null # (the features section does this
 [ "$(code "$U/static/qa.css")" = 200 ] && ok "qa.css served" || bad "qa.css served"
 # qb <what> <body>: POST /api/qa/<what>; the answer in $T/qa, the HTTP code printed
 qb() { curl -s -o "$T/qa" -w '%{http_code}' -H "X-TT-Token: $K" -H 'Content-Type: application/json' -d "$2" "$U/api/qa/$1"; }
-# the stand-in for the model's drafts and Jira's answer (the main stand-in hands these prompts to it)
+# the stand-in for the model's drafts (the main stand-in hands these prompts to it)
 cat >"$T/claude-qa.sh" <<'EOS'
 #!/usr/bin/env bash
 d=$(dirname "$0")
@@ -4313,11 +4334,7 @@ printf '%s\n' "$@" >"$d/qa-args"
 case "$*" in
 *"You turn a tester"*) cat "$d/qa-bug.out" ;;
 *"You break a feature"*) cat "$d/qa-plan.out" ;;
-*) if [ -f "$d/qa-jira-fail" ]; then
-	echo '{"type":"result","subtype":"success","is_error":false,"structured_output":{"ok":false,"message":"Project ABC does not exist"}}'
-else
-	echo '{"type":"result","subtype":"success","is_error":false,"structured_output":{"ok":true,"key":"ABC-77","url":"https://x.atlassian.net/browse/ABC-77"}}'
-fi ;;
+*) exit 0 ;;
 esac
 EOS
 cat >"$T/qa-bug.out" <<'EOS'
@@ -4366,19 +4383,25 @@ sys.exit(0 if e['ok'] and r['fields']['title'] == 'Login does nothing on retry' 
 [ "$(ls "$FX/qa/Bugs" | wc -l | tr -d ' ')" = 2 ] && ok "and nothing was saved" || bad "and nothing was saved" "$(ls "$FX/qa/Bugs")"
 [ "$(qb run-cancel '{"runId":"nothing12"}')" = 404 ] && ok "a run that isn't going can't be stopped" || bad "a run that isn't going can't be stopped"
 
-# creating a bug in Jira (the stand-in answers ABC-77)
+# creating a bug in Jira (the stand-in Jira answers ABC-77)
 [ "$(qb bug/jira '{"id":"BUG-01","project":"ABC"}')" = 409 ] && has "a bug that has a ticket already is refused" "$T/qa" "ABC-5" || bad "a bug that has a ticket already is refused" "$(cat "$T/qa")"
 [ "$(qb bug/jira '{"id":"BUG-02","project":"abc!"}')" = 400 ] && ok "the project is a key" || bad "the project is a key" "$(cat "$T/qa")"
-: >"$T/qa-jira-fail"
 [ "$(qb bug/jira '{"id":"BUG-02","project":"ABC"}')" = 202 ] && ok "Create in Jira starts" || bad "Create in Jira starts" "$(cat "$T/qa")"
-qaev "Project ABC does not exist" && ok "Jira answers, and a refusal is passed on" || bad "Jira answers, and a refusal is passed on"
+qaev "isn't connected" && ok "without a sign-in to Jira it says so" || bad "without a sign-in to Jira it says so"
+curl -s -o "$T/ja" -H "X-TT-Token: $K" -H 'Content-Type: application/json' -d '{"site":"example.atlassian.net","email":"me@example.com","token":"tok-123"}' "$U/api/jira/auth"
+echo 403 >"$T/jira-stub/fail"
+[ "$(qb bug/jira '{"id":"BUG-02","project":"ABC"}')" = 202 ] && ok "Create in Jira starts, signed in" || bad "Create in Jira starts, signed in" "$(cat "$T/qa")"
+qaev "Forbidden" && ok "Jira answers, and a refusal is passed on" || bad "Jira answers, and a refusal is passed on"
 get "/api/qa/bug?id=BUG-02" >"$T/j"; [ "$(pick "$T/j" "d['jira']")" = "" ] && ok "and the bug has no key" || bad "and the bug has no key"
-rm -f "$T/qa-jira-fail"
+rm -f "$T/jira-stub/fail"
 [ "$(qb bug/jira '{"id":"BUG-02","project":"abc","issueType":"Bug"}')" = 202 ] && ok "tried again" || bad "tried again" "$(cat "$T/qa")"
 for _ in $(seq 1 60); do get "/api/qa/bug?id=BUG-02" >"$T/j"; [ "$(pick "$T/j" "d['jira']")" = ABC-77 ] && break; sleep 0.3; done
 [ "$(pick "$T/j" "d['jira']")" = ABC-77 ] && ok "the ticket's key is kept on the bug" || bad "the ticket's key is kept on the bug" "$(head -c 300 "$T/j")"
-has "the model is told what to create and where" "$T/claude-qa.log" "createJiraIssue in project ABC with issue type \"Bug\""
-has "and may use only the create tools" "$T/claude-qa.log" "mcp__atlassian__createJiraIssue"
+has "Jira is told the project" "$T/jira-stub/created.json" '"project": {"key": "ABC"}'
+has "and the type" "$T/jira-stub/created.json" '"issuetype": {"name": "Bug"}'
+has "the bug's title is the summary" "$T/jira-stub/created.json" "Second"
+has "and the bug is the description, as a document" "$T/jira-stub/created.json" '"type": "doc"'
+hasnt "no model was asked" "$T/claude-qa.log" "createJiraIssue"
 
 # a feature's test plan
 [ "$(qb plan '{"feature":"../x","op":"start"}')" = 404 ] && ok "a plan is for a feature that exists" || bad "a plan is for a feature that exists"
@@ -5146,12 +5169,12 @@ fx.fresh(m)
 s = m.load_settings()
 chk("fresh settings: chat is claude:sonnet", s["chatModel"] == "claude:sonnet", s["chatModel"])
 chk("fresh settings: Jira and the other helpers are claude:haiku",
-    all(s[k] == "claude:haiku" for k in ("jiraModel", "storiesModel", "tasksModel", "qaModel", "qaPlanModel")), s)
+    all(s[k] == "claude:haiku" for k in ("storiesModel", "tasksModel", "qaModel", "qaPlanModel")), s)
 chk("fresh settings: no provider is switched off, and nothing is migrated yet", s["providerEnabled"] == {} and s["modelsMigrated"] is False)
 
 # earlier choices and helper environment variables are carried over once, by a unique match in the catalog
 home.mkdir(parents=True, exist_ok=True)
-(home / "settings.json").write_text(json.dumps({"chatModel": "gpt-5", "jiraModel": "shared"}), encoding="utf-8")
+(home / "settings.json").write_text(json.dumps({"chatModel": "gpt-5", "docReviewModel": "shared"}), encoding="utf-8")
 os.environ["TATTY_STORIES_MODEL"] = "gpt-5"
 os.environ["TATTY_TASKS_MODEL"] = "shared"
 os.environ["TATTY_QA_MODEL"] = "nonesuch"
@@ -5162,9 +5185,9 @@ chk("migration: a helper variable matching one model is imported", s["storiesMod
 chk("migration: an ambiguous helper variable falls back to the shipped default", s["tasksModel"] == "claude:haiku", s["tasksModel"])
 chk("migration: an unmatched helper variable falls back to the shipped default", s["qaModel"] == "claude:haiku", s["qaModel"])
 chk("migration: a helper with no variable keeps its default", s["qaPlanModel"] == "claude:haiku", s["qaPlanModel"])
-chk("migration: an ambiguous saved choice stays visible, unresolved", s["jiraModel"] == "shared" and m.unresolved_models(s) == ["jiraModel"], s["jiraModel"])
+chk("migration: an ambiguous saved choice stays visible, unresolved", s["docReviewModel"] == "shared" and m.unresolved_models(s) == ["docReviewModel"], s["docReviewModel"])
 chk("migration: it is recorded as done", s["modelsMigrated"] is True)
-why = m.resolve_model(st, s["jiraModel"])
+why = m.resolve_model(st, s["docReviewModel"])
 chk("an unresolved choice is refused when something runs", why[0] == "" and "which provider" in why[1], why)
 os.environ["TATTY_TASKS_MODEL"] = "gpt-5"
 os.environ["TATTY_QA_MODEL"] = "sonnet"
@@ -5172,7 +5195,7 @@ m.migrate_settings(st)
 s = m.load_settings()
 chk("migration: the helper variables are ignored afterwards", s["tasksModel"] == "claude:haiku" and s["qaModel"] == "claude:haiku", s)
 m.save_settings({"theme": "dark"})
-chk("saving another setting keeps the unresolved choice", m.load_settings()["jiraModel"] == "shared")
+chk("saving another setting keeps the unresolved choice", m.load_settings()["docReviewModel"] == "shared")
 m.save_settings({"modelsMigrated": False})
 chk("a save can't ask for the migration to run again", m.load_settings()["modelsMigrated"] is True)
 
@@ -5204,7 +5227,7 @@ for path in (project, feature, board, design):
     path.mkdir(parents=True, exist_ok=True)
 (feature / "Notes.md").write_text("Notes", encoding="utf-8")
 blocked_settings = {"providerEnabled": {"claude": False}, "chatModel": "claude:sonnet",
-                    "jiraModel": "claude:haiku", "storiesModel": "claude:haiku",
+                    "storiesModel": "claude:haiku",
                     "tasksModel": "claude:haiku", "qaModel": "claude:haiku",
                     "qaPlanModel": "claude:haiku"}
 
@@ -5253,19 +5276,6 @@ chk("chat turns block before storing a message or registering work",
     code == 409 and "switched off" in answer["error"] and not stored["messages"] and not st.chat_runs
     and no_worker, answer)
 
-class Request:
-    path = "/api/jira/refresh"
-    state = None
-    gate = lambda self: (self.path, {})
-    body = lambda self: {}
-    send = lambda self, code, payload: (code, payload)
-
-st = blocked_state()
-request = Request()
-request.state = st
-((code, answer), no_worker) = without_worker(lambda: m.Handler.do_POST_inner(request))
-chk("Jira refresh blocks before registering a run", code == 409 and "switched off" in answer["error"]
-    and not st.jira_busy and no_worker and not (m.home() / "jira").exists(), answer)
 st = blocked_state()
 doc = design / "User Stories.md"
 doc.write_text("# Stories\n", encoding="utf-8")
@@ -5323,7 +5333,7 @@ def blocked_state_for(name):
     choice, fixture = blocked_choices[name]
     fx.fresh(m, **fixture)
     operation_model["choice"] = choice
-    settings = {key: choice for key in ("chatModel", "jiraModel", "storiesModel", "tasksModel", "qaModel", "qaPlanModel")}
+    settings = {key: choice for key in ("chatModel", "storiesModel", "tasksModel", "qaModel", "qaPlanModel")}
     if name == "disabled":
         settings["providerEnabled"] = {"claude": False}
     if name == "unresolved":
@@ -5364,14 +5374,6 @@ for blocked_name in ("disconnected", "disabled", "missing", "non-runnable", "unr
     check_blocked_operation(
         blocked_name, "side-chat turns", invoke_chat_turn,
         lambda state: not m.read_chat(turn_chat["id"])["messages"] and not state.chat_runs)
-
-    request = Request()
-    def invoke_jira(state):
-        request.state = state
-        return m.Handler.do_POST_inner(request)
-    check_blocked_operation(
-        blocked_name, "Jira refresh", invoke_jira,
-        lambda state: not state.jira_busy and not (m.home() / "jira").exists())
 
     stories_doc_path = design / "User Stories.md"
     stories_doc_path.write_text("# Stories\n", encoding="utf-8")
@@ -5758,7 +5760,7 @@ def operation_toolbox_run(state, rel, args, timeout=60):
 m.toolbox_run = operation_toolbox_run
 flags, why = m.session_model_choice(st, {})
 chk("Start resolves its session default to a bare model", flags == ["--model", "sonnet"] and not why, (flags, why))
-for key, expected in (("chatModel", "sonnet"), ("jiraModel", "haiku"), ("storiesModel", "haiku"),
+for key, expected in (("chatModel", "sonnet"), ("storiesModel", "haiku"),
                       ("tasksModel", "haiku"), ("qaModel", "haiku"), ("qaPlanModel", "haiku")):
     native, why = m.surface_model(st, key)
     chk(f"{key} resolves its own default to a bare model", native == expected and not why, (native, why))

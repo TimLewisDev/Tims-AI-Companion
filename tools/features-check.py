@@ -1031,8 +1031,8 @@ def check_jira(p):
       const st = { order: cols.map(c => c[0]), hidden: [], where: Object.fromEntries(issues.map(i => [i.key, i.status.toLowerCase()])),
                    seq: issues.map(i => i.key), busy: [], moves: [], starts: [], layouts: [], reorders: [] };
       const name = id => cols.find(c => c[0] === id)[1];
-      const view = () => ({ fetchedAt: Date.now() / 1000 - 120, site: 'example.atlassian.net', jql: 'assignee = currentUser()',
-        usage: { tokens: 16000, seconds: 18 }, busy: st.busy, since: {}, started: { 'S-4': 'S-4 - Sample S-4' }, project: '', workdir: '', cached: [],
+      const view = () => ({ fetchedAt: Date.now() / 1000 - 60, site: 'example.atlassian.net', jql: 'assignee = currentUser()',
+        usage: { seconds: 0.8 }, connected: true, details: {}, busy: st.busy, since: {}, started: { 'S-4': 'S-4 - Sample S-4' }, project: '', workdir: '', cached: [],
         issues, workflows: {},
         columns: st.order.filter(id => !st.hidden.includes(id)).map(id => ({ id, name: name(id), cat: cols.find(c => c[0] === id)[2],
           tasks: st.seq.filter(k => st.where[k] === id).map(k => issues.find(i => i.key === k)) })),
@@ -4026,7 +4026,7 @@ def check_qa(p):
     p.js("(() => { const s = document.querySelector('#qa-status-set'); s.value = 'Confirmed'; s.dispatchEvent(new Event('change')); })(); 1")
     wait(p, "document.querySelector('#qa-msg').textContent === 'Status set.'")
     res["statusSet"] = p.js("document.querySelector('#qa-msg').textContent")
-    # Create in Jira (the server's claude is a stand-in that answers ABC-77): the key lands on the bug and the controls go
+    # Create in Jira (needs the server signed in to a stand-in Jira, tools/jira-stub.py, that answers ABC-77): the key lands on the bug and the controls go
     p.js("document.querySelector('#qa-jira-project').value = 'abc'; document.querySelector('#qa-jira-create').click(); 1")
     wait(p, "document.querySelector('#qa-jira').value === 'ABC-77'", 60)
     res["jira"] = p.js("""({ key: document.querySelector('#qa-jira').value, createHidden: document.querySelector('#qa-jira-create').hidden,

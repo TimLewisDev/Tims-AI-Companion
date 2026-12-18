@@ -287,7 +287,7 @@ for it to notice.
 
 - **Defaults.** A fresh install needs no setup: Start and sessions use
   `claude:sonnet` (the toolbox's `session` setting), chats `claude:sonnet`, and
-  Jira and the helpers (`jiraModel`, `storiesModel`, `tasksModel`, `qaModel`,
+  the helpers (`storiesModel`, `tasksModel`, `qaModel`,
   `qaPlanModel`) `claude:haiku`; reviewing a design document (`docReviewModel`) uses `claude:sonnet`.
   Settings changes any of them.
 - **Upgrading.** A saved bare model name is qualified (`sonnet` becomes
@@ -316,7 +316,8 @@ for it to notice.
 | `TATTY_JOIN` | `1`: this Claude session works with Tatty from the start, as after `/tatty attach` |
 | `TATTY_UI` | `browser` to use a browser tab even on Windows |
 | `TATTY_PYTHON` | the Python to run the server with |
-| `TATTY_CLAUDE` | the claude command to run for updates and headless runs (Jira, User Stories, chats), instead of the one on the PATH (tests; a `.sh` runs in bash) |
+| `TATTY_CLAUDE` | the claude command to run for updates and headless runs (User Stories, chats), instead of the one on the PATH (tests; a `.sh` runs in bash) |
+| `TATTY_JIRA_BASE` | where Jira's REST API calls go, instead of `https://<your site>` (tests; `tools/jira-stub.py` is a stand-in for it) |
 | `TATTY_CHAT_BUDGET` | US dollars a chat's turn may spend at most (default 2) |
 | `TATTY_CHAT_TIMEOUT` | seconds a chat's turn may take (default 600) |
 | `TATTY_UPDATE_FIRST` | seconds after the server starts before it first looks for an update (default 30) |

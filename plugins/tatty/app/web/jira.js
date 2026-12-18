@@ -4,9 +4,10 @@
 // a column, the panel, Start workflow and Start lite) is taskboard.js's, which the
 // Tasks page uses too; here is what is Jira's: where the tickets come from, what a
 // card shows, what a drop does (a move in Jira) and the ticket's own panel. The
-// server reads Jira through a headless claude run (server.py's "Jira"), which
-// spends tokens, so the board is the one it kept and is fetched again only on
-// Refresh or Load (or a drop, which moves the ticket).
+// server reads Jira's REST API with the person's own token (server.py's "Jira"):
+// it costs no tokens and takes a moment, so the board is read as the page opens
+// (and every few minutes while it is open), and each ticket's detail is read in the
+// background after it. A drop moves the ticket in Jira.
 // Uses app.js's $, el, api and mdNode, features.js's ago, chip and featureHref, and
 // taskboard.js's makeTaskBoard.
 "use strict";
@@ -47,7 +48,17 @@ async function renderJira(box) {
   }
   if (!jiraTb || jiraTb.isGone()) jiraTb = makeTaskBoard(jiraOptions(box));
   drawJira();
+  jiraReadIfOld(120);
 }
+
+// Read the board again when it is older than `secs` (or was never read): Jira costs nothing to ask.
+async function jiraReadIfOld(secs) {
+  if (!jiraBox || !jiraBox.classList.contains("on") || !jiraNow || !jiraNow.connected || jiraBusy("board")) return;
+  if (document.querySelector(".tmenu, .tghost")) return; // a menu is open or a card is being dragged: the next minute will do
+  if (jiraNow.fetchedAt && Date.now() / 1000 - jiraNow.fetchedAt < secs) return;
+  await refreshJira();
+}
+setInterval(() => jiraReadIfOld(300), 60000);
 
 // /api/jira, and the open ticket's kept detail if it has none yet (that costs nothing).
 async function jiraLoad() {
@@ -134,11 +145,16 @@ async function jiraDrop(key, to, before) {
 
 function jiraEmpty() {
   const b = jiraNow, busy = jiraBusy("board");
+  if (!b.connected) {
+    return el("div", { class: "empty-state", id: "jira-connect-card" },
+      el("p", {}, "Jira isn't connected."),
+      el("p", { class: "dim small" }, "Add your site, your email and an Atlassian API token under Jira in ", el("a", { href: "#settings" }, "Settings"),
+        ". Tatty then reads your tickets from Jira itself: no model, no tokens spent."));
+  }
   if (!b.fetchedAt) {
     return el("div", { class: "empty-state" },
       el("p", {}, busy ? "Fetching your tickets from Jira…" : "No tickets fetched yet."),
-      el("p", { class: "dim small" }, "Refresh asks Claude to read them through your Atlassian connection (the MCP server you signed in to with /mcp). " +
-        "That spends tokens, so Tatty keeps what it got and fetches again only when you press Refresh."));
+      b.error ? el("p", { class: "st missing small" }, b.error) : "");
   }
   return b.issues.length ? null : el("div", { class: "empty-state" }, el("p", {}, "No tickets of yours in an open sprint."));
 }
@@ -161,8 +177,8 @@ function drawJiraHead() {
   if (!jiraInfo || !jiraNow) return;
   const b = jiraNow, busy = jiraBusy("board");
   const refresh = el("button", { type: "button", id: "jira-refresh", class: "primary", onclick: refreshJira }, busy ? "Refreshing…" : "Refresh");
-  refresh.disabled = busy;
-  const cost = b.usage ? ` · ${Math.round(b.usage.tokens / 1000)}k tokens, ${Math.round(b.usage.seconds)} s` : "";
+  refresh.disabled = busy || !b.connected;
+  const cost = b.usage && b.usage.seconds !== undefined ? ` · ${b.usage.seconds} s` : "";
   jiraInfo.replaceChildren(
     el("h2", {}, "Jira"),
     el("div", { class: "dim small" }, "Your tickets in the open sprints",
@@ -170,9 +186,14 @@ function drawJiraHead() {
     el("div", { class: "dim small jql", title: "Change it in Settings" }, b.jql));
   jiraAct.replaceChildren(refresh);
   const said = [];
-  // What is running now: each is a headless claude run, which takes a while.
+  // What is running now.
   if (busy) said.push(el("p", { class: "home-note small jprogress", id: "jira-progress" }, spinnerMark("sp-mark"), " ",
-    "Asking Claude to read your tickets from Jira… ", jiraSince("board"), ". It usually takes about 20 s."));
+    "Reading your tickets from Jira… ", jiraSince("board")));
+  if (jiraBusy("details")) {
+    const d = b.details || {};
+    said.push(el("p", { class: "home-note small jprogress", id: "jira-details" }, spinnerMark("sp-mark"), " ",
+      d.total ? `Reading the tickets' details: ${d.done} of ${d.total}…` : "Reading the tickets' details…"));
+  }
   for (const job of (b.busy || []).filter(j => j.startsWith("move:"))) {
     said.push(el("p", { class: "home-note small jprogress" }, spinnerMark("sp-mark"), " ", `Moving ${job.slice(5)} in Jira… `, jiraSince(job)));
   }
@@ -194,10 +215,15 @@ function redrawJira() {
 
 async function openTicket(key) {
   jiraOpen = key;
-  if (!jiraDetail.has(key) && (jiraNow.cached || []).includes(key)) {
+  const kept = (jiraNow.cached || []).includes(key);
+  if (!jiraDetail.has(key) && kept) {
     try { jiraDetail.set(key, await api("/api/jira/issue?key=" + encodeURIComponent(key))); } catch { /* drawn as not loaded */ }
   }
   showTicket(key);
+  if (!kept && jiraNow.connected && !jiraBusy("issue:" + key)) { // not read yet: read it now rather than wait for the background read
+    try { jiraNow = await api("/api/jira/issue", { key }); } catch (e) { if (e.status !== 409) jiraNote = { text: String(e.message || e), bad: true }; }
+    if (jiraOpen === key) showTicket(key);
+  }
 }
 
 function closeTicket() {
@@ -216,13 +242,12 @@ function openStack(id) {
 }
 
 // A stack's panel: its title (Tatty's own), what taskboard.js shows of a stack (its tickets in order, adding,
-// taking out, the Ticket, Unstack) and Start, once every ticket is loaded (the Ticket is written from them all).
+// taking out, the Ticket, Unstack) and Start (which reads any ticket not yet read, then writes the Ticket from them all).
 function showStack(id) {
   const st = jiraStackItem(id);
   if (jiraTb) jiraTb.removePanel();
   if (!st || !jiraBox || !jiraBox.classList.contains("on")) { jiraOpen = ""; return; }
   const missing = st.cards.filter(t => !(jiraNow.cached || []).includes(t.key));
-  const loading = missing.filter(k => jiraBusy("issue:" + k.key));
   const title = el("input", { id: "jira-stack-title", value: st.title, "aria-label": "The stack's title" });
   const said = el("span", { class: "small" });
   const rename = el("button", { type: "button", id: "jira-stack-rename", onclick: async () => {
@@ -230,17 +255,12 @@ function showStack(id) {
     catch (e) { said.className = "small st missing"; said.textContent = String(e.message || e); }
   } }, "Save");
   const load = missing.length ? el("div", { class: "jload" },
-    el("p", { class: loading.length ? "jprogress" : "" }, loading.length ? [spinnerMark("sp-mark"), " ", `Asking Claude to read ${loading.length} ticket${loading.length === 1 ? "" : "s"} from Jira…`] :
-      `${missing.length} of its ${st.cards.length} tickets ${missing.length === 1 ? "isn't" : "aren't"} loaded yet (${missing.map(t => t.key).join(", ")}). Start writes the feature's Ticket from them all.`),
-    el("button", { type: "button", id: "jira-stack-load", disabled: loading.length === missing.length, onclick: async () => {
-      for (const t of missing) if (!jiraBusy("issue:" + t.key)) { try { jiraNow = await api("/api/jira/issue", { key: t.key }); } catch (e) { if (e.status !== 409) { alert(String(e.message || e)); break; } } }
-      showStack(id);
-    } }, `Load ${missing.length === 1 ? "it" : "them"}`),
-    el("p", { class: "dim small" }, "Each load reads a whole ticket through Claude, which spends a few thousand tokens. Tatty keeps them afterwards.")) : "";
-  const start = missing.length && !st.feature ? "" : jiraTb.startSection({
+    el("p", { class: jiraBusy("details") ? "jprogress" : "dim small" }, jiraBusy("details") ? [spinnerMark("sp-mark"), " ", "Reading the tickets' details from Jira…"] :
+      `${missing.length} of its ${st.cards.length} tickets ${missing.length === 1 ? "isn't" : "aren't"} read yet (${missing.map(t => t.key).join(", ")}). Start reads them and writes the feature's Ticket from them all.`)) : "";
+  const start = jiraTb.startSection({
     id, noun: "stack", started: st.feature, name: st.key,
     project: jiraNow.project || "", workdir: jiraNow.workdir || "", stays: true,
-    moves: `Each of its tickets still in a To Do status moves to In Progress in Jira (a headless run each).${st.kind === "bug" ? " Every ticket is a bug, so the feature suggests Debug first." : ""}`,
+    moves: `Each of its tickets still in a To Do status moves to In Progress in Jira.${st.kind === "bug" ? " Every ticket is a bug, so the feature suggests Debug first." : ""}`,
     send: fields => api("/api/jira/start", { stack: id, ...fields }),
     close: () => closeTicket(),
     cancelled: r => jiraTb.stripSay(`Workflow cancelled. The stack stays, and its tickets stay where they are in Jira. ${r.folder === "removed"
@@ -292,7 +312,7 @@ function showTicket(key) {
   const loaded = d && d.cached !== false;
   const loading = jiraBusy("issue:" + key);
   const load = el("button", { type: "button", id: "jira-load", onclick: () => loadTicket(key) },
-    loading ? "Loading…" : loaded ? "Load again" : "Load ticket");
+    loading ? "Reading…" : loaded ? "Read again" : "Read it now");
   load.disabled = loading;
   const facts = loaded ? [["Priority", d.priority || i.priority], ["Assignee", d.assignee], ["Reporter", d.reporter],
     ["Parent", i.parent ? `${i.parent.key} ${i.parent.summary}` : ""], ["Labels", (d.labels || []).join(", ")],
@@ -315,8 +335,7 @@ function showTicket(key) {
           el("ul", {}, d.links.map(l => el("li", {}, el("span", { class: "dim" }, (l.relation || "relates to") + ": "), `${l.key} ${l.summary || ""}`)))) : "",
         el("div", { class: "dim small jfetched" }, `Copied from Jira ${ago(d.fetchedAt)}. `, load))
       : el("div", { class: "jload" },
-        el("p", { class: loading ? "jprogress" : "" }, loading ? [spinnerMark("sp-mark"), " ", "Asking Claude to read the ticket from Jira… ", jiraSince("issue:" + key), ". It usually takes about 20 s."] : "Not loaded yet."),
-        el("p", { class: "dim small" }, "Loading reads the whole ticket through Claude, which spends a few thousand tokens. Tatty keeps it afterwards."),
+        el("p", { class: loading || jiraBusy("details") ? "jprogress" : "" }, loading || jiraBusy("details") ? [spinnerMark("sp-mark"), " ", "Reading the ticket from Jira…"] : "Not read yet."),
         load),
     loaded ? (jiraStackOf(i.key) ? inStackNote(i, jiraStackOf(i.key)) : startSection(i)) : "");
   jiraTb.showPanel(panel);
@@ -367,10 +386,14 @@ async function moveTicket(key, to) {
   if (jiraOpen) showOpen();
 }
 
-// How a job went: the board and the ticket are read again (that costs nothing).
+// How a job went: the board and the ticket are read again (that costs nothing). The details land one after another
+// as they are read, so those redraw once a moment, not once each.
+let jiraSoon = null;
 document.addEventListener("tt-event", async e => {
   const ev = e.detail;
   if (ev.type !== "jira") return;
+  if (ev.job === "auth") return;
+  if (!ev.busy && ev.job === "details" && !ev.ok) jiraNote = { text: ev.error, bad: true };
   if (!ev.busy && ev.job.startsWith("move:")) {
     jiraNote = { text: ev.ok ? ev.message : ev.error, bad: !ev.ok };
     jiraMoving.delete(ev.job.slice(5));
@@ -380,6 +403,11 @@ document.addEventListener("tt-event", async e => {
     else jiraNote = { text: `Couldn't load ${ev.key}: ${ev.error}`, bad: true };
   }
   if (!jiraBox || !jiraBox.classList.contains("on") || !jiraTb) { jiraNow = null; return; }
+  if (!ev.busy && ev.job.startsWith("issue:") && ev.ok) {
+    clearTimeout(jiraSoon);
+    jiraSoon = setTimeout(() => { if (jiraTb && jiraBox && jiraBox.classList.contains("on")) jiraTb.refresh(); }, 300);
+    return;
+  }
   await jiraTb.refresh();
 });
 window.addEventListener("hashchange", closeTicket);

@@ -622,25 +622,55 @@ function settingsModelSelect(key, saved, first = "Tatty's default") {
   return select;
 }
 
-// The Jira board's reading (jira.js): which tickets, through which MCP server
-// and model. Each is saved when the box is left; the next Refresh uses it.
+// The Jira board's reading (jira.js): which tickets, and the sign-in it reads them with (your site, your email and
+// an Atlassian API token). The token is sent once, kept by Tatty and never shown again.
 function jiraSettings(s) {
-  const field = (key, label, hint, wide) => {
-    const input = el("input", { id: "set-" + key, value: s[key], class: wide ? "wide" : "", "aria-label": label });
-    input.addEventListener("change", async () => {
-      try { settingsNow = await api("/api/settings", { [key]: input.value.trim() }); } catch (e) { alert(String(e)); }
-    });
-    return el("label", { class: "field-row" }, el("strong", {}, label), input, el("span", { class: "dim small" }, hint));
+  const jql = el("input", { id: "set-jiraJql", value: s.jiraJql, class: "wide", "aria-label": "Tickets (JQL)" });
+  jql.addEventListener("change", async () => {
+    try { settingsNow = await api("/api/settings", { jiraJql: jql.value.trim() }); } catch (e) { alert(String(e)); }
+  });
+  const site = el("input", { id: "set-jiraAuthSite", "aria-label": "Jira site", placeholder: "example.atlassian.net", autocomplete: "off" });
+  const email = el("input", { id: "set-jiraAuthEmail", type: "email", "aria-label": "Atlassian email", autocomplete: "off" });
+  const token = el("input", { id: "set-jiraAuthToken", type: "password", "aria-label": "Atlassian API token", autocomplete: "off" });
+  const said = el("p", { class: "small", id: "jira-auth-said" });
+  const state = el("p", { class: "dim small", id: "jira-auth-state" });
+  const connect = el("button", { type: "button", id: "jira-connect", class: "primary" }, "Connect");
+  const disconnect = el("button", { type: "button", id: "jira-disconnect" }, "Disconnect");
+  const link = el("a", { id: "jira-token-page", href: "https://id.atlassian.com/manage-profile/security/api-tokens", target: "_blank", rel: "noopener" }, "Create an API token");
+  const draw = a => {
+    site.value = a.site || a.boardSite || site.value;
+    email.value = a.email || email.value;
+    token.value = "";
+    token.placeholder = a.configured ? "Saved: paste a new one to replace it" : "Paste your API token";
+    state.textContent = a.configured ? `Connected to ${a.site} as ${a.email}.` : "Not connected: Jira's board and tickets can't be read until it is.";
+    disconnect.hidden = !a.configured;
+    if (a.tokenPage) link.href = a.tokenPage;
   };
-  const model = settingsModelSelect("jiraModel", s.jiraModel);
-  return el("section", {},
+  api("/api/jira/auth").then(draw).catch(() => {});
+  connect.addEventListener("click", async () => {
+    said.className = "small dim";
+    said.textContent = "Signing in to Jira…";
+    try {
+      const a = await api("/api/jira/auth", { site: site.value, email: email.value, token: token.value });
+      draw(a);
+      said.className = "small ok";
+      said.textContent = `Connected${a.who ? " as " + a.who : ""}.`;
+    } catch (e) { said.className = "small st missing"; said.textContent = String(e.message || e); }
+  });
+  disconnect.addEventListener("click", async () => {
+    try { draw(await api("/api/jira/auth", { clear: true })); said.className = "small dim"; said.textContent = "Disconnected: Tatty has forgotten the token."; }
+    catch (e) { said.className = "small st missing"; said.textContent = String(e.message || e); }
+  });
+  return el("section", { id: "jira-settings" },
     el("h3", {}, "Jira"),
-    el("p", { class: "dim small" }, "The production mode's board reads your tickets through Claude, using the Atlassian MCP server you signed in to with /mcp."),
-    field("jiraJql", "Tickets (JQL)", "Which tickets the board shows.", true),
-    field("jiraServer", "MCP server", "Its name in claude mcp list."),
-    field("jiraSite", "Site", "Only when your sign-in reaches several, e.g. example.atlassian.net. Blank: the first."),
-    el("label", { class: "field-row" }, el("strong", {}, "Model"), model,
-      el("span", { class: "dim small" }, "The model that reads Jira; a small one keeps it cheap.")));
+    el("p", { class: "dim small" }, "The production mode's board reads your tickets from Jira directly with your own Atlassian API token: no model and no tokens spent. ", link, ", then paste it here. It is kept on this machine (protected for your Windows account) and never shown again."),
+    state,
+    el("label", { class: "field-row" }, el("strong", {}, "Site"), site, el("span", { class: "dim small" }, "Your Jira's address, e.g. example.atlassian.net.")),
+    el("label", { class: "field-row" }, el("strong", {}, "Email"), email, el("span", { class: "dim small" }, "The address you sign in to Atlassian with.")),
+    el("label", { class: "field-row" }, el("strong", {}, "API token"), token, el("span", { class: "dim small" }, "Checked with Jira when you press Connect.")),
+    el("div", { class: "start-actions" }, connect, " ", disconnect),
+    said,
+    el("label", { class: "field-row" }, el("strong", {}, "Tickets (JQL)"), jql, el("span", { class: "dim small" }, "Which tickets the board shows.")));
 }
 
 function helperModelSettings(s) {

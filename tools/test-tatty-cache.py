@@ -545,7 +545,7 @@ def concurrent_settings_checks(rig):
     app = str(ROOT / "plugins" / "tatty" / "app")
     kids = [real_popen([sys.executable, "-c", CHILD_SAVE, app, key, "25", provider], env=os.environ.copy(),
                        stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True)
-            for key, provider in (("jiraSite", "codex"), ("jiraWorkdir", "copilot"))]
+            for key, provider in (("unityEditorsRoot", "codex"), ("jiraWorkdir", "copilot"))]
     errors = []
 
     def writer(key, provider):
@@ -557,7 +557,7 @@ def concurrent_settings_checks(rig):
             errors.append(repr(e))
 
     threads = [threading.Thread(target=writer, args=a) for a in
-               (("jiraJql", "claude"), ("jiraServer", "claude"), ("jiraProject", "claude"), ("branchPrefix", "claude"))]
+               (("jiraJql", "claude"), ("jiraProject", "claude"), ("branchPrefix", "claude"))]
     for t in threads:
         t.start()
     for t in threads:
@@ -566,8 +566,8 @@ def concurrent_settings_checks(rig):
     check("settings: concurrent saves from threads and two other processes all finish",
           not errors and all(k.returncode == 0 for k in kids), f"{errors} {[o[1][-300:] for o in outs]}")
     got = s.load_settings()
-    want = {"jiraJql": "jiraJql-24", "jiraServer": "jiraServer-24", "jiraProject": "jiraProject-24",
-            "branchPrefix": "w24/", "jiraSite": "jiraSite-24", "jiraWorkdir": "jiraWorkdir-24"}
+    want = {"jiraJql": "jiraJql-24", "jiraProject": "jiraProject-24",
+            "branchPrefix": "w24/", "unityEditorsRoot": "unityEditorsRoot-24", "jiraWorkdir": "jiraWorkdir-24"}
     check("settings: every writer's last value survives the others", all(got[k] == v for k, v in want.items()),
           {k: got[k] for k in want})
     check("settings: so do the providers each one switched off",

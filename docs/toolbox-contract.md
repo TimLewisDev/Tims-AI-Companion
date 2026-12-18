@@ -521,31 +521,32 @@ The production mode's **Jira** page shows the person's tickets in the open
 sprints as a board, and starts a workflow from one. This is Tatty's own: the
 toolbox has no part in it. What it does, and the limits it keeps:
 
-- **Through Claude Code, never directly.** Tatty can't call an MCP server, so it
-  runs `claude -p` headless (`jira_claude` in `server.py`) over the Atlassian MCP
-  server the person signed in to with `/mcp` (`jiraServer` in Settings,
-  `atlassian` by default). The sign-in stays Claude Code's; Tatty never sees,
-  stores or refreshes a token.
-- **Only the tools the job needs.** Each run allows named tools of that one
-  server and no built-in tools (`--tools ""`): the board
-  `getAccessibleAtlassianResources` and `searchJiraIssuesUsingJql`, a ticket
-  `getJiraIssue` and `getTransitionsForJiraIssue`, the move
-  `transitionJiraIssue` alone. The run loads only that server
-  (`--strict-mcp-config`, its entry copied from Claude Code's
-  `~/.claude.json`), with a short system prompt and no slash commands, on a
-  small model (`jiraModel`, `claude:haiku`). That keeps each turn's context to about
-  16k tokens, most of them cached: a board refresh comes to about 60k over its
-  turns, about $0.04. Without that entry the run loads the person's servers as
-  any session would.
-- **Only on a click.** Each run spends tokens, so nothing is fetched on a timer:
-  **Refresh** reads the board (the JQL in Settings, `jiraJql`), **Load ticket**
-  reads one ticket and its transitions, and the page otherwise shows what was
-  kept. The answer is checked against a schema and cleaned again by the server
-  (a ticket without a proper key is dropped; a picture becomes a note, since
+- **Directly, with the person's own API token.** Tatty calls Jira Cloud's REST API
+  (`jirarest.py`) with an Atlassian API token the person made for the purpose, signed
+  in as Basic email:token. It runs no Claude and spends no tokens, so a board is read
+  in about a second. The site, the email and the token are typed once under Jira in
+  Settings and **checked against Jira (`/myself`) before they are kept**: a token Jira
+  refuses is not saved. They are kept in `<home>/jira/auth.json` (never in `settings.json`):
+  the token protected for the Windows user (DPAPI), elsewhere in a file only the user
+  can read. The page is told whether Jira is connected, the site and the email, **never
+  the token**; it is never put in a message, an event, a log or a URL, and a redirect is
+  refused, so the sign-in cannot follow one to another address. **Disconnect** deletes
+  the file. (This replaces the earlier route through the Atlassian MCP server and a
+  headless Claude run, under which Tatty never held a token.) A scoped token, which
+  Atlassian serves from another address, isn't supported: make an ordinary one.
+- **Read as the page opens, and in the background.** Nothing costs anything now, so
+  the Jira page reads the board when it opens (when it is older than two minutes) and
+  every five minutes while it is on screen; **Refresh** reads it at once. The board is
+  one search with the JQL in Settings (`jiraJql`), paged, in Jira's order; right after,
+  the server reads **every ticket that is new, or whose `updated` time has changed
+  since it was kept** (four at a time, a `jira` event as each lands), so the cards and
+  the panels fill in with no click. The answer is checked and cleaned again by the
+  server (a ticket without a proper key is dropped; a description, which Jira gives
+  as Atlassian Document Format, becomes Markdown, and a picture becomes a note, since
   its link opens only in a signed-in browser).
 - **Changes in Jira.** Transitions, never other fields, each by the
   transition whose target (or name) is the status, found in the ticket's
-  transitions (looked up again in Jira if the kept list lacks it), never a fixed
+  transitions (asked of Jira at the moment of the move, so it is never an old list), never a fixed
   id: **In Progress** on **Start workflow**, as soon as its feature is made (no
   session is started; a ticket already under way is left alone, and the person can
   move it by hand with the ticket panel's **Move to** row); **In Review** once the feature's
@@ -584,12 +585,12 @@ the toolbox's `qa` plugin. Tatty only runs its scripts and reads their output:
 What Tatty keeps: `<root>/qa/Bugs/` and `<root>/qa/Plans/<feature>/`. The files
 are the toolbox's; Tatty keeps nothing about them of its own.
 
-**Jira.** A saved bug can be created in Jira (**Create in Jira**): a headless
-run, like the Jira board's, with `createJiraIssue` (and the two read tools to
-find the site and the project's issue types) allowed and nothing else, the
-project key typed by the person. This is the one write beyond a transition; it
-creates one issue from one saved bug and then sets the bug's `Jira` line to
-the new key (`bug.sh set`). It never edits or deletes an issue.
+**Jira.** A saved bug can be created in Jira (**Create in Jira**): one call to
+Jira's REST API with the Jira board's sign-in (Settings), the project key typed by
+the person and the bug as the description (Markdown turned into Atlassian Document
+Format). If Jira doesn't have the issue type, the project's nearest is used. This is
+the one write beyond a transition; it creates one issue from one saved bug and then
+sets the bug's `Jira` line to the new key (`bug.sh set`). It never edits or deletes an issue.
 
 ## Tasks
 
@@ -725,7 +726,7 @@ Start, a headless run) is blocked.
 
 **Tatty's own choices.** The toolbox keeps only the `session` role and the step
 models. Tatty keeps the rest in its settings, in the same `provider:model-id`
-form, each checked against this catalog: `chatModel`, `jiraModel`, `storiesModel`,
+form, each checked against this catalog: `chatModel`, `storiesModel`,
 `tasksModel`, `qaModel`, `qaPlanModel` and `docReviewModel`.
 
 Not part of this contract: running a Codex or Copilot session. Their models are
@@ -807,7 +808,7 @@ are therefore Tatty's own, outside the workflow's records:
   - `sessions-cache.json`: the sessions going (and their feed) when an update
     left the server to restart, written for the restart and used once by the new
     server, which deletes it (and ignores one older than ten minutes);
-  - `jira/`: the Jira board as last fetched (`board.json`), the tickets loaded
+  - `jira/`: the Jira sign-in (`auth.json`: the token is protected, never shown), the Jira board as last fetched (`board.json`), the tickets read
     (`issues/<KEY>.json`), which feature was started from which ticket
     (`started.tsv`) and the status each ticket was in when its feature was made
     (`begun.json`), and the person's column order, hidden columns and card places

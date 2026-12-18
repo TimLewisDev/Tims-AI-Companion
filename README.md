@@ -212,8 +212,9 @@ back. `tatty.sh hub list`, `hub add` and `hub open` do the same from a shell, an
 | review a feature's branch, even in another repo | its page, once the build is complete → **Review the branch** → **Start…** → **Change…** to pick the repo → **Start session** |
 | decide what to do about the review's findings | its page → **Decide on the suggestions…** (or **Review suggestions** in the left rail): one question at a time; the last answer starts the changes |
 | put a feature away, or delete it | its page → **Archive** (**▾** → **Delete…** to remove it for good); **Features** → **Archived** to restore |
-| see your Jira sprint | the production mode → **Jira** → **Refresh** |
-| start a workflow from a Jira ticket | **Jira** → the ticket → **Load ticket** → **Start workflow** |
+| connect Jira (once) | **Settings** → **Jira**: your site, email and an Atlassian API token |
+| see your Jira sprint | the production mode → **Jira** (it reads itself; **Refresh** reads it again) |
+| start a workflow from a Jira ticket | **Jira** → the ticket → **Start workflow** |
 | turn a design document into user stories | design mode → **User Stories** → **New from a design document…** |
 | add a story on the board | the **＋** tool (S), then click where it goes |
 | write a design document and have it checked for gaps | design mode → **Documents** → **New document…**, then **Review this document** |

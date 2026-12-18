@@ -35,7 +35,7 @@ milestones	-	34
 coins	-	15
 settings	milestones	15
 launching	settings	11
-jira	-	114
+jira	project,mergestep	114
 tasks	-	80
 taskwrite	tasks	19
 taskmerge	tasks	16
