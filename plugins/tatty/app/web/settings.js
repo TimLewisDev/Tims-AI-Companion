@@ -159,6 +159,7 @@ function drawSettings() {
       el("div", { class: "actions" }, look, u.status === "available" || (!s.autoUpdate && u.status !== "checkout") ? install : null),
       patchNotes()),
     themeSettings(s),
+    perchSettings(s),
     llmSettings(),
     sessionSettings(),
     stepSettings(),
@@ -316,6 +317,29 @@ function themeSettings(s) {
   };
   document.addEventListener("tt-theme", follow);
   return section;
+}
+
+// The taskbar perch (the tray app's PerchWindow): how big its Tattys are drawn. One setting for every project's
+// perch: each tray app reads perchScale from Tatty's settings.json and follows it within a couple of seconds, so it is
+// saved while the slider moves (a moment after it stops), not only when it is let go.
+function perchSettings(s) {
+  const value = el("output", { id: "set-perchScale-value", for: "set-perchScale" }, s.perchScale + "%");
+  const slider = el("input", { id: "set-perchScale", type: "range", min: "75", max: "250", step: "5", value: String(s.perchScale),
+    "aria-label": "Size of the taskbar perch, in percent" });
+  let soon = null, sent = s.perchScale;
+  const save = async () => {
+    const want = Math.max(75, Math.min(250, Math.round(Number(slider.value) || 100)));
+    if (want === sent) return;
+    sent = want;
+    try { settingsNow = await api("/api/settings", { perchScale: want }); } catch (e) { alert(String(e)); }
+  };
+  slider.addEventListener("input", () => { value.textContent = slider.value + "%"; clearTimeout(soon); soon = setTimeout(save, 250); });
+  slider.addEventListener("change", () => { clearTimeout(soon); save(); });
+  const reset = el("button", { type: "button", id: "set-perchScale-reset", onclick: () => { slider.value = "100"; value.textContent = "100%"; save(); } }, "Normal size");
+  return el("section", { id: "perch-settings" },
+    el("h3", {}, "Taskbar perch"),
+    el("p", { class: "dim small" }, "The little Tattys standing on the taskbar, one for each feature running. This size is for every project's perch. Whether they are Full, Small or Hidden is in Tatty's own menu (right-click him or the tray icon: Taskbar perch)."),
+    el("div", { class: "field-row" }, el("strong", {}, "Size"), el("span", { class: "perch-scale" }, slider, value, reset)));
 }
 
 // Chats (chat.js): who writes the summary of what a side chat is about, and the

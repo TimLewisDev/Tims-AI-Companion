@@ -742,6 +742,11 @@ body.asking::after {
 .jname input { width: 100%; }
 .settings-page .field-row { display: grid; grid-template-columns: 120px 1fr; gap: 2px 10px; align-items: center; margin: 8px 0; }
 .settings-page .field-row > .dim { grid-column: 2; }
+/* the Taskbar perch's size: the slider, what it says and Normal size on one line (settings.js perchSettings) */
+.settings-page .perch-scale { display: flex; align-items: center; gap: 12px; }
+.settings-page .perch-scale input[type=range] { flex: 0 1 380px; min-width: 160px; }
+.settings-page .perch-scale output { min-width: 3.5em; font-variant-numeric: tabular-nums; font-weight: 600; }
+.settings-page .perch-scale button { width: auto; }
 
 /* The way to a session's tab, and the toast's Go: solid accent so it stands out in any
    theme. While a question waits it also calls -- a ring that breathes out and a light

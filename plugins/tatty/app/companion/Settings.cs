@@ -54,7 +54,7 @@ namespace TtCompanion
         // "off" for the one Tatty as before.
         public string Perch { get; set; } = "full";
 
-        private static string Where => Path.Combine(
+        internal static string Where => Path.Combine(
             Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "Tatty", "avatar.json");
 
         public static Settings Load()

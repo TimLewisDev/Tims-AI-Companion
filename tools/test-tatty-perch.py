@@ -16,6 +16,8 @@ runs them all:
            kept between asks, picked again when no longer owned or asked for anew
   server   /api/perch's view, pins (an iteration pins its feature; refused for no feature), the "pins" event,
            "pinned" on the Features list, the shop's stars (kept, validated, unstarred, refused for no such thing)
+  shared   the perch's size for every project (perchScale, kept to 75-250%), and an older tray app polling
+           being noticed (companion_behind) and replaced once in a while
 """
 
 import json
@@ -247,7 +249,37 @@ def server():
     check("a wallet's stars are tidied as they are read", S.wallet_load()["stars"] == ["crown"], S.wallet_load()["stars"])
 
 
-GROUPS = {"members": members, "looks": looks, "server": server}
+# ---------------------------------------------------------------- settings and tray apps
+
+def shared():
+    check("the perch's size starts at 100%", S.load_settings()["perchScale"] == 100)
+    check("it is saved", S._save_settings({"perchScale": 150})["perchScale"] == 150 and S.load_settings()["perchScale"] == 150)
+    check("kept to 250% at most", S._save_settings({"perchScale": 900})["perchScale"] == 250)
+    check("and 75% at least", S._save_settings({"perchScale": 10})["perchScale"] == 75)
+    check("a size that isn't a number changes nothing", S._save_settings({"perchScale": "big"})["perchScale"] == 75)
+    check("nor does true", S._save_settings({"perchScale": True})["perchScale"] == 75)
+    S._save_settings({"perchScale": 100})
+    behind = S.companion_behind
+    check("a tray app of this version isn't behind", not behind("", "0.99.0", "0.99.0"))
+    check("an older one is", behind("", "0.98.0", "0.99.0") and behind("", "0.9.0", "0.10.0"))
+    check("a newer one isn't", not behind("", "1.0.0", "0.99.0"))
+    check("a dev build never is", not behind("", "dev", "0.99.0"))
+    check("one that says nothing and sends no User-Agent is (from before it said)", behind("", None, "0.99.0"))
+    check("a browser or the page saying nothing isn't", not behind("Mozilla/5.0 (Windows NT 10.0)", None, "0.99.0"))
+    check("nor a test's client", not behind("curl/8.4.0", None, "0.99.0") and not behind("Python-urllib/3.14", None, "0.99.0"))
+    ran = []
+    real, S.replace_old_companion = S.replace_old_companion, lambda wait=3.0: ran.append(wait)
+    try:
+        S._behind_at[0] = 0.0
+        S.replace_behind_soon()
+        S.replace_behind_soon()
+        time.sleep(0.3)
+        check("an old tray app polling has it replaced, at once and only once in a while", ran == [0], ran)
+    finally:
+        S.replace_old_companion = real
+
+
+GROUPS = {"members": members, "looks": looks, "server": server, "shared": shared}
 
 
 def main(argv):

@@ -458,7 +458,13 @@ SETTINGS_DEFAULTS = {"autoUpdate": True,
                      "theme": "",
                      # the "theme" the person had before a worn look moved it to the look's own mode
                      # (web/theme.js): "none" while no look has, else "", "light" or "dark"
-                     "themeBase": "none"}
+                     "themeBase": "none",
+                     # how big the taskbar perch's Tattys are, in percent of their own size: every project's tray app reads
+                     # it from this file (PerchWindow's zoom), so it is the same on every perch
+                     "perchScale": 100}
+
+
+PERCH_SCALE = (75, 250)  # the Settings page's slider for perchScale, in percent
 
 
 def load_settings():
@@ -544,6 +550,8 @@ def _save_settings(changes, internal=False):
     changes = dict(changes)
     if not internal:
         changes.pop("modelsMigrated", None)
+    if isinstance(changes.get("perchScale"), bool):  # (true is an int to Python, not a size)
+        changes.pop("perchScale")
     enabled = changes.pop("providerEnabled", None)
     if enabled is not None:
         if (not isinstance(enabled, dict) or len(enabled) != 1 or next(iter(enabled)) not in PROVIDERS
@@ -560,6 +568,7 @@ def _save_settings(changes, internal=False):
     if now["chatSummary"] not in ("tatty", "model"):
         now["chatSummary"] = "tatty"
     now["mrsPoll"] = max(0, min(1440, now["mrsPoll"])) if not isinstance(now["mrsPoll"], bool) else 5
+    now["perchScale"] = max(PERCH_SCALE[0], min(PERCH_SCALE[1], now["perchScale"]))
     if now["theme"] not in ("", "light", "dark"):
         now["theme"] = ""
     if now["themeBase"] not in ("none", "", "light", "dark"):
@@ -17581,6 +17590,8 @@ class Handler(BaseHTTPRequestHandler):
             return self.send(200, perch_view(st))
         if path == "/api/events":
             since = int(q.get("since", ["0"])[0] or 0)
+            if companion_behind(self.headers.get("User-Agent", ""), self.headers.get("X-TT-Companion"), plugin_version()):
+                replace_behind_soon()
             with st.cond:
                 return self.send(200, st.events[since:])
         if path.startswith("/api/answer/"):
@@ -18936,6 +18947,33 @@ def replace_old_companion(wait=3.0):
     show_ui({"url": info.get("url", "")}, project)
     print(f"the tray app was replaced by {plugin_version()}'s", file=sys.stderr)
     return True
+
+
+def companion_behind(agent, said, version):
+    """Whether an /api/events poll comes from a tray app older than this server. A tray app says its version
+    (X-TT-Companion, the name of the folder it was built in); one from before that says nothing, and sends no
+    User-Agent either, which a browser, the page and the tests' clients all do. A dev build ("dev") is never behind."""
+    if said is None:
+        return not agent
+    theirs = version_key(said.strip())
+    return bool(theirs) and theirs < version_key(version)
+
+
+_behind_lock = threading.Lock()
+_behind_at = [0.0]
+BEHIND_EVERY = 600  # seconds between tries, so an old tray app that won't go isn't asked every poll
+
+
+def replace_behind_soon():
+    """An older tray app is polling: replace it as the server does when it starts (which checks, from the
+    processes running, that it really is an older one of this project's). Once in a while, in the background.
+    The Hub opens a project's tray app from its own folder, so a Hub left on an older Tatty starts old ones."""
+    now = time.time()
+    with _behind_lock:
+        if now - _behind_at[0] < BEHIND_EVERY:
+            return
+        _behind_at[0] = now
+    threading.Thread(target=replace_old_companion, kwargs={"wait": 0}, daemon=True).start()
 
 
 def show_ui(info, project=None):

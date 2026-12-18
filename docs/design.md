@@ -383,10 +383,21 @@ anyone is on it. The mock-ups it was chosen from are in `docs/avatar-dock/` (P1,
 - **Its size** is in Tatty's menu (**Taskbar perch**, saved as `Perch` in `avatar.json`): **Full size**
   (the default: each with his feature's ID above him), **Small**, **Hidden until pointed at** (ducked
   behind the ledge with only the tops of their heads showing, rising while the pointer is over them), or
-  **Off** for the one Tatty as before. Rising and ducking move only while `Motion.On`. The Hub's tray app,
+  **Off** for the one Tatty as before. Rising and ducking move only while `Motion.On`. How big the perch is drawn
+  is the Settings page's **Taskbar perch** slider (75% to 250%, `perchScale` in Tatty's `settings.json`), one setting
+  for every project: each tray app looks at that file every couple of seconds and scales its perch (`Zoom`). Tatty's
+  menu choices (`avatar.json`, the perch's size among them) are shared the same way: one project's tray app saving
+  them is followed by every other (`FollowShared`), so a choice made in one project's menu reaches every perch, and
+  no tray app writes back an old copy over it. The Hub's tray app,
   which has no Tatty, has no perch.
+- **An old tray app is replaced.** A project's tray app is started by whichever server opens it: its own, or the
+  Hub's, which starts it from the Hub's own build. A Hub left running on an older Tatty therefore starts old tray
+  apps, with no perch. So the tray app says which version it was built for on every poll (`X-TT-Companion`, the
+  name of its build folder), and a server that hears an older one (or one that says nothing and sends no
+  User-Agent: from before it said) replaces it as it does when it starts (`companion_behind`, `replace_behind_soon`,
+  `replace_old_companion`), at most every ten minutes.
 - **Tests:** the `perch` section of `test-tatty.sh` (`tools/test-tatty-perch.py`: who is on the perch, the looks
-  and stars, pins and `/api/perch`). The tray app's side is checked by building it; `PerchWindow` can be drawn
+  and stars, pins and `/api/perch`, the shared size and an old tray app being noticed). The tray app's side is checked by building it; `PerchWindow` can be drawn
   offscreen (`RenderTargetBitmap` of its content) to look at Full, Small and Hidden without a desktop.
 
 ## Coins and the shop

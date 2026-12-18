@@ -1,8 +1,15 @@
 [
  {
+  "version": "0.99.0",
+  "date": "2026-12-18",
+  "commit": "6469618",
+  "summary": "every project's taskbar perch shows, and one Size slider in Settings scales them all: an older tray app is noticed and replaced, and Tatty's menu choices reach every project",
+  "notes": []
+ },
+ {
   "version": "0.98.1",
   "date": "2026-12-18",
-  "commit": "c8bb1b2",
+  "commit": "d82a201",
   "summary": "the coder's settings are on the Build section's panel: Human verification and Critics are two dropdowns above the work-unit panel on a feature's page, saved as you change them and applying from the next Build session, in place of the Coder menu in the page header",
   "notes": []
  },

@@ -117,6 +117,23 @@ namespace TtCompanion
             set { if (size == value) return; size = value; risen = false; Layout(); }
         }
 
+        // How big the whole perch is drawn, from the Settings page's Taskbar perch slider (perchScale in Tatty's
+        // settings.json, the same for every project): 1 is its own size, up to 2.5.
+        public double Zoom
+        {
+            get => zoom;
+            set
+            {
+                value = Math.Clamp(value, 0.5, 3);
+                if (Math.Abs(zoom - value) < 0.001) return;
+                zoom = value;
+                stage.LayoutTransform = new ScaleTransform(zoom, zoom);
+                Layout();
+            }
+        }
+
+        private double zoom = 1;
+
         public void SetNumber(int n)
         {
             number = n;
@@ -204,8 +221,8 @@ namespace TtCompanion
             if (s == null || !IsVisible) return null;
             var r = Native.Rect(this);
             double k = Native.Scale(this);
-            int x = r.Left + (int)(Canvas.GetLeft(s.Wrap) * k);
-            return new System.Drawing.Rectangle(x, r.Top, (int)(SlotWidth * k), r.Height);
+            int x = r.Left + (int)(Canvas.GetLeft(s.Wrap) * k * zoom);
+            return new System.Drawing.Rectangle(x, r.Top, (int)(SlotWidth * k * zoom), r.Height);
         }
 
         private void Tell(Slot s)
@@ -251,8 +268,8 @@ namespace TtCompanion
         private void Layout()
         {
             double sc = Scale, w = Pad + Pill + Gap + slots.Count * (SlotWidth + Gap) + Pad, h = StageHeight;
-            Width = w;
-            Height = h;
+            Width = w * zoom;
+            Height = h * zoom;
             stage.Width = w;
             stage.Height = h;
             Canvas.SetLeft(ledge, Pad);

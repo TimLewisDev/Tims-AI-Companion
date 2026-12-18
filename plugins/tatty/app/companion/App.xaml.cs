@@ -252,12 +252,25 @@ namespace TtCompanion
             http?.Dispose();
             http = new HttpClient { BaseAddress = new Uri($"http://127.0.0.1:{info.Port}"), Timeout = TimeSpan.FromSeconds(10) };
             http.DefaultRequestHeaders.Add("X-TT-Token", info.Token);
+            // which Tatty this tray app was built for: a server newer than that replaces it (server.py's companion_behind)
+            http.DefaultRequestHeaders.Add("X-TT-Companion", BuiltFor);
             since = -1;
             failures = 0;
             openAsks.Clear();
             askFrom.Clear();
             askOrder.Clear();
             perchStale = true;
+        }
+
+        // The version this exe was built for: the name of the folder its bin folder is in
+        // (%LOCALAPPDATA%\Tatty\companion\<version>\bin), "dev" for a dev build.
+        private static string BuiltFor
+        {
+            get
+            {
+                try { return Path.GetFileName(Path.GetDirectoryName(AppContext.BaseDirectory.TrimEnd('\\', '/'))) ?? ""; }
+                catch (Exception) { return ""; }
+            }
         }
 
         private static string PageUrl((int Port, string Token) info) =>
@@ -363,6 +376,7 @@ namespace TtCompanion
             {
                 var text = await http.GetStringAsync($"/api/events?since={Math.Max(since, 0)}");
                 failures = 0;
+                if (refreshTick % 2 == 0) FollowShared();
                 if (project.Length > 0 && ++refreshTick % 3 == 0)
                 {
                     // renamed, or renumbered by a project forgotten before it
@@ -883,6 +897,57 @@ namespace TtCompanion
         }
 
         // ------------------------------------------------------------ the taskbar perch
+
+        // What every project's tray app shares, followed as it changes: his menu's choices (avatar.json, which any of
+        // them may save: the perch's size among them) and the Settings page's Taskbar perch slider (perchScale in Tatty's
+        // settings.json). So a choice made in one project's menu, or on the Settings page, reaches every perch.
+        private DateTime choicesAt, settingsAt;
+
+        private void FollowShared()
+        {
+            try
+            {
+                var file = Settings.Where;
+                var at = File.Exists(file) ? File.GetLastWriteTimeUtc(file) : DateTime.MinValue;
+                if (at != choicesAt)
+                {
+                    bool first = choicesAt == default;
+                    choicesAt = at;
+                    if (!first) TakeChoices(Settings.Load());
+                }
+                var shared = Path.Combine(home, "settings.json");
+                at = File.Exists(shared) ? File.GetLastWriteTimeUtc(shared) : DateTime.MinValue;
+                if (at != settingsAt)
+                {
+                    settingsAt = at;
+                    int pct = 100;
+                    if (at != DateTime.MinValue)
+                    {
+                        using var doc = JsonDocument.Parse(File.ReadAllText(shared));
+                        if (doc.RootElement.TryGetProperty("perchScale", out var v) && v.ValueKind == JsonValueKind.Number) pct = v.GetInt32();
+                    }
+                    if (perch != null) perch.Zoom = Math.Clamp(pct, 75, 250) / 100.0;
+                }
+            }
+            catch (Exception) { } // half-written, or being written: the next look gets it
+        }
+
+        // Another project's tray app saved his menu's choices: this one follows them.
+        private void TakeChoices(Settings now)
+        {
+            settings.Sound = sounds.Enabled = now.Sound;
+            settings.Effects = effects.Enabled = now.Effects;
+            settings.Lively = now.Lively;
+            Motion.Chosen = now.Lively;
+            settings.StayVisible = now.StayVisible;
+            if (settings.Perch == now.Perch) return;
+            settings.Perch = now.Perch;
+            if (perch == null) return;
+            if (now.Perch != "off") perch.Size = PerchSizeOf(now.Perch);
+            ShowPerch();
+            if (now.Perch == "off" && (bubble.IsShown || settings.StayVisible) && !tatty.IsVisible) { tatty.Show(); PlaceTatty(); }
+            if (now.Perch != "off") _ = RefreshPerch();
+        }
 
         private static PerchSize PerchSizeOf(string id) => id switch { "small" => PerchSize.Small, "hidden" => PerchSize.Hidden, _ => PerchSize.Full };
 
