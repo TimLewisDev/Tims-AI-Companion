@@ -305,6 +305,7 @@ hasnt "no session yet" "$T/out" "claude mod"
 P=$(json x 'd["port"]'); K=$(json x 'd["token"]'); U="http://127.0.0.1:$P"
 get() { curl -s -H "X-TT-Token: $K" "$U$1"; }
 post() { curl -s -H "X-TT-Token: $K" -H 'Content-Type: application/json' -d "$2" "$U$1"; }
+post_code() { curl -s -o /dev/null -w '%{http_code}' -H "X-TT-Token: $K" -H 'Content-Type: application/json' -d "$2" "$U$1"; }
 code() { curl -s -o /dev/null -w '%{http_code}' "$@"; }
 
 get /api/events >"$T/ev"
@@ -1422,6 +1423,30 @@ has "a second feature gets a slot of its own" "$T/j" 'wtrepo.pool/slot-2"'
 post /api/start "{\"name\":\"Wt One\",\"section\":\"explore\",\"project\":\"$WRW\"}" >"$T/j"
 has "a later Start finds the worktree again" "$T/j" '"branchNote": "On feature/Wt-One in '
 endsession "$T/j"
+# the Worktree drawer: where the feature is, moving it to another free slot, switching its branch
+get "/api/worktree?name=Wt%20One" >"$T/j"
+[ "$(pick "$T/j" "d['slot'] + ' ' + str(d['pool']) + ' ' + d['branch']")" = "slot-1 True feature/Wt-One" ] && ok "the drawer says which slot and branch" || bad "the drawer says which slot and branch" "$(head -c 300 "$T/j")"
+[ "$(curl -s -o "$T/j" -w '%{http_code}' -H "X-TT-Token: $K" "$U/api/worktree?name=Nope")" = 404 ] && ok "the drawer: no such feature" || bad "the drawer: no such feature"
+[ "$(post_code /api/worktree '{"name":"Wt One","action":"fly"}')" = 400 ] && ok "an unknown drawer action is refused" || bad "an unknown drawer action is refused"
+[ "$(post_code /api/worktree '{"name":"Wt One","action":"move","slot":"slot-2"}')" = 409 ] && ok "a slot in use can't be moved into" || bad "a slot in use can't be moved into"
+[ "$(post_code /api/worktree '{"name":"Wt One","action":"move","slot":"slot-9"}')" = 400 ] && ok "a slot that isn't there is refused" || bad "a slot that isn't there is refused"
+printf 'wip' >"$WR.pool/slot-1/keep.txt"
+[ "$(post_code /api/worktree '{"name":"Wt One","action":"move","slot":"slot-3"}')" = 409 ] && ok "uncommitted files in the old slot stop a move" || bad "uncommitted files in the old slot stop a move"
+rm -f "$WR.pool/slot-1/keep.txt"
+post /api/worktree '{"name":"Wt One","action":"move","slot":"slot-3"}' >"$T/j"
+has "a move says where the branch is now" "$T/j" "feature/Wt-One is now in slot-3"
+[ "$(git -C "$WR.pool/slot-3" branch --show-current)" = feature/Wt-One ] && ok "the new slot is on the branch" || bad "the new slot is on the branch"
+[ "$(git -C "$WR.pool/slot-1" branch --show-current)" != feature/Wt-One ] && ok "the old slot let it go" || bad "the old slot let it go"
+get "/api/worktree?name=Wt%20One" >"$T/j"
+[ "$(pick "$T/j" "d['slot']")" = slot-3 ] && ok "and the record follows it" || bad "and the record follows it"
+git -C "$WR" branch -q other-b scratch
+[ "$(post_code /api/worktree '{"name":"Wt One","action":"switch","branch":"main"}')" = 409 ] && ok "a shared branch is not put on a feature's worktree" || bad "a shared branch is not put on a feature's worktree"
+post /api/worktree '{"name":"Wt One","action":"switch","branch":"other-b"}' >"$T/j"
+has "switching the branch says so" "$T/j" "The worktree is on other-b"
+[ "$(git -C "$WR.pool/slot-3" branch --show-current)" = other-b ] && ok "the worktree is on the other branch" || bad "the worktree is on the other branch"
+post /api/worktree '{"name":"Wt One","action":"switch","branch":"feature/Wt-One"}' >/dev/null
+post /api/worktree '{"name":"Wt One","action":"move","slot":"slot-1"}' >/dev/null
+[ "$(git -C "$WR.pool/slot-1" branch --show-current)" = feature/Wt-One ] && ok "and it can go back" || bad "and it can go back"
 # a slot whose folder is gone is not made again by a Start: the Worktrees page's Validate mends it
 mv "$WR.pool/slot-1" "$T/slot-1-away"
 post /api/start "{\"name\":\"Wt One\",\"section\":\"explore\",\"project\":\"$WRW\"}" >"$T/j"

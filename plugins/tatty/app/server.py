@@ -98,7 +98,7 @@ STATIC = {"index.html": "text/html", "app.js": "text/javascript", "modes.js": "t
           "ids.js": "text/javascript", "split.js": "text/javascript", "split.css": "text/css",
           "chat.js": "text/javascript", "chat.css": "text/css", "archive.js": "text/javascript", "archive.css": "text/css",
           "intake.js": "text/javascript", "intake.css": "text/css", "overview.js": "text/javascript", "overview.css": "text/css", "iterations.js": "text/javascript", "iterations.css": "text/css", "glass.css": "text/css",
-          "review.js": "text/javascript", "commit.js": "text/javascript", "mr.js": "text/javascript", "mr.css": "text/css", "mrs.js": "text/javascript", "mrs.css": "text/css", "spinner.js": "text/javascript", "spinner.css": "text/css", "pool.js": "text/javascript", "pool.css": "text/css", "unitgate.js": "text/javascript", "coder.js": "text/javascript", "commit.css": "text/css",
+          "review.js": "text/javascript", "commit.js": "text/javascript", "mr.js": "text/javascript", "mr.css": "text/css", "mrs.js": "text/javascript", "mrs.css": "text/css", "spinner.js": "text/javascript", "spinner.css": "text/css", "pool.js": "text/javascript", "pool.css": "text/css", "unitgate.js": "text/javascript", "coder.js": "text/javascript", "worktree-pane.js": "text/javascript", "commit.css": "text/css",
           "review-page.js": "text/javascript", "review-page.css": "text/css", "decide-page.js": "text/javascript", "validate-page.js": "text/javascript",
           "diff.js": "text/javascript", "diff.css": "text/css", "stages.js": "text/javascript",
           "avatar.js": "text/javascript", "face.js": "text/javascript", "avatar.css": "text/css", "sfx.js": "text/javascript",
@@ -5304,6 +5304,118 @@ def set_branch(folder, project, branch, home_project=""):
             save_branch(feature, {"repo": repo, "branch": branch, "base": rec.get("base", "") if same and rec.get("base") != branch else "",
                                   "created": rec.get("created") or time.time(), "merge": {}, **({"pinned": True} if pinned else {})})
     return 200, merge_view(feature)
+
+
+# ---------------------------------------------------------------- a feature's worktree, from its drawer
+# The Worktree drawer on the feature's Overview: where the feature's work is (repo, branch, worktree), and two
+# changes to it: Move to another free slot of the repo's pool (the branch goes with it; the old slot is freed and
+# keeps nothing but the branch) and Switch the branch inside the feature's worktree. Both refuse while a session of
+# the feature runs or while a worktree they would leave has uncommitted files, and neither force anything.
+
+def feature_busy(state, folder):
+    return any(s["status"] in ("starting", "running") for s in sessions_of(state, folder))
+
+
+def worktree_view(state, folder):
+    """{has, repo, branch, worktree, slot, pooled, running, pool, slots, branches, note}: what the drawer shows."""
+    rec = branch_record(folder.name)
+    repo = str(rec.get("repo") or "")
+    out = {"has": bool(rec.get("branch") and repo), "repo": repo, "branch": rec.get("branch", ""), "worktree": "", "slot": "",
+           "pooled": bool(rec.get("pooled")), "shared": rec.get("shared", ""), "running": feature_busy(state, folder),
+           "pool": False, "slots": [], "branches": [], "note": ""}
+    if not out["has"]:
+        out["note"] = "No branch is recorded for this feature yet: it gets one when its first section starts."
+        return out
+    wt = work_repo(rec) if rec.get("worktree") and os.path.isdir(str(rec["worktree"])) else ""
+    out["worktree"] = wt
+    out["slot"] = pool_slot_name(wt) if wt and rec.get("pooled") else ""
+    out["branches"] = local_branches(repo)
+    choices = pool_choices(repo)
+    out["pool"] = bool(choices.get("has"))
+    out["slots"] = [{**s, "current": s["slot"] == out["slot"]} for s in choices.get("slots", [])]
+    return out
+
+
+def worktree_move(state, folder, slot):
+    """(http code, answer): the feature's branch moves to the pool slot `slot`; its old slot is freed."""
+    rec = branch_record(folder.name)
+    if rec.get("shared"):
+        return 409, {"error": f"This iteration works in {rec['shared']}'s checkout: move that feature instead."}
+    repo, branch = str(rec.get("repo") or ""), str(rec.get("branch") or "")
+    if not repo or not branch:
+        return 409, {"error": "No branch is recorded for this feature yet."}
+    if feature_busy(state, folder):
+        return 409, {"error": "A session of this feature is running: stop it first."}
+    pool = pool_of(repo)
+    if not pool:
+        return 409, {"error": NO_POOL_TEXT}
+    if slot not in pool.slot_names():
+        return 400, {"error": f"{slot or '(none)'} isn't a slot of this repo's pool."}
+    with BRANCH_LOCK:
+        rec = branch_record(folder.name)
+        old = str(rec.get("worktree") or "")
+        if old and os.path.isdir(old) and same_folder(old, pool.slot_path(slot).as_posix()):
+            return 409, {"error": f"It is in {slot} already."}
+        if slot in pool.state()["claims"] or slot in pool_busy_slots(repo):
+            return 409, {"error": f"{slot} is in use or being worked on: choose a free slot."}
+        new = pool.slot_path(slot)
+        if not pool.is_clean(new):
+            return 409, {"error": f"{slot} has uncommitted files: choose another, or repair it on the Worktrees page."}
+        if old and os.path.isdir(old) and not pool.is_clean(old):
+            return 409, {"error": f"{old} has uncommitted or untracked files: commit or stash them first, so nothing is left behind."}
+        held = worktree_holding(repo, branch)
+        old_slot = pool_slot_name(old) if old and rec.get("pooled") else ""
+        if held and not same_folder(held, old or "") and not same_folder(held, new.as_posix()):
+            return 409, {"error": f"{branch} is checked out in {held}: it can't be moved from there by Tatty."}
+        try:
+            if old_slot:
+                pool.release(old_slot)  # the branch is kept; the slot goes back to the base
+        except worktreepool.PoolError as e:
+            return 409, {"error": str(e)}
+        code, out = git(new.as_posix(), "switch", branch)
+        if code != 0:
+            if old_slot:  # put it back where it was
+                git(old, "switch", branch)
+                pool.change_claims(lambda c: c.__setitem__(old_slot, {"branch": branch, "owner": folder.name, "base": rec.get("base", ""), "at": time.time()}))
+            return 409, {"error": f"Couldn't switch {slot} to {branch}: {out}"}
+        pool.change_claims(lambda c: c.__setitem__(slot, {"branch": branch, "owner": folder.name, "base": rec.get("base", ""), "at": time.time()}))
+        save_branch(folder.name, {**rec, "worktree": new.as_posix(), "pooled": True})
+    return 200, {**worktree_view(state, folder), "ok": True, "note": f"{branch} is now in {slot}." + (f" {old_slot} is free again." if old_slot else "")}
+
+
+def worktree_switch(state, folder, branch):
+    """(http code, answer): the feature's worktree is put on another existing branch, which becomes the feature's."""
+    rec = branch_record(folder.name)
+    if rec.get("shared"):
+        return 409, {"error": f"This iteration works on {rec['shared']}'s branch: switch that feature's instead."}
+    repo, wt = str(rec.get("repo") or ""), work_repo(rec) if rec.get("worktree") else ""
+    branch = str(branch or "").strip()
+    if not repo or not rec.get("branch"):
+        return 409, {"error": "No branch is recorded for this feature yet."}
+    if not wt or same_folder(wt, repo):
+        return 409, {"error": "This feature has no worktree of its own: choose the branch with the picker on the Start panel."}
+    if not branch_exists(repo, branch):
+        return 400, {"error": f"{repo} has no branch called {branch or '(none)'}."}
+    if is_protected(repo, branch):
+        return 409, {"error": f"{branch} is a shared branch: a feature's own worktree isn't put on it."}
+    if feature_busy(state, folder):
+        return 409, {"error": "A session of this feature is running: stop it first."}
+    with BRANCH_LOCK:
+        rec = branch_record(folder.name)
+        if rec.get("branch") == branch:
+            return 409, {"error": f"It is on {branch} already."}
+        held = worktree_holding(repo, branch)
+        if held and not same_folder(held, wt):
+            return 409, {"error": f"{branch} is checked out in {held}: it can't be on two worktrees at once."}
+        code, out = git(wt, "switch", branch)
+        if code != 0:
+            return 409, {"error": f"git couldn't switch {wt} to {branch} (uncommitted changes in the way?): {out}"}
+        pool = pool_of(repo)
+        if pool and rec.get("pooled"):
+            slot = pool_slot_name(wt)
+            pool.change_claims(lambda c: c.__setitem__(slot, {**(c.get(slot) or {}), "branch": branch}) if slot in c else None)
+        save_branch(folder.name, {**rec, "branch": branch, "base": "", "merge": {}})
+    return 200, {**worktree_view(state, folder), "ok": True, "note": f"The worktree is on {branch}."}
 
 
 def point_feature(folder, repo, branch):
@@ -17772,6 +17884,11 @@ class Handler(BaseHTTPRequestHandler):
         if path == "/api/diagram":
             code, answer = diagram_view(st, q)
             return self.send(code, answer)
+        if path == "/api/worktree":
+            folder = feature_dir(q.get("name", [""])[0])
+            if not folder:
+                return self.send(404, {"error": "no such feature"})
+            return self.send(200, worktree_view(st, folder))
         if path == "/api/pool/choices":  # the Start panels: the slots a Start could take, for the repo the project (or work folder) is in
             return self.send(200, pool_choices(q.get("project", [""])[0].strip(), q.get("workdir", [""])[0].strip()))
         if path == "/api/pool":
@@ -18348,6 +18465,16 @@ class Handler(BaseHTTPRequestHandler):
                 return self.send(404, {"error": "no such feature"})
             project = str(b.get("project") or "").strip() or feature_project(folder, docs_of(folder))[0]
             code, answer = set_branch(folder, project, b.get("branch"), feature_project(folder, docs_of(folder))[0])
+            return self.send(code, answer)
+        if path == "/api/worktree":
+            folder = feature_dir(str(b.get("name", "")))
+            if not folder:
+                return self.send(404, {"error": "no such feature"})
+            action = str(b.get("action", ""))
+            if action not in ("move", "switch"):
+                return self.send(400, {"error": "action is move or switch"})
+            code, answer = (worktree_move(st, folder, str(b.get("slot", "")).strip()) if action == "move"
+                            else worktree_switch(st, folder, b.get("branch")))
             return self.send(code, answer)
         if path == "/api/branch/point":
             folder = feature_dir(str(b.get("name", "")))

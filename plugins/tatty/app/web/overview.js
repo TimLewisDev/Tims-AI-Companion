@@ -256,6 +256,7 @@ function overview(f) {
     ...f.notes.map(n => el("a", { class: "fnav-item", href: featureHref(f.name, n.file) }, el("span", {}, n.name), el("span", { class: "dim small" }, n.group)))];
   const panes = [
     ["docs", `Documents · ${f.docList.length}`, el("div", {}, el("div", { class: "dim small sv-folder" }, copyable(f.folder)), docItems.length ? docItems : el("p", { class: "dim" }, "None yet."))],
+    f.project || (f.merge || {}).branch ? ["worktree", "Worktree", worktreePane(f)] : "", // worktree-pane.js
     f.iteration ? ["merge", "Branch", iterationBranchCard(f)] : ["merge", "Branch & merge", mergeCard(f)], // (an iteration goes into its feature's request)
     ["session", "Last session", last && last.status === "ended" ? el("details", { class: "card ended-session", open: true },
       el("summary", {}, `Last session: ${last.name}, ended`), sessionPanel(f, last, () => {}, true)) : ""],

@@ -833,3 +833,6 @@ button.action-main.merge-pulse::after, button.action-main.gate-pulse::after { co
 /* the coder's settings on the Build section's panel (coder.js) */
 .coder-panel { display: flex; flex-wrap: wrap; align-items: center; gap: 6px 14px; margin: 6px 0; }
 .coder-field { display: inline-flex; align-items: center; gap: 6px; font-size: 12px; }
+
+/* the Worktree drawer (worktree-pane.js) */
+.worktree-row { display: flex; flex-wrap: wrap; align-items: center; gap: 6px 10px; margin: 6px 0; }

@@ -1,8 +1,15 @@
 [
  {
+  "version": "0.100.0",
+  "date": "2026-12-18",
+  "commit": "9a1ef8e",
+  "summary": "a Worktree drawer beside Usage on a feature's Overview shows the branch and worktree the feature's work is on and changes them: Move here puts the branch in another free slot of the repo's worktree pool and frees the old one, Switch branch puts the feature's own worktree on another existing branch, and a link opens the Worktrees page; each refuses while a session of the feature runs or when files would be left behind, and a shared branch is never put on a feature's worktree",
+  "notes": []
+ },
+ {
   "version": "0.99.0",
   "date": "2026-12-18",
-  "commit": "6469618",
+  "commit": "aeb8c68",
   "summary": "every project's taskbar perch shows, and one Size slider in Settings scales them all: an older tray app is noticed and replaced, and Tatty's menu choices reach every project",
   "notes": []
  },
