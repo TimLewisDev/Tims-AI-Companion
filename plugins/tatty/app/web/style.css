@@ -162,6 +162,12 @@ body.companion:not(.expanded) #alert:not([hidden]) { display: flex; flex: none; 
 .settings-page h2 { margin: 0 0 12px; }
 .settings-page section { background: var(--panel); border: 1px solid var(--line); border-radius: 8px; padding: 12px 16px; margin-bottom: 14px; }
 .settings-page h3 { margin: 0 0 8px; font-size: 14px; }
+.patch-notes { margin-top: 10px; }
+.patch-notes summary { cursor: pointer; font-weight: 600; }
+.pn-release { border-top: 1px solid var(--line); padding: 8px 0; }
+.pn-release h4 { margin: 0 0 4px; }
+.pn-release p { margin: 0 0 4px; }
+.pn-body > button { margin-top: 8px; }
 .settings-page label.opt-row { display: flex; gap: 8px; align-items: flex-start; cursor: pointer; }
 .settings-page .actions { display: flex; gap: 8px; align-items: center; margin-top: 10px; flex-wrap: wrap; }
 .settings-page .upd-status.ready, .settings-page .upd-status.available { color: var(--accent); font-weight: 600; }

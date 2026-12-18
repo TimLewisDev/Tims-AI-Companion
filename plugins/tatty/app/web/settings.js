@@ -81,6 +81,45 @@ async function renderSettings(box) {
   drawSettings();
 }
 
+// The patch notes under Updates: closed to start; the last 10 releases, and Show more for 10 more.
+const PATCH_NOTES_PAGE = 10;
+let patchNotesShown = PATCH_NOTES_PAGE;
+let patchNotesOpen = false;
+let patchNotesList = null; // /api/releases, read the first time the section is opened
+
+function patchNotes() {
+  const box = el("details", { class: "patch-notes", id: "patch-notes" });
+  box.open = patchNotesOpen;
+  box.append(el("summary", {}, "Patch notes"));
+  const body = el("div", { class: "pn-body" });
+  box.append(body);
+  const draw = () => {
+    if (!patchNotesList) { body.replaceChildren(el("p", { class: "dim small" }, "Loading…")); return; }
+    if (!patchNotesList.length) { body.replaceChildren(el("p", { class: "dim small" }, "No patch notes in this build.")); return; }
+    const items = patchNotesList.slice(0, patchNotesShown).map(r => {
+      const at = r.summary.indexOf(": ");
+      const title = at > 0 && at < 60 ? r.summary.slice(0, at) : "";
+      const text = title ? r.summary.slice(at + 2) : r.summary;
+      return el("article", { class: "pn-release" },
+        el("h4", {}, "v" + r.version, el("span", { class: "dim small" }, " " + r.date + (title ? " · " + title : ""))),
+        el("p", {}, text),
+        (r.notes || []).map(n => el("p", { class: "dim small" }, n)));
+    });
+    const more = patchNotesList.length - patchNotesShown;
+    body.replaceChildren(...items, more > 0 ? el("button", { type: "button", id: "patch-notes-more",
+      onclick: () => { patchNotesShown += PATCH_NOTES_PAGE; draw(); } }, "Show more (" + more + " older)") : "");
+  };
+  const load = async () => {
+    if (patchNotesList) return draw();
+    draw();
+    try { patchNotesList = await api("/api/releases"); } catch (e) { patchNotesList = []; }
+    draw();
+  };
+  box.addEventListener("toggle", () => { patchNotesOpen = box.open; if (box.open) load(); });
+  if (box.open) load();
+  return box;
+}
+
 function drawSettings() {
   if (!settingsBox || !settingsNow) return;
   const s = settingsNow, u = s.update;
@@ -117,7 +156,8 @@ function drawSettings() {
       el("p", { class: "upd-status " + u.status, id: "update-status" }, words !== undefined && words !== "" ? words : (u.message || "")),
       restartPanel(u),
       el("p", { class: "dim small" }, when),
-      el("div", { class: "actions" }, look, u.status === "available" || (!s.autoUpdate && u.status !== "checkout") ? install : null)),
+      el("div", { class: "actions" }, look, u.status === "available" || (!s.autoUpdate && u.status !== "checkout") ? install : null),
+      patchNotes()),
     themeSettings(s),
     llmSettings(),
     sessionSettings(),

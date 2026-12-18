@@ -1,0 +1,455 @@
+[
+ {
+  "version": "0.93.0",
+  "date": "2026-12-18",
+  "commit": "77bd0d1",
+  "summary": "patch notes in Settings: under Updates, a Patch notes section opens to the last 10 releases with Show more for 10 older ones, read from releases.json that tools/make-releases.py writes from the release commits and GET /api/releases serves",
+  "notes": []
+ },
+ {
+  "version": "0.92.0",
+  "date": "2026-12-17",
+  "commit": "2276920",
+  "summary": "iterations: a bug or a task added to a feature, run beside its workflow or after it, before the merge: each one is a small feature of its own (<feature>-B1, -T1) with its own documents, sections and sessions on any route, raised from the feature's Overview (a strip of tiles, New bug and New task), a failed QA item or bug, a review suggestion (Make it an iteration), a thread on your own merge request or a started card on the Tasks or Jira board; its code goes on the feature's branch, or in its own worktree and is then brought in with Bring into the feature (a real merge, with Resolve with Claude on a clash); what an iteration needs shows in the feature's Needs you, the Features table lists them under their feature, the feature's Merge warns about any not brought in, and they are archived and deleted with their feature",
+  "notes": []
+ },
+ {
+  "version": "0.91.0",
+  "date": "2026-12-17",
+  "commit": "e5eaf2b",
+  "summary": "a merge request's pipeline: a Checks tab (opened from the checks pill or a job in its card) lists the jobs, opens a job's log read from GitLab or GitHub, cleaned of colours and section marks with the error lines marked and scrolled to, and from a failed job you can Work on it with Claude (your own request: the log goes to the session to find and fix the cause), Ask Tatty about it, or Rerun it or the pipeline's failed jobs through the confirm sheet; while a job runs the page reads the request again every 30 s and redraws only the pills and the Checks tab",
+  "notes": []
+ },
+ {
+  "version": "0.90.0",
+  "date": "2026-12-16",
+  "commit": "70a566b",
+  "summary": "what waits on you is where you are looking: a workflow tab shows the Needs-you banner above its session (a break's Continue, Skip and Stop here, decisions, review, a question the session asked with an Answer link), a session stopped on a question now counts in Needs you (the Overview's banner and Running group, the Features count and the home inbox) and updates the moment it is asked or answered, the Overview has an Active sessions panel whose live status is the button that opens the session (the section card's small Open session link is gone), and the tab's Open feature button is now Overview",
+  "notes": []
+ },
+ {
+  "version": "0.89.1",
+  "date": "2026-12-16",
+  "commit": "695ffa8",
+  "summary": "a merge request's confirm sheet no longer holds you while it sends: Send closes it at once and the post goes on behind the page under a toast (Sending…, then Sent, or what the host said with a Go back to the request), the same thing can't be sent twice while it is on its way, and the request is read from the host once rather than twice after a post",
+  "notes": []
+ },
+ {
+  "version": "0.89.0",
+  "date": "2026-12-16",
+  "commit": "f98dd0d",
+  "summary": "one merge request page: a feature's Merge request opens the request's own page (#mrs/<key>, with a way back to the feature), where on your own request you tick Make this change and Make N changes sends them to the Work with Claude session (Fixed in <sha> once committed) and Edit… changes the title, description, draft mark, labels, assignees and reviewers through the confirm sheet, and on a colleague's you reply and review; the old feature page, the mr-change skill and mrstate are gone, a tick answers at once and redraws only its card, tabs are kept while hidden, and scrolling, ticks and tabs went from up to 2 s to one or two frames",
+  "notes": []
+ },
+ {
+  "version": "0.88.1",
+  "date": "2026-12-16",
+  "commit": "4e9c201",
+  "summary": "a question left open in Tatty is no longer lost to the terminal after 20 minutes: the engine stops a hook's wait at 20 minutes, so the mod hands the question back to Claude to ask again before then and Tatty keeps it as the one open question (an answer given in between is kept), each wait for an answer has a minute rather than the 30 s default, and a poll that fails is tried again before the question goes back to the terminal",
+  "notes": []
+ },
+ {
+  "version": "0.88.0",
+  "date": "2026-12-16",
+  "commit": "2dbb0d0",
+  "summary": "document viewers: every workflow document opens in View as a viewer made for a person to read (Ticket, Familiarisation, Focus Log, Tech Plan, Tech Proposals, Challenges, Future Iterations, Lite Brief, Task Breakdown, Task Status, Debug Log and Report, Review Suggestions, question lists), one screen first, a Show switch for Gist, Read or Everything, ID hover cards and a Trace drawer across the documents, links that land on the item; older documents read too, and plain markdown when there is no viewer",
+  "notes": [
+   "The server reads a feature's documents into models (app/docmodels/, one k_<kind>.py a kind, all at once from GET /api/doc/models, kept while no document changes); the page draws them with dv-page.js and the dv-*.js viewers on the shared kit dv-kit.js. They replace views.js's Challenges and Task Breakdown viewers. Tests: the docmodels section and the Views fixture feature, and features-check.py --viewers (the duplicate check_modes there is fixed)."
+  ]
+ },
+ {
+  "version": "0.87.0",
+  "date": "2026-12-15",
+  "commit": "88ac1c9",
+  "summary": "one Tech Plan: the toolbox's Comprehensive Tech Plan is now called the Tech Plan and the short summary is no longer written, and Tatty reads both kinds of folder: an older plan under its old name is the Tech Plan, an old summary (a Mirrors revision line) is listed as Tech Plan summary and never taken for the plan, and Revise passes tt-tech-plan-review the plan alone",
+  "notes": []
+ },
+ {
+  "version": "0.86.0",
+  "date": "2026-12-15",
+  "commit": "0555cee",
+  "summary": "a lost or crashed session can be got back: sessions that reported their Claude conversation are kept on disk for 14 days, and a lost or ended one has Resume (claude --resume as the same session) and Continue in a new session (its section started again, carrying on from the feature's documents)",
+  "notes": []
+ },
+ {
+  "version": "0.85.0",
+  "date": "2026-12-15",
+  "commit": "471fb15",
+  "summary": "a side chat about one question: \"Ask about this\" on a question card, the Decide page and the bubble opens a side chat with the question, its options and the feature's documents to hand",
+  "notes": []
+ },
+ {
+  "version": "0.84.1",
+  "date": "2026-12-15",
+  "commit": "89590cf",
+  "summary": "pages fill the window: the Hub, Tasks, Pool, merge request pages, QA, Review, Validate, Commit, Diff, Documents, Brainstorm, Settings, the feature page's documents and editor, and the Engineering overview no longer stop at a fixed width, so a big screen has no empty margin",
+  "notes": []
+ },
+ {
+  "version": "0.84.0",
+  "date": "2026-12-15",
+  "commit": "8e6e9b5",
+  "summary": "stacks: several tasks or bugs put together into one feature, on the Tasks board, the Jira board and QA's bugs: drop a card on another or Ctrl+click and Stack them, a tray card with its cards in work order, one Start writes one Ticket with a section per card, a stack of bugs starts with Debug, locked once started, Cancel keeps the stack, QA's ticked bugs become Bug cards in a stack, and the feature page says Stack of n",
+  "notes": []
+ },
+ {
+  "version": "0.83.1",
+  "date": "2026-12-15",
+  "commit": "91ec47a",
+  "summary": "the merge request pages run smoothly: the pulsing rings no longer repaint the screen every frame, tabs and the Overview fold redraw only what changed, a read that finds nothing new redraws nothing, the work chat adds messages instead of redrawing all, later comment cards are skipped while off screen, the backdrop pauses on these pages, and the work strip's git calls run together",
+  "notes": []
+ },
+ {
+  "version": "0.83.0",
+  "date": "2026-12-15",
+  "commit": "219fc56",
+  "summary": "a merge request you opened has a Work with Claude session in the Merge requests page's side column: it edits the branch and runs a short git list (merge, resolve conflicts, commit) on the request's own branch, never pushes, offers Switch when the repository is on another branch, and a Push button shows the commits and does a plain push only for the hash it showed",
+  "notes": []
+ },
+ {
+  "version": "0.82.0",
+  "date": "2026-12-15",
+  "commit": "30479bb",
+  "summary": "the whole app wears the glass: one drifting backdrop behind every page, the glass's colours, and the top bar, rail, page titles, cards, buttons, fields, chips, tables and menus in its look",
+  "notes": []
+ },
+ {
+  "version": "0.81.0",
+  "date": "2026-12-15",
+  "commit": "979d760",
+  "summary": "right-click gives Tatty's own menu instead of the browser's, on document rows, rail documents, side-panel tabs, workflow and chat tabs, feature rows and task and Jira cards (Open, side panel, Copy path/ID, Go to feature, Move to, Archive, Close)",
+  "notes": []
+ },
+ {
+  "version": "0.80.0",
+  "date": "2026-12-14",
+  "commit": "8da1c32",
+  "summary": "the feature pages show the sections as independent modules: a glass Overview with a section list and a card per section (what it reads and makes, a menu on every document), a Features table, an Engineering home board; themes switched off for now",
+  "notes": []
+ },
+ {
+  "version": "0.79.5",
+  "date": "2026-12-14",
+  "commit": "6bc2a42",
+  "summary": "the \"toolbox is too old\" message says which version is installed and which is needed",
+  "notes": []
+ },
+ {
+  "version": "0.79.4",
+  "date": "2026-12-10",
+  "commit": "10f10af",
+  "summary": "the Branch and merge panel can mark the review as done when Create merge request is blocked on it",
+  "notes": []
+ },
+ {
+  "version": "0.79.3",
+  "date": "2026-12-10",
+  "commit": "1507a04",
+  "summary": "the Branch and merge panel says why Create merge request can't start, shows a running merge session, and reports an error opening the Start panel",
+  "notes": []
+ },
+ {
+  "version": "0.79.2",
+  "date": "2026-12-10",
+  "commit": "c89c90b",
+  "summary": "Create merge request shows a spinner and a status line at once, and Start session shows one while the session opens",
+  "notes": []
+ },
+ {
+  "version": "0.79.1",
+  "date": "2026-12-10",
+  "commit": "5c856b5",
+  "summary": "the section pages are made safer and sturdier after review: a section can't be started twice at once, a refused Start writes nothing, a fresh plan checks before it archives, the review sessions record that they finished, a commit to a repo you picked leaves the feature's review alone, and the page, settings and tests got the fixes and checks the review asked for",
+  "notes": [
+   "Co-Authored-By: Claude Sonnet 5.5 <noreply@anthropic.com>"
+  ]
+ },
+ {
+  "version": "0.77.0",
+  "date": "2026-12-04",
+  "commit": "535c685",
+  "summary": "a dev build (Tatty run from a checkout) is orange with a DEV band and its own taskbar button, state and tray app; tatty.sh install --dev makes \"Tatty (dev)\" shortcuts",
+  "notes": []
+ },
+ {
+  "version": "0.76.0",
+  "date": "2026-12-03",
+  "commit": "05dc712",
+  "summary": "a document can be taken to a feature under a task number you type (ELE-4234), and the branch's name can be edited in the Start panels before it is made",
+  "notes": []
+ },
+ {
+  "version": "0.75.0",
+  "date": "2026-12-03",
+  "commit": "a272f48",
+  "summary": "a message half written in a brainstorm's planning session is kept when you go to another section, and a proposed section is only kept when its session is first spoken to",
+  "notes": [
+   "The box of a part's planning session is saved as you type, per brainstorm part, in localStorage (tt-bs-draft:<name>:<part>), so going to another section, another page or closing Tatty loses nothing; it goes once the message is sent or the box emptied, and a New session keeps it. An answer being written under an open question is kept while the window is open too.",
+   "Opening a proposed section's page made its session, which kept the proposal; now a proposed section is kept when the first message to its session is sent (chat_say), and opening the page is only looking.",
+   "Adds 3 checks to the brainstorm test section and 6 to features-check.py --brainstorm (57). Suite section: no new failures."
+  ]
+ },
+ {
+  "version": "0.74.0",
+  "date": "2026-12-03",
+  "commit": "b698f76",
+  "summary": "a brainstorm's questions set aside as not helpful can be seen and restored, and each part shows only its own open questions, so its list is what still needs settling before it is agreed",
+  "notes": [
+   "The \"N set aside as not helpful\" line under a summary unfolds into the questions set aside, struck through, each with Restore (a new restore action, no model): it is open again, and the part's session is told at its next turn.",
+   "Each open question now lives on the part it is about. A session sends a question about another part in the block's new \"for\" field ({section, question}), the one thing it may add to another part; brainstorm.py's route_questions, run on every write, moves one written the old way (\"For <part>: ...\") to that part with the prefix taken off, so older brainstorms are put right too. A session is told of questions other sessions found for its part, and one that arrives while its turn runs is kept though its answer leaves it out. The skill says so, and Mark agreed asks first when a section still has open questions.",
+   "Adds 14 checks to the brainstorm test section and 2 to features-check.py --brainstorm (51). Suite section: no new failures."
+  ]
+ },
+ {
+  "version": "0.73.0",
+  "date": "2026-12-03",
+  "commit": "311bc7f",
+  "summary": "a brainstorm's planning session can be dragged wider, so it takes more of the page, and keeps the width you gave it",
+  "notes": [
+   "A divider on the planning session's left edge (both brainstorm pages) drags its width; the arrow keys, Home and End move it when it has the focus, and a double-click puts it back at 380px. The width is kept in localStorage (tt-bs-chat-w) for every brainstorm page and set through the grid's --bs-chat-w; the CSS keeps it between 300px and what leaves the text in the middle 300px, as the window changes too. Adds 5 checks to features-check.py --brainstorm (49), dragging with real mouse input. Only the page changed."
+  ]
+ },
+ {
+  "version": "0.72.0",
+  "date": "2026-12-02",
+  "commit": "3fa4b93",
+  "summary": "a brainstorm's sections can be renamed in place, and each open question in a summary can be talked through, answered or set aside as not helpful",
+  "notes": [
+   "The ✎ beside a section's name (the section page's bar, the feature page's preview) renames it in place; the ⋯ panel keeps Rename and Remove. Each open question in a part's summary box has three actions. Talk it through and Answer… (a box under the question) send a message about it to the part's planning session: here when this page holds that session, else on the part's own page, and once the session is free when it is answering. ✕ Not helpful sets it aside with no model: it leaves the part's open questions for its new dismissed list, which brainstorm.py keeps out of the open questions whatever a session sends, the session's facts list, and its next turn is told of once. The skill says how to take a question sent from the summary and never to ask a set-aside one again.",
+   "An answer or a name being typed survives the page drawing again (a session's reply, the disk watcher). Adds 8 checks to the brainstorm test section and 9 to features-check.py --brainstorm (44), with the stand-in claude answering a question talked through or answered. Suite section: no new failures."
+  ]
+ },
+ {
+  "version": "0.71.0",
+  "date": "2026-12-02",
+  "commit": "5efb921",
+  "summary": "design mode has Brainstorm: talk a feature through with Tatty a section at a time, each written up after your yes, then export it as one feature design document",
+  "notes": [
+   "A brainstorm is an Overview and its sections, each mostly written text with a short summary and its open questions, in <root>/brainstorms/<name>/ (plain markdown files plus brainstorm.json). The pages were chosen on the layout board in docs/brainstorm/: the list as Cards or Rows (a switch), a brainstorm in three panes (its parts, a preview of the one picked, the whole feature's planning session) and a section in three panes (the contents, its text on the notepad, its planning session).",
+   "Planning sessions are read-only chats of a new kind, brainstorm, on the new /tatty:brainstorm skill: it asks one question at a time with quick-pick buttons, plays back what it understood and asks \"Is that right?\", and only after a yes rewrites the part in full. A reply ends with a tatty-brainstorm block (summary, open questions, status, picks, proposed sections) and the new text in a ~~~~tatty-text fence; the server applies them through app/brainstorm.py, the only writer (scripts/brainstorm.sh for tests and people). A session writes only its own part, a text the person edited since the turn began is never written over, changed paragraphs are marked and Undo takes a part back. The person can edit any text on the notepad, and the next turn is told. A session whose conversation is gone starts again from what is written. The whole feature's session writes the Overview and proposes the sections, which the person keeps or drops. The model is the new Brainstorm setting (claude:sonnet).",
+   "Export (no model) writes \"<title> - Feature Design\" into Documents, so Review, Take to a feature and Break into user stories work on it; it never writes over a document changed there without Overwrite. No toolbox change.",
+   "Adds the brainstorm test section (83 checks) and features-check.py --brainstorm (35, with tools/fixtures/claude-brainstorm.sh). A real trial against claude: the blocks came back intact, about $0.10 a turn. Suite: no new failures against origin/main on the same machine and toolbox."
+  ]
+ },
+ {
+  "version": "0.70.1",
+  "date": "2026-11-25",
+  "commit": "9f29d8c",
+  "summary": "toolbox scripts are started by their forward-slash path, so a script that finds its own folder from $0 works whatever the Python path style",
+  "notes": []
+ },
+ {
+  "version": "0.70.0",
+  "date": "2026-11-24",
+  "commit": "6e718bc",
+  "summary": "a document can be taken on from Documents: Take to a feature makes a feature with a copy as its Ticket, and Break into user stories makes a User Stories board and writes the stories",
+  "notes": [
+   "Two buttons in a document's header. Take to a feature makes a new feature the way the intake box does (the next ID of the project, the document's name or a typed title as its subheading) and writes a copy of the document into its folder as \"<ID> - Ticket.md\", the form a task or a Jira ticket takes, so the feature's page offers Start Workflow. Nothing is started. Break into user stories is the User Stories page's New from a design document: the document is copied into a new board, stories.sh starts its document, and the draft run starts straight away; the board is made even when the run can't start (one is going, or there is no claude) and the panel links to it. Neither changes the document.",
+   "What a document was taken to is kept in .tt/<name> - Links.json and shown as chips under its title, and other windows are told. Adds 25 checks to the documents test section, which puts back the feature numbers and titles it used, and the two buttons to features-check.py --documents (the stand-in model now answers a stories draft). Suite: the same 89 known failures as origin/main, none new."
+  ]
+ },
+ {
+  "version": "0.69.1",
+  "date": "2026-11-24",
+  "commit": "5bccf41",
+  "summary": "a document's review says what is actually wrong when the design plugin Tatty found is too old to have tt-design-review, and names it, instead of telling you to add the Design mode",
+  "notes": [
+   "The Documents page said \"needs the toolbox's design plugin... Add the Design mode\" whenever the tt-design-review skill wasn't found. When the design plugin is there (a toolbox checkout that hasn't been updated still holds only tt-user-stories) the message was wrong and sent the person to the modes page. review_missing() now tells the two apart: no design plugin keeps the old words; one that is found names its folder, says it is too old and to update the toolbox there to design 0.3.0 or later. Writing and commenting still work either way."
+  ]
+ },
+ {
+  "version": "0.69.0",
+  "date": "2026-11-24",
+  "commit": "e0bbba3",
+  "summary": "design mode has Documents: write a design document on the notepad, comment on selected text, and have it reviewed for what it is missing, then accept, reword and confirm each suggestion into the document with the addition marked",
+  "notes": [
+   "Design mode's new Documents page (#documents, #document/<name>) keeps a design document as <root>/documents/<name>/<name>.md, plain markdown that Obsidian opens too, written on the notepad module and saved with the same stale-stamp check as a feature's notepad. Select text in Preview and press Comment: the comment keeps the quote, the text around it and its heading, is marked on the passage, and shows as detached if the passage goes. Comments are Tatty's own (.tt/<name> - Comments.json).",
+   "Review this document runs the toolbox's tt-design-review skill headless (docReviewModel, claude:sonnet; budget, timeout and Stop like the stories run) and lists areas the document may be missing, each with why, where it would go and draft wording. Open comments go to it as hints. Everything after that is a plain call to design-review.sh with no model: Accept opens the wording to edit (saved as you type) and a select of the document's headings; Confirm adds it to the document and records exactly what was added; Reject files it under Rejected, where it can be reopened. The preview marks what was added (a quiet wash and edge, switchable), found from that record, so the file carries no markup. Confirm is refused when the document changed on disk after the page saved it.",
+   "notepad.js gains three generic hooks, marks(text), decorate(view) and pad.view/pad.redraw(), and shares pad_read/pad_write with the feature notepad. Without the design plugin, writing and commenting still work and the review section says what is missing. Needs the toolbox with tt-design-review (design 0.3.0).",
+   "Adds a documents test section and features-check.py --documents (with tools/fixtures/claude-design-review.sh as the stand-in model), and the Settings model row, design.md, toolbox-contract.md, install.md and README entries. Suite: the same 89 known failures as origin/main, none new."
+  ]
+ },
+ {
+  "version": "0.68.0",
+  "date": "2026-11-23",
+  "commit": "c417d65",
+  "summary": "a feature page has a Notepad after the Whiteboard: a reusable markdown notepad (notepad.js) kept as Notepad.md in the feature's folder, with a formatting bar that floats at the caret (bold, italic, strike, code, heading, font size, alignment, bullets, numbers, checkboxes, quote), a preview with clickable checkboxes, autosave, and a conflict prompt when the file changed on disk",
+  "notes": []
+ },
+ {
+  "version": "0.67.0",
+  "date": "2026-11-23",
+  "commit": "d2c088e",
+  "summary": "Worktrees page Open in Unity starts a new Editor on a claimed slot's project, only when pressed: finds the Editor by the project's version, tells an open project from a stale lock, blocks Free up and Rebuild while it is open, and the Settings page says where the Editors are",
+  "notes": []
+ },
+ {
+  "version": "0.66.1",
+  "date": "2026-11-23",
+  "commit": "2ed9196",
+  "summary": "the Merge requests buttons answer at once: Re-review, Review and Help me reply turn to the spinner on click and the server reads the host inside the job; Send shows Sending",
+  "notes": []
+ },
+ {
+  "version": "0.66.0",
+  "date": "2026-11-23",
+  "commit": "9d69ed2",
+  "summary": "Merge requests review tab re-reviews the comments you made that the author answered or changed code for: only those threads, only whether each is dealt with, suggested reply and Resolve left to confirm",
+  "notes": []
+ },
+ {
+  "version": "0.65.0",
+  "date": "2026-11-20",
+  "commit": "65ac855",
+  "summary": "Start panels tick Own worktree when the repo has a pool and pick which free slot takes the branch",
+  "notes": []
+ },
+ {
+  "version": "0.64.1",
+  "date": "2026-11-20",
+  "commit": "c544b5f",
+  "summary": "a Jira fetch no longer fails on the Atlassian deprecation notice: the Jira run's system prompt says server notices are not errors and stay out of the answer",
+  "notes": []
+ },
+ {
+  "version": "0.64.0",
+  "date": "2026-11-20",
+  "commit": "1aebd96",
+  "summary": "Worktrees page actions are jobs on the server: slots are downloaded, checked and mended side by side, a clash offers to queue, and the list survives leaving the page",
+  "notes": [
+   "Add, create, free, delete, check, refresh and repair start a job in a thread of the server and answer at once. Jobs on different slots run together; one that needs a busy slot is refused with who has it and can be queued, then starts when the ones ahead of it are done. Finished jobs are kept for the page until dismissed, the Worktrees nav item counts running and waiting jobs, a Start never takes a slot a job is on, and Validate flags a worktree git still marks as initializing."
+  ]
+ },
+ {
+  "version": "0.63.0",
+  "date": "2026-11-20",
+  "commit": "cb58ed7",
+  "summary": "one avatar spinner for every loader, and one while a merge request opens",
+  "notes": []
+ },
+ {
+  "version": "0.62.0",
+  "date": "2026-11-20",
+  "commit": "cfecb53",
+  "summary": "Validate offers Copy cache for a slot whose warm copy (Library) is missing or may have stopped part way, and resumes it",
+  "notes": [
+   "A warm folder is recorded in pool.warm.json only when its copy ends, so Validate reports one with no record as possibly stopped. The repair copies what is missing or another size and removes nothing; a missing folder is copied whole. Rebuilding or deleting a slot forgets its record."
+  ]
+ },
+ {
+  "version": "0.61.0",
+  "date": "2026-11-20",
+  "commit": "b31d66e",
+  "summary": "Validate on the Worktrees page finds slots whose checkout stopped half way and mends them, and only the pool makes worktrees now",
+  "notes": [
+   "Validate reads every slot (git's index and HEAD for it, stale locks, git's own worktree list, missing tracked files, the warm copies) and shows ok, look or broken beside each slot with a repair button: clear a stale lock, prune, restore files, or rebuild the slot. A claimed slot can be rebuilt after typing its name; its branch and claim are kept and uncommitted files are lost. Own worktree takes a pool slot or is refused with no pool, and a Start no longer re-makes a missing worktree."
+  ]
+ },
+ {
+  "version": "0.60.0",
+  "date": "2026-11-20",
+  "commit": "ed83e59",
+  "summary": "Where it stands groups the open sessions and More options under a divider below the call to action, with where sessions run set apart under a second divider",
+  "notes": []
+ },
+ {
+  "version": "0.59.0",
+  "date": "2026-11-20",
+  "commit": "a37120f",
+  "summary": "Where it stands keeps the open sessions below the call to action and the stage tags, set apart by a divider",
+  "notes": []
+ },
+ {
+  "version": "0.58.0",
+  "date": "2026-11-20",
+  "commit": "3c0b676",
+  "summary": "Where it stands is roomier and reads the same in every phase: space round the pulsing button, a line for a finished feature, and a live session leading the panel",
+  "notes": []
+ },
+ {
+  "version": "0.57.0",
+  "date": "2026-11-20",
+  "commit": "5087909",
+  "summary": "Tatty's face is a group of its own beside the bars: the title bar keeps its height and the header reaches down to the bottom of the circle",
+  "notes": []
+ },
+ {
+  "version": "0.56.0",
+  "date": "2026-11-19",
+  "commit": "d8145f0",
+  "summary": "the word-mark in the top bars gives way to your chosen avatar, in a circle as tall as the bars beside it",
+  "notes": []
+ },
+ {
+  "version": "0.55.0",
+  "date": "2026-11-19",
+  "commit": "7015988",
+  "summary": "text fields get more room (inputs 8px 12px, text areas 10px 12px), and the top bar no longer wraps its links and badges",
+  "notes": []
+ },
+ {
+  "version": "0.52.0",
+  "date": "2026-11-19",
+  "commit": "f123dc0",
+  "summary": "a Merge requests page: the open requests that involve you in three groups, an assisted review of a colleague's request, and comments, replies and resolves sent only after you confirm their exact text",
+  "notes": [
+   "The list is read through glab or gh on a timer (no model); a request that starts needing you rings the bubble. A request opens to its overview, files (pick lines to ask about or comment on), discussion and review. Reviews and chats read only the request's changed files, and findings wait as drafts. Posting goes through a confirm sheet whose hash the server checks again; comments go as one review."
+  ]
+ },
+ {
+  "version": "0.49.0",
+  "date": "2026-11-19",
+  "commit": "ff6eef2",
+  "summary": "the Merge request page gets an Overview, status pills, hover cards and a livelier look",
+  "notes": [
+   "An Overview panel above the tabs (folds, remembered) and an Overview tab (first, the default) show the description, who is assigned, the reviewers and what each decided, labels, milestone, dates, size and where the change is. The host readers give more: reviewers and approvals, whether it can be merged and why not, and the checks (GitLab's approvals and pipeline jobs are optional calls, tolerated when refused; GitHub gets more pr view fields).",
+   "Status pills under the title pulse red for failed checks, conflicts and changes requested, amber for blocked and waiting, and settle green when fine. Hovering a pill, a reviewer, a file or an action chip shows a card that says why (the failed jobs, the reasons it can't merge, what a reviewer decided). Threads have an accent by state, avatars, a switch for Make this change, a recommendation card coloured by action that glows until ticked, a shimmer while an agent works, and a lit change bar; a burst and a cheer follow the last open comment being resolved. The motion follows the shop's Motion switch."
+  ]
+ },
+ {
+  "version": "0.48.0",
+  "date": "2026-11-19",
+  "commit": "cdda090",
+  "summary": "a worktree pool: ready worktrees a feature claims on Start and gives back on archive, with a script to make, refresh and grow it, and an Add a slot button when the last one is taken",
+  "notes": []
+ },
+ {
+  "version": "0.47.0",
+  "date": "2026-11-19",
+  "commit": "7a1a1e6",
+  "summary": "a Merge request page: the request, its comments and diff from GitLab or GitHub, a recommended action for each comment, replies drafted not sent, and the changes made from them",
+  "notes": [
+   "A Merge request item on the feature's rail opens the request as its host has it (glab or gh, read-only, nothing is ever posted or resolved): its description, comment threads (resolved ones folded) and diff. Recommend action sends an agent that can only read the code to say act, rebut or ask, with the reasoning, the change planned and a reply. Ticking Make this change fills that reply into an editable draft (never sent) and Make N changes starts a session on the new /tatty:mr-change skill, which edits the working tree and records each outcome through mrstate.sh; the Commit page commits it, and the ticked drafts then end \"(Fixed in <sha>.)\". Settings gets the host kind (for self-hosted servers) and the model that looks into a comment; a host with no command shows the link and the branch's own diff.",
+   "Also: the gate on the Overview centres everything down to More options."
+  ]
+ },
+ {
+  "version": "0.46.0",
+  "date": "2026-11-19",
+  "commit": "d65cf21",
+  "summary": "Continue, Skip or Stop wherever the workflow stops, a main button and a Skip for every stage, and Create merge request / Go to MR in Branch & merge",
+  "notes": [
+   "Breaks: sessions carry TT_BREAK=elsewhere (when the toolbox has breaks.sh), so where a skill would ask \"continue, or stop here?\" or \"run the adversary challenge?\" it records the wait and ends its turn; the feature's page shows Continue / Skip / Stop (/api/gate), a skip is carried out by the toolbox's own script, and the running session is told to read the answer (with none open, Continue and Skip start one on the next step).",
+   "Every stage: the main button does the next thing and a Skip beside it leaves that stage out (off, with the toolbox's reason, where it can't be); at the merge step the main button opens the Branch & merge panel, and Skip merge finishes the feature without a request or a celebration.",
+   "Branch & merge: Create merge request (the merge session, opened with the project's chosen skill or the one Claude finds) or, once there is one, Go to MR."
+  ]
+ },
+ {
+  "version": "0.45.0",
+  "date": "2026-11-19",
+  "commit": "f5a3d4c",
+  "summary": "a commit you can trust and see into, steps you can skip, a Merge step with its own pulsing button",
+  "notes": [
+   "Commit: git failing is no longer shown as a clean branch; a file rewritten since you looked is refused; a held index lock, a detached HEAD and more files than are listed are reported instead of crashing or being passed over; Commit work takes only that unit's files. Click a file to see its diff, the work units that changed it, the edits the build recorded, and an external mark when nothing explains it.",
+   "Skip: Skip commit and Skip review go on to the merge step; leaving Review out in the Stages menu now does so on the server too; the unit gate says Continue without committing.",
+   "Merge: a Merge node after Review; its Branch & merge button pulses until the request is open; a per-project Settings choice of the skill that opens the request (listed from the project, the user and installed plugins, Auto by default) is passed to /tatty:merge, which names none itself; the page looks for the opened request every 30 s."
+  ]
+ },
+ {
+  "version": "0.44.0",
+  "date": "2026-11-19",
+  "commit": "a9316bb",
+  "summary": "wearing a theme also switches light/dark to the mode it looks best in, and wearing one with no preference gives your own mode back",
+  "notes": []
+ }
+]

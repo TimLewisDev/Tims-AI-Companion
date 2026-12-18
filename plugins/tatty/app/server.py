@@ -141,6 +141,15 @@ def plugin_version():
         return "0"
 
 
+def release_notes():
+    """The patch notes Settings shows: releases.json, made by tools/make-releases.py, newest first; [] when it is missing or unreadable."""
+    try:
+        notes = json.loads((HERE / "releases.json").read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        return []
+    return notes if isinstance(notes, list) else []
+
+
 def is_dev():
     """True for a dev build: Tatty run from a checkout on purpose (TATTY_DEV=1, which the
     "Tatty (dev)" shortcut and `tatty.sh dev` set), beside the release and never in its place. It
@@ -17417,6 +17426,8 @@ class Handler(BaseHTTPRequestHandler):
             return self.send(code, answer)
         if path == "/api/root":
             return self.send(200, root_info())
+        if path == "/api/releases":
+            return self.send(200, release_notes())
         if path == "/api/settings":
             return self.send(200, {**load_settings(), "unresolvedModels": unresolved_models(load_settings()),
                                    "version": plugin_version(), "update": update_view(st), "themesOn": THEMES_ON})
