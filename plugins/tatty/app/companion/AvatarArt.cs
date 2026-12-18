@@ -26,8 +26,8 @@ namespace TtCompanion
     //   </part><defs>gradients</defs></tatty>
     //
     // Shapes are SVG's path, circle, ellipse, rect, line and polygon, each drawn as a WPF
-    // Path in the drawing's own coordinates. TattyWindow.Apply puts the parts into the
-    // canvases TattyWindow.xaml names, so Avatar.cs moves them as it always has; the
+    // Path in the drawing's own coordinates. TattyFigure.Apply puts the parts into the
+    // canvases TattyFigure.xaml names, so Avatar.cs moves them as it always has; the
     // parts of an avatar's own that move (a tail, wings, a propeller) get a little idle
     // motion of their own here (Idle). The project number's badge (numtag) may be in Body or in a
     // leg; the window writes the number itself, where and how the badge says.

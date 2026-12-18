@@ -281,6 +281,29 @@ namespace TtCompanion
         public static System.Drawing.Rectangle WorkAreaUnderPointer() =>
             Forms.Screen.FromPoint(Forms.Cursor.Position).WorkingArea;
 
+        [DllImport("user32.dll", CharSet = CharSet.Unicode)] private static extern IntPtr FindWindow(string cls, string? name);
+        [DllImport("user32.dll", CharSet = CharSet.Unicode)] private static extern IntPtr FindWindowEx(IntPtr parent, IntPtr after, string cls, string? name);
+
+        // Where the taskbar perch stands (PerchWindow): the main taskbar's monitor, its work area, the
+        // taskbar's edge (true when it is along the bottom) and the left edge of the notification area
+        // (the tray icons and the clock), or the work area's right edge less a clock's width when the
+        // shell doesn't say.
+        public static (System.Drawing.Rectangle Work, bool Bottom, int TrayLeft) Taskbar()
+        {
+            var bar = FindWindow("Shell_TrayWnd", null);
+            if (bar == IntPtr.Zero || !GetWindowRect(bar, out var b))
+            {
+                var work = Forms.Screen.PrimaryScreen?.WorkingArea ?? WorkAreaUnderPointer();
+                return (work, true, work.Right - 220);
+            }
+            var screen = Forms.Screen.FromRectangle(System.Drawing.Rectangle.FromLTRB(b.Left, b.Top, b.Right, b.Bottom));
+            bool bottom = b.Width > b.Height && b.Top > screen.Bounds.Top + screen.Bounds.Height / 2;
+            int trayLeft = screen.WorkingArea.Right - 220;
+            var notify = FindWindowEx(bar, IntPtr.Zero, "TrayNotifyWnd", null);
+            if (bottom && notify != IntPtr.Zero && GetWindowRect(notify, out var n) && n.Width > 0 && n.Left > b.Left) trayLeft = n.Left;
+            return (screen.WorkingArea, bottom, trayLeft);
+        }
+
         public static System.Drawing.Rectangle WorkAreaOf(Window w)
         {
             var r = Rect(w);

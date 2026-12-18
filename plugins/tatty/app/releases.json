@@ -1,8 +1,18 @@
 [
  {
+  "version": "0.97.0",
+  "date": "2026-12-18",
+  "commit": "1caef15",
+  "summary": "a Tatty for each running feature, on a perch along the taskbar: every feature with a session going (its iterations included) gets a little Tatty of its own standing on the taskbar's top edge beside the tray, in place of the project's one, doing what that feature's sessions are doing and wearing a badge when it asks something; a question pops its Tatty out full size beside the bubble, one at a time, oldest first; each wears a look picked from the avatars and accessories you own, with the ones you star in the shop picked more often; a feature leaves 30 minutes after its last session unless it is pinned (Pin on its Features row, or on its Tatty's right-click menu, which also has Pop out, Put back and New look), and the perch's size is in Tatty's menu: Full, Small, Hidden until pointed at, or Off for the one Tatty as before",
+  "notes": [
+   "Server: perch.py (who is on the perch, and the looks), /api/perch, /api/pin and the shop's star action; pinned features count as Live on the Features page. tools/test-tatty-perch.py is the new perch section of test-tatty.sh. Tray app: the drawing is now TattyFigure.xaml, held by TattyWindow and by each Tatty on PerchWindow; the perches of several open projects line up beside the tray.",
+   "Not yet tried on a real desktop: the tray app was built and the perch drawn offscreen (Full, Small, Hidden), but where it sits on the taskbar, its clicks and menus, and a real question popping a Tatty out have not been seen running. docs/avatar-dock is the mock-up board the perch was chosen from."
+  ]
+ },
+ {
   "version": "0.96.0",
   "date": "2026-12-18",
-  "commit": "77f83d9",
+  "commit": "49d1244",
   "summary": "Jira is read and changed by script, not by a headless Claude: Settings > Jira takes your site, email and an Atlassian API token (checked with Jira before it is kept, protected for your Windows account and never shown to the page) and the board, each ticket's detail, moves between statuses and QA's Create in Jira are calls to Jira's REST API, so they cost no tokens and take a moment; the board is read when the Jira page opens and every five minutes after, and every new or changed ticket is read in the background with the cards and panels filling in as each lands, with no Load ticket click",
   "notes": [
    "The Jira model, MCP server and site settings are gone. tools/jira-stub.py stands in for Jira in the tests (TATTY_JIRA_BASE points the server at it) and tools/test-tatty-jira.py checks the REST calls and the description converters. Not yet tried against a real Jira site."

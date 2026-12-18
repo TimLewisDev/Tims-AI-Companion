@@ -1,0 +1,36 @@
+/* O1 Orbit and drawer */
+.o1 { position: absolute; right: 30px; bottom: 58px; pointer-events: none; }
+.o1-main { position: relative; width: 104px; height: 176px; display: flex; align-items: flex-end; justify-content: center; pointer-events: auto; }
+.o1.sz-small .o1-main { width: 74px; height: 125px; }
+.o1.hid .o1-main { width: 58px; height: 98px; }
+.o1-av { cursor: pointer; }
+.o1-av .dk-chip { margin-top: -2px; }
+/* the orbit: centred on the main avatar's head */
+.o1-orbit { position: absolute; left: 50%; top: 46%; width: 0; height: 0; }
+.o1-item { position: absolute; left: 0; top: 0; transform: translate(calc(var(--ox) - 50%), calc(var(--oy) - 50%));
+  transition: transform .34s cubic-bezier(.3,1.3,.5,1), opacity .2s; }
+.o1-item .dk-av { animation: o1-bob 4.2s ease-in-out infinite; animation-delay: var(--dl); }
+@keyframes o1-bob { 50% { transform: translateY(-5px); } }
+.o1.hid .o1-item { transform: translate(-50%, -50%) scale(.3); opacity: 0; pointer-events: none; }
+.o1.hid .o1-main:hover .o1-item, .o1.hid.held .o1-item { transform: translate(calc(var(--ox) - 50%), calc(var(--oy) - 50%)); opacity: 1; pointer-events: auto; }
+.o1.drawer .o1-orbit { display: none; }
+.dk-popper.o1-pop.side-top { align-items: flex-end; }
+.o1-pop .dk-bubble.tail-bottom::after { left: auto; right: 44px; }
+.o1-counts { position: absolute; z-index: 5; left: -24px; top: 12%; display: flex; flex-direction: column; gap: 3px; align-items: flex-end; }
+
+/* the drawer: out of his left side */
+.o1-drawer { position: absolute; right: 118px; bottom: 0; width: 400px; max-height: 620px; overflow: auto; padding: 10px 12px 12px; border-radius: 16px;
+  pointer-events: auto; animation: o1-out .3s cubic-bezier(.3,1.2,.5,1) both; }
+@keyframes o1-out { from { opacity: 0; transform: translateX(40px) scaleX(.85); } }
+.o1-dh { display: flex; align-items: center; gap: 8px; margin-bottom: 4px; }
+.o1-dh .grow, .o1-band .grow { flex: 1; }
+.o1-band { display: flex; align-items: center; gap: 6px; margin-top: 8px; padding: 4px 2px; font-size: 11.5px; color: var(--glass-dim, var(--dim)); border-top: 1px solid var(--glass-line, var(--line)); }
+.o1-band b { display: inline-grid; place-items: center; min-width: 16px; height: 16px; border-radius: 4px; font: 700 10.5px/1 "Segoe UI", sans-serif; color: #fff; background: var(--accent); }
+.o1-row { display: flex; align-items: center; gap: 10px; padding: 6px 6px; border-radius: 10px; }
+.o1-row:hover { background: var(--glass-hover, rgba(255,255,255,.06)); }
+.o1-row.main { background: color-mix(in srgb, var(--accent-engineering, #4c8dff) 12%, transparent); }
+.o1-txt { flex: 1; min-width: 0; font-size: 12.5px; }
+.o1-title { font-weight: 600; }
+.o1-sub { font-size: 11.5px; color: var(--glass-dim, var(--dim)); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.o1-sub.lv-needs, .o1-sub.lv-oops { color: #ef6b6b; }
+.o1-sub.lv-waiting { color: #d9a93a; }

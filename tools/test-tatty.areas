@@ -34,6 +34,8 @@ file	plugins/tatty/app/docmodels/*	docmodels
 file	tools/fixtures/viewers/*	docmodels
 file	tools/test-tatty-sections.py	sections
 file	tools/test-tatty-iterations.py	iterations
+file	tools/test-tatty-perch.py	perch
+file	plugins/tatty/app/perch.py	perch
 file	plugins/tatty/app/iterations.py	iterations
 file	plugins/tatty/app/web/iterations*	iterations
 file	plugins/tatty/app/sections.py	sections,features,startstep,iterations
@@ -62,10 +64,10 @@ banner	^updates	selfupdate,settings,launching,restart,hub,clone
 banner	^restarting	restart,settings,launching,selfupdate
 banner	^models	models,llms,settings,chats
 banner	^setting up LLM	clone,hub,llms
-banner	^features	features,newfeature,editdoc,startstep,views,root,milestones
+banner	^features	features,newfeature,editdoc,startstep,views,root,milestones,perch
 banner	^the Hub	hub,clone,cache
 banner	^milestones	milestones,coins,cache
-banner	^coins and the shop	coins
+banner	^coins and the shop	coins,perch
 banner	^branches	branches,worktrees,mergestep,startstep,archive,cache
 banner	^committing	commit
 banner	^the merge request page	mr,mergestep,commit
@@ -87,6 +89,7 @@ banner	^brainstorm	brainstorm,chats,documents
 file	plugins/tatty/app/web/notepad*	notepad,documents
 banner	^diagrams	diagrams
 banner	^iterations	iterations,features,branches
+banner	^the taskbar perch	perch
 banner	^tasks	tasks,taskwrite,taskmerge,taskfiles
 banner	^QA	qa
 banner	^archiving	archive

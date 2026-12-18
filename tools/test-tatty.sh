@@ -6992,6 +6992,20 @@ while IFS= read -r line; do
 done <"$T/iter.out"
 [ "$iter_rc" = 0 ] && ok "the iterations checks ran to the end" || bad "the iterations checks ran to the end" "exit $iter_rc: $(tail -n 3 "$T/iter.out")"
 fi
+if section perch; then
+echo "# the taskbar perch: a Tatty for each running feature"
+# tools/test-tatty-perch.py is run like the iterations checks: it keeps its own folders (a scratch home and root with
+# made-up features and sessions), prints a line a check in this script's own format, counted here.
+$PY -I "$root/tools/test-tatty-perch.py" >"$T/perch.out" 2>&1; perch_rc=$?
+while IFS= read -r line; do
+	case "$line" in
+	"ok "*) pass=$((pass + 1)) ;;
+	FAIL*) fail=$((fail + 1)) ;;
+	esac
+	case "$line" in "ok "* | *" passed, "*) ;; *) printf '%s\n' "$line" ;; esac
+done <"$T/perch.out"
+[ "$perch_rc" = 0 ] && ok "the perch checks ran to the end" || bad "the perch checks ran to the end" "exit $perch_rc: $(tail -n 3 "$T/perch.out")"
+fi
 section end # (a mark for TATTY_TIMES)
 echo "# close"
 expect "close" 0 bash "$W" close

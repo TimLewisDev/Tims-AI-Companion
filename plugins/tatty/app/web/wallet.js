@@ -207,6 +207,37 @@
   }
   new MutationObserver(() => { if (look !== null) sendLook(); }).observe(document.body, { attributes: true, attributeFilter: ["data-mode"] });
 
+  // The taskbar perch: a Tatty for each running (or pinned) feature, each in a look of its own picked from
+  // what is owned (server.py's "the taskbar perch"). The tray app draws them; the page bakes each look, as it
+  // does his, and tells the window again when one changes ("perch-look": {feature, art}). The window asks
+  // for them all again ("perch-looks") when it has a feature it has no drawing for.
+  const perchSent = new Map(); // feature -> the look last baked for it
+  let perchBusy = null, perchAgain = false;
+  async function sendPerch(all) {
+    if (typeof companion === "undefined" || !companion || typeof host === "undefined" || !host || !window.TattyAvatar) return;
+    if (all) perchSent.clear();
+    if (perchBusy) { perchAgain = true; return perchBusy; }
+    perchBusy = (async () => {
+      let p;
+      try { p = await api("/api/perch"); } catch { return; }
+      const mode = document.body.dataset.mode || "engineering", accent = TRAY_ACCENT[mode] || TRAY_ACCENT.engineering;
+      for (const f of p.features || []) {
+        const lk = f.look || {}, key = `${lk.avatar}|${JSON.stringify(lk.outfit || {})}|${mode}`;
+        if (!lk.avatar || perchSent.get(f.name) === key) continue;
+        try { tell("perch-look", JSON.stringify({ feature: f.name, art: TattyAvatar.bake(lk.avatar, lk.outfit || {}, accent) })); perchSent.set(f.name, key); } catch { }
+      }
+    })();
+    try { await perchBusy; } finally { perchBusy = null; }
+    if (perchAgain) { perchAgain = false; sendPerch(false); }
+  }
+  let perchSoon = null;
+  const perchLater = () => { clearTimeout(perchSoon); perchSoon = setTimeout(() => sendPerch(false), 400); };
+  if (typeof companion !== "undefined" && companion) {
+    perchLater();
+    new MutationObserver(perchLater).observe(document.body, { attributes: true, attributeFilter: ["data-mode"] });
+    if (typeof host !== "undefined" && host) host.addEventListener("message", m => { if (m.data === "perch-looks") sendPerch(true); });
+  }
+
   // ---------------------------------------------------------------- news
   document.addEventListener("tt-event", e => {
     const ev = e.detail;
@@ -215,8 +246,8 @@
       else if (typeof ev.balance === "number" && target === null) rollTo(ev.balance);
     } else if (ev.type === "wallet") {
       if (typeof ev.coins === "number" && !flights) rollTo(ev.coins, 500);
-      if (ev.ts * 1000 >= pageOpened - 5000) sendLook();
-    }
+      if (ev.ts * 1000 >= pageOpened - 5000) { sendLook(); perchLater(); }
+    } else if (ev.type === "perch" || ev.type === "pins" || (ev.type === "session" && ev.ts * 1000 >= pageOpened - 5000)) perchLater();
   });
 
   window.TattyWallet = {

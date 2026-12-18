@@ -1,0 +1,30 @@
+/* E1 Edge shelf */
+.e1 { position: absolute; right: 0; top: 50%; transform: translateY(-54%); display: flex; align-items: center; pointer-events: none; }
+.e1-tab, .e1-strip { pointer-events: auto; }
+.e1-strip { display: flex; flex-direction: column; gap: 4px; padding: 10px 10px 12px 10px; border-radius: 16px 0 0 16px; border-right: 0;
+  transition: transform .32s cubic-bezier(.3,1.2,.5,1), opacity .2s; }
+.e1.small .e1-strip { align-items: center; padding: 8px 8px 10px; gap: 6px; }
+.e1-wait { display: flex; justify-content: center; margin-bottom: 4px; }
+.e1-band { display: flex; align-items: center; gap: 6px; padding: 6px 4px 2px; font-size: 11.5px; color: var(--glass-dim, var(--dim)); }
+.e1-band + .e1-row, .e1-band + .e1-cell { margin-top: 2px; }
+.e1-row + .e1-band, .e1-cell + .e1-band { margin-top: 6px; border-top: 1px solid var(--glass-line, var(--line)); padding-top: 8px; }
+.e1-band b { display: inline-grid; place-items: center; min-width: 16px; height: 16px; border-radius: 4px; font: 700 10.5px/1 "Segoe UI", sans-serif; color: #fff; background: var(--accent); }
+.e1-band .e1-n { margin-left: auto; font-size: 11px; opacity: .8; }
+.e1-row { display: flex; align-items: center; gap: 11px; width: 220px; padding: 5px 8px 5px 6px; border-radius: 10px; }
+.e1-row:hover { background: var(--glass-hover, rgba(255,255,255,.06)); }
+.e1-txt { display: flex; flex-direction: column; line-height: 1.25; min-width: 0; }
+.e1-doing { font-size: 12px; color: var(--glass-dim, var(--dim)); }
+.e1-doing.lv-needs, .e1-doing.lv-oops { color: #ef6b6b; font-weight: 600; }
+.e1-doing.lv-waiting { color: #d9a93a; }
+.e1-doing.lv-celebrate { color: #d9b23a; font-weight: 600; }
+.e1-cell { padding: 3px 0; }
+
+/* Hidden: the strip slides off the edge; the tab is what is left */
+.e1-tab { display: none; position: absolute; right: 0; width: 18px; height: 108px; border-radius: 10px 0 0 10px; border-right: 0;
+  flex-direction: column; align-items: center; justify-content: center; gap: 8px; font: 700 11px/1 "Segoe UI", sans-serif; cursor: pointer; }
+.e1.hid .e1-tab { display: flex; }
+.e1-tabbang { display: grid; place-items: center; width: 15px; height: 15px; border-radius: 50%; background: #e5484d; color: #fff; font-size: 10px; animation: dk-bang 1.4s ease-in-out infinite; }
+.e1-tabn { color: var(--glass-dim, var(--dim)); }
+.e1.hid .e1-strip { transform: translateX(calc(100% + 6px)); opacity: 0; }
+.e1.hid:hover .e1-strip, .e1.hid.held .e1-strip { transform: none; opacity: 1; }
+.e1.hid:hover .e1-tab, .e1.hid.held .e1-tab { opacity: 0; }

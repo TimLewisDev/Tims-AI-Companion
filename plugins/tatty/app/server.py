@@ -76,6 +76,7 @@ import sections  # noqa: E402  which section each part of a feature is in, and t
 import iterations  # noqa: E402  a feature's iterations: bugs and tasks raised on it, each a feature of its own
 import docmodels  # noqa: E402  a feature's documents read into the models the document viewers draw
 import jirarest  # noqa: E402  Jira Cloud's REST API, called with the person's own API token
+import perch  # noqa: E402  the taskbar perch: which features have an avatar on it, and each one's look
 WEB = HERE / "web"
 STATIC = {"index.html": "text/html", "app.js": "text/javascript", "modes.js": "text/javascript",
           "models.js": "text/javascript", "hub.js": "text/javascript", "hub.css": "text/css",
@@ -3495,7 +3496,8 @@ def feature_summary(state, folder, detail=False, chains=None):
            "recent": [{"doc": d["doc"], "file": d["file"], "updated": d["updated"]} for d in sorted(docs, key=lambda d: -d["updated"])[:3]],
            "tasks": tasks, "merge": {**merge, "skill": merge_skill_get(), "mr": mr_counts(folder)}, "review": review, "decide": decide_view(state, folder), "validate": decide_view(state, folder, "validate"),
            "live": next(({"name": x["name"], "status": x["status"], "tag": x["tag"]} for x in sessions_of(state, folder)
-                         if x["status"] in ("starting", "running", "lost")), None)}
+                         if x["status"] in ("starting", "running", "lost")), None),
+           "pinned": folder.name in pins_load()}
     if detail:
         events = events_of(folder)
         plan = first_doc(docs, "Tech Plan")
@@ -3632,8 +3634,11 @@ def wallet_load(cat=None):
     log = w.get("log") if isinstance(w.get("log"), list) else []
     if fresh and coins:
         log = [{"ts": time.time(), "amount": coins, "reason": "Welcome to the shop"}]
+    # starred in the shop: the avatars and accessories the person likes best, which the perch picks more often
+    known = {x["id"] for x in cat["avatars"] + cat["items"]}
+    stars = [x for x in (w.get("stars") if isinstance(w.get("stars"), list) else []) if isinstance(x, str) and x in known]
     return {"coins": max(0, coins), "owned": owned, "avatar": avatar, "outfit": outfit, "theme": theme, "paid": paid,
-            "log": [e for e in log if isinstance(e, dict)][-WALLET_LOG:]}
+            "stars": list(dict.fromkeys(stars)), "log": [e for e in log if isinstance(e, dict)][-WALLET_LOG:]}
 
 
 def wallet_change(fn):
@@ -3653,7 +3658,7 @@ def wallet_view(w=None):
     project the wallet is (None where there is none: the Hub window)."""
     w = w or wallet_load()
     return {"coins": w["coins"], "owned": w["owned"], "avatar": w["avatar"], "outfit": w["outfit"], "theme": worn_theme(w),
-            "themesOn": THEMES_ON, "log": w["log"][-10:], "project": project_status()}
+            "stars": w["stars"], "themesOn": THEMES_ON, "log": w["log"][-10:], "project": project_status()}
 
 
 def wallet_glance():
@@ -3776,12 +3781,13 @@ def debug_lock(state, b):
 def shop_act(state, b):
     """The page's purchases and choices: (code, answer). action: buy {id} (an avatar, an accessory or a
     theme), wear {slot, id} (an accessory owned; id "" takes that spot's off), choose {id} (an avatar
-    owned), theme {id} (a theme owned: the one the app wears). A refusal says why, and (not enough
-    coins) how many more are needed."""
+    owned), theme {id} (a theme owned: the one the app wears), star {id, on} (an avatar or an accessory,
+    owned or not: starred ones are picked more often for the perch's avatars). A refusal says why, and
+    (not enough coins) how many more are needed."""
     cat = shop_catalogue()
     action, iid = str(b.get("action", "")), str(b.get("id", ""))
-    if action not in ("buy", "wear", "choose", "theme"):
-        return 400, {"error": "action: buy, wear, choose or theme"}
+    if action not in ("buy", "wear", "choose", "theme", "star"):
+        return 400, {"error": "action: buy, wear, choose, theme or star"}
     avatars = {a["id"]: a for a in cat["avatars"]}
     items = {i["id"]: i for i in cat["items"]}
     themes = {t["id"]: t for t in cat["themes"]}
@@ -3792,6 +3798,11 @@ def shop_act(state, b):
         return 409, {"error": THEMES_OFF_TEXT}
 
     def change(w):
+        if action == "star":
+            if iid not in avatars and iid not in items:
+                return 404, {"error": "there's no such avatar or accessory"}
+            w["stars"] = [x for x in w["stars"] if x != iid] + ([iid] if b.get("on") else [])
+            return 200, {}
         if action == "buy":
             thing = things.get(iid)
             if not thing:
@@ -3840,6 +3851,104 @@ def shop_act(state, b):
     view = wallet_view(w)
     state.emit("wallet", did=action, id=iid, slot=slot, **view)
     return 200, view
+
+
+# ---------------------------------------------------------------- the taskbar perch
+# The tray app stands one small avatar per feature with work going on along the top of the taskbar, beside
+# the tray (perch.py says which features, and each one's look). A feature stays for perch.STAY after its last
+# session was last heard from, and for as long as it is pinned: a pin keeps it on the perch and at the top of
+# the Features page's Live list until it is unpinned. A pin is the feature's, never an iteration's (an
+# iteration's sessions stand under its feature). The pins are <project home>/pins.json, the looks
+# <project home>/perch-looks.json; both change only under _PERCH_LOCK.
+
+_PERCH_LOCK = threading.Lock()
+
+
+def pins_file():
+    return project_home() / "pins.json"
+
+
+def perch_looks_file():
+    return project_home() / "perch-looks.json"
+
+
+def pins_load():
+    return list(dict.fromkeys(x for x in read_json(pins_file(), []) if isinstance(x, str) and x))
+
+
+def top_feature(name, its=None):
+    """The feature an iteration belongs to, else the name itself."""
+    rec = iterations.parent_of(its if its is not None else iterations_load(), name)
+    return rec["parent"] if rec else name
+
+
+def pin_set(state, b):
+    """Pin a feature to the perch and the Live list, or unpin it: {feature, on}. An iteration's name pins its feature."""
+    name = str(b.get("feature", "")).strip()
+    if feature_dir(name) is None:
+        return 404, {"error": "there's no such feature"}
+    name = top_feature(name)
+    on = bool(b.get("on"))
+    with _PERCH_LOCK:
+        pins = [p for p in pins_load() if p != name] + ([name] if on else [])
+        write_json(pins_file(), pins)
+    state.emit("pins", feature=name, on=on, pins=pins)
+    return 200, {"ok": True, "feature": name, "pinned": on, "pins": pins}
+
+
+def perch_members(state):
+    """perch.members over this window's sessions, questions waiting and pins."""
+    with state.cond:
+        views = [state.session_view(s) for s in state.sessions.values() if s.get("feature")]
+        asks = {qid: q.get("tag", "") for qid, q in state.questions.items()
+                if q.get("answers") is None and not q.get("declined") and q.get("tag")}
+    for v in views:
+        v["section"] = session_section(v)
+    its = iterations_load()
+    return perch.members(views, asks, pins_load(), lambda n: (iterations.parent_of(its, n) or {}).get("parent"),
+                         lambda n: area_dir("features", n) is not None)
+
+
+def perch_view(state):
+    """What the tray app stands on the perch: {features: [{name, title, stage, tags, sessions, live, pinned,
+    asks, last, look: {avatar, outfit}}], stay}. Looks not yet picked (or no longer all owned) are picked and kept."""
+    rows = perch_members(state)
+    cat = shop_catalogue()
+    w = wallet_load(cat)
+    with _PERCH_LOCK:
+        kept = read_json(perch_looks_file(), {})
+        looks, changed = perch.looks_for([r["name"] for r in rows], kept, w, cat)
+        if changed:
+            write_json(perch_looks_file(), {**kept, **looks})
+    titles = read_json(feature_titles_file(), {})
+    out = [{"name": r["name"], "title": feature_title(r["name"], rows=titles),
+            "stage": sections.SECTION_LABELS.get(r["section"], ""), "tags": r["tags"], "sessions": r["sessions"],
+            "live": r["live"], "pinned": r["pinned"], "asks": r["asks"], "last": r["last"], "look": looks[r["name"]]}
+           for r in rows]
+    return {"features": out, "stay": perch.STAY}
+
+
+def perch_act(state, b):
+    """The perch's own choices: look {feature} (a new look for it, picked again at random)."""
+    action, name = str(b.get("action", "")), str(b.get("feature", "")).strip()
+    if action != "look":
+        return 400, {"error": "action: look"}
+    if feature_dir(name) is None:
+        return 404, {"error": "there's no such feature"}
+    name = top_feature(name)
+    cat = shop_catalogue()
+    w = wallet_load(cat)
+    avatars, items = perch.owned_parts(w, cat)
+    with _PERCH_LOCK:
+        kept = read_json(perch_looks_file(), {})
+        was = kept.get(name) if isinstance(kept.get(name), dict) else {}
+        others = [m["name"] for m in perch_members(state) if m["name"] != name]
+        taken = [kept[o]["avatar"] for o in others if isinstance(kept.get(o), dict)] + [was.get("avatar")]
+        look = perch.pick_look(avatars, items, w["stars"], taken)
+        kept[name] = look
+        write_json(perch_looks_file(), kept)
+    state.emit("perch", feature=name, look=look)
+    return 200, {"ok": True, "feature": name, "look": look}
 
 
 # ---------------------------------------------------------------- branches and merging
@@ -17419,6 +17528,8 @@ class Handler(BaseHTTPRequestHandler):
             return self.send(200, hub_view(st))
         if path == "/api/wallet":
             return self.send(200, {**wallet_view(), "catalogue": shown_catalogue()})
+        if path == "/api/perch":
+            return self.send(200, perch_view(st))
         if path == "/api/events":
             since = int(q.get("since", ["0"])[0] or 0)
             with st.cond:
@@ -17808,6 +17919,12 @@ class Handler(BaseHTTPRequestHandler):
             return self.send(200, {"id": qid})
         if path == "/api/shop":
             code, answer = shop_act(st, b)
+            return self.send(code, answer)
+        if path == "/api/pin":
+            code, answer = pin_set(st, b)
+            return self.send(code, answer)
+        if path == "/api/perch":
+            code, answer = perch_act(st, b)
             return self.send(code, answer)
         if path == "/api/debug/coins":
             code, answer = debug_coins(st, b)

@@ -64,6 +64,24 @@ namespace TtCompanion
         private bool demoPulse; // the pulses, asked for from his menu rather than by a question
         private bool alertWaiting; // something called for the person that they have not opened yet
 
+        // The taskbar perch (PerchWindow): a little Tatty for each running or pinned feature, which
+        // stands in for the project's own Tatty while it has anyone on it. One with a question (or a
+        // milestone) pops out full size above it: `calling` names that feature ("" when it is the
+        // project's own Tatty who is calling: news no feature on the perch owns; null when nobody is).
+        // A person can pop any of them out by hand too, and put him back.
+        private PerchWindow? perch;
+        private readonly List<PerchFeature> perched = new();
+        private readonly Dictionary<string, string> perchArt = new();      // feature -> the page's bake of its look
+        private readonly Dictionary<string, TattyWindow> popped = new();   // feature -> his Tatty out of the perch
+        private readonly HashSet<string> poppedByHand = new();
+        private string? calling;
+        private readonly Dictionary<string, (string Tag, string Feature)> askFrom = new(); // open question -> its session and feature
+        private readonly List<string> askOrder = new();                    // the open questions, oldest first
+        private readonly Dictionary<string, DateTime> oopsOf = new();      // session tag -> until when its failed tool shows
+        private bool perchStale = true, perchFetching, perchPutAway;
+        private DateTime perchFetched = DateTime.MinValue, looksAsked = DateTime.MinValue;
+        private bool PerchOn => HasAvatar && settings.Perch != "off";
+
         protected override void OnStartup(StartupEventArgs e)
         {
             base.OnStartup(e);
@@ -105,6 +123,12 @@ namespace TtCompanion
             tatty.PoseChanged += pose => effects.Sleeping(pose == Pose.Asleep && tatty.IsVisible);
             // The same face in the taskbar, in Alt-Tab and in the tray.
             tatty.Icon = bubble.Icon = WindowIcon();
+            if (HasAvatar)
+            {
+                perch = new PerchWindow(project + (Dev ? ".dev" : "")) { Size = PerchSizeOf(settings.Perch) };
+                perch.Clicked += OpenFeature;
+                perch.RightClicked += ShowFeatureMenu;
+            }
             // The button that is always there, whether or not anything is on screen.
             proxy = new TaskbarProxy(WindowIcon());
             if (Dev) tatty.Title = bubble.Title = proxy.Title = "Tatty (DEV)";
@@ -215,6 +239,8 @@ namespace TtCompanion
             if (project.Length == 0) return;
             var title = number > 0 ? $"Tatty - {projectName} ({number})" : $"Tatty - {projectName}";
             tatty.SetNumber(number);
+            perch?.SetNumber(number);
+            foreach (var w in popped.Values) w.SetNumber(number);
             if (Dev) title += " (DEV)";
             tatty.Title = bubble.Title = proxy.Title = title;
             if (tray != null) tray.Text = title.Length > 63 ? title.Substring(0, 63) : title;
@@ -229,6 +255,9 @@ namespace TtCompanion
             since = -1;
             failures = 0;
             openAsks.Clear();
+            askFrom.Clear();
+            askOrder.Clear();
+            perchStale = true;
         }
 
         private static string PageUrl((int Port, string Token) info) =>
@@ -299,21 +328,25 @@ namespace TtCompanion
             else if (kind == "tool-done")
             {
                 w.Tool = "";
-                if (!backlog && ev.TryGetProperty("ok", out var ok) && ok.ValueKind == JsonValueKind.False) oopsUntil = DateTime.UtcNow + Oops;
+                if (!backlog && ev.TryGetProperty("ok", out var ok) && ok.ValueKind == JsonValueKind.False) oopsUntil = oopsOf[tag] = DateTime.UtcNow + Oops;
             }
         }
 
         private static string Str(JsonElement ev, string name) =>
             ev.TryGetProperty(name, out var v) && v.ValueKind == JsonValueKind.String ? v.GetString() ?? "" : "";
 
-        private string Doing()
+        private string Doing() => Doing(_ => true, openAsks.Count, oopsUntil);
+
+        // The same for some of the sessions (a feature's, on the perch), its questions and its failed tool.
+        private string Doing(Func<string, bool> mine, int asks, DateTime oops)
         {
             var now = DateTime.UtcNow;
             foreach (var tag in work.Where(kv => now - kv.Value.Seen > Quiet).Select(kv => kv.Key).ToList()) work.Remove(tag);
-            if (openAsks.Count > 0) return "needs";
-            if (now < oopsUntil) return "oops";
-            var live = work.Values.Where(w => w.Turn || w.Agents > 0).ToList();
-            bool waiting = work.Values.Any(w => !w.Turn && w.Shells > 0);
+            if (asks > 0) return "needs";
+            if (now < oops) return "oops";
+            var ours = work.Where(kv => mine(kv.Key)).Select(kv => kv.Value).ToList();
+            var live = ours.Where(w => w.Turn || w.Agents > 0).ToList();
+            bool waiting = ours.Any(w => !w.Turn && w.Shells > 0);
             if (live.Any(w => w.Agents > 0)) return "delegating";
             var tool = live.Where(w => w.Tool.Length > 0 && now - w.ToolAt < ToolQuiet).OrderByDescending(w => w.ToolAt).Select(w => w.Tool).FirstOrDefault();
             if (tool != null)
@@ -342,14 +375,36 @@ namespace TtCompanion
                 bool first = since < 0;
                 bool question = false, anything = false;
                 string? finished = null; // the loudest milestone in this batch
+                string finishedBy = "";  // the feature it was for
                 foreach (var ev in events.EnumerateArray())
                 {
                     since = ev.GetProperty("seq").GetInt32();
                     anything = true;
                     string type = ev.GetProperty("type").GetString() ?? "";
-                    if (type == "ask") { openAsks.Add(ev.GetProperty("id").GetString() ?? ""); question = true; }
-                    else if (type == "answered") openAsks.Remove(ev.GetProperty("id").GetString() ?? "");
-                    else if (type == "milestone") finished = Louder(finished, Tier(ev));
+                    if (type is "session" or "ask" or "answered" or "pins" or "perch" or "wallet") perchStale = true;
+                    if (type == "ask")
+                    {
+                        string id = ev.GetProperty("id").GetString() ?? "";
+                        openAsks.Add(id);
+                        askFrom[id] = (Str(ev, "tag"), Str(ev, "feature"));
+                        askOrder.Remove(id);
+                        askOrder.Add(id);
+                        question = true;
+                    }
+                    else if (type == "answered")
+                    {
+                        string id = ev.GetProperty("id").GetString() ?? "";
+                        openAsks.Remove(id);
+                        askFrom.Remove(id);
+                        askOrder.Remove(id);
+                        later.Remove(id);
+                    }
+                    else if (type == "milestone")
+                    {
+                        var louder = Louder(finished, Tier(ev));
+                        if (louder != finished || finishedBy.Length == 0) finishedBy = Str(ev, "feature");
+                        finished = louder;
+                    }
                     else if (type == "session") SessionEvent(ev);
                     else if (type == "activity") ActivityEvent(ev, first);
                 }
@@ -357,6 +412,23 @@ namespace TtCompanion
                 // still waiting and nothing else, or a window opened beside a
                 // day's work would arrive mid-party.
                 if (first) { since = Math.Max(since, 0); question = openAsks.Count > 0; finished = null; anything = false; }
+                // The perch: who is on it (asked again whenever something it shows may have changed), what
+                // each is doing, and who pops out for the news. Before the news, so the right one says it.
+                if (PerchOn)
+                {
+                    if (perchStale && (question || finished != null || first)) await RefreshPerch();
+                    else if (perchStale || DateTime.UtcNow - perchFetched > TimeSpan.FromSeconds(20)) _ = RefreshPerch();
+                    TellPerch();
+                    if (anything) perch!.Stir();
+                    bool callingAsks = calling != null && Pending.Any(id => (PerchOfAsk(id) ?? "") == calling);
+                    if (Pending.Any() && !callingAsks)
+                    {
+                        // one at a time, the oldest first: the rest wait with a badge on the perch
+                        CallFor(Pending.Select(id => PerchOfAsk(id) ?? "").First());
+                        if (!question) { PopUp(activate: false); Caller()?.Alert(); }
+                    }
+                    else if (openAsks.Count == 0 && finished != null) CallFor(PerchOf("", finishedBy) ?? "");
+                }
                 // What the project is doing goes first, so that an open question has
                 // already shut out everything else by the time anything plays: he asks,
                 // and a milestone in the same breath gets its confetti but not his jump.
@@ -368,7 +440,7 @@ namespace TtCompanion
                 if (question) Asked();
                 if (finished != null) Celebrate(finished == "big", quiet: question);
                 effects.Asking(Waiting);
-                if (openAsks.Count == 0 && bubble.IsShown && !tuck.IsEnabled) tuck.Start();
+                if (openAsks.Count == 0 && (bubble.IsShown || AutoPopped) && !tuck.IsEnabled) tuck.Start();
                 if (openAsks.Count > 0) tuck.Stop();
             }
             catch (Exception)
@@ -407,7 +479,9 @@ namespace TtCompanion
         // quiet leaves the flourish out when the question's chime has just played.
         private void Celebrate(bool big, bool quiet = false)
         {
-            tatty.Celebrate(big);
+            var who = Caller() ?? tatty;
+            who.Celebrate(big);
+            effects.PlaceOn(who);
             effects.Confetti(big);
             if (!quiet) sounds.Play(big ? Sounds.Cue.Complete : Sounds.Cue.Milestone);
         }
@@ -417,7 +491,7 @@ namespace TtCompanion
         // how many are still open.
         private void Asked()
         {
-            tatty.Alert();
+            (Caller() ?? tatty).Alert();
             sounds.Play(Sounds.Cue.Question);
         }
 
@@ -592,15 +666,23 @@ namespace TtCompanion
         private void PopUp(bool activate)
         {
             tuck.Stop();
-            if (HasAvatar && !tatty.IsVisible) tatty.Show();
-            if (HasAvatar && !tattyPlaced) PlaceTatty();
+            perchPutAway = false;
+            ShowPerch();
+            // Who comes out: the Tatty popped out of the perch for what is calling, else the project's own
+            // (when there is no perch, nobody is on it, or the news is no feature's), else nobody: the
+            // bubble stands over the perch.
+            var who = Caller();
+            if (who == tatty && !tatty.IsVisible) tatty.Show();
+            if (who == tatty && !tattyPlaced) PlaceTatty();
+            if (who != tatty && tatty.IsVisible && PerchOn && perch!.HasSlots) Tuck(tatty);
+            if (who != null) effects.PlaceOn(who);
             if (!bubble.IsVisible) bubble.Show();
             if (Native.IsMinimised(bubble)) bubble.Restore();
             if (!bubble.IsExpanded) PlaceBubble();
-            if (HasAvatar)
+            if (who != null)
             {
-                tatty.Poke(); // being brought out is something happening: wake up
-                tatty.Hop();
+                who.Poke(); // being brought out is something happening: wake up
+                who.Hop();
             }
             bubble.Post("shown");
             if (activate) bubble.Activate();
@@ -655,8 +737,23 @@ namespace TtCompanion
         private void Tuck(bool keepTatty)
         {
             bubble.Hide();
-            if (keepTatty) return;
-            tatty.Hide();
+            // the Tatty popped out for the news goes back on the perch; one popped out by hand stays, unless
+            // it is "away with all of it", which puts the perch away too until something happens
+            if (!string.IsNullOrEmpty(calling) && !poppedByHand.Contains(calling)) PutBack(calling);
+            calling = null;
+            if (!keepTatty)
+            {
+                foreach (var name in popped.Keys.ToList()) PutBack(name);
+                if (perch != null && perch.IsVisible) { perchPutAway = true; perch.Hide(); }
+            }
+            if (keepTatty && !(PerchOn && perch!.HasSlots)) return;
+            Tuck(tatty);
+        }
+
+        // The project's own Tatty steps away (the perch stands in for him, or everything is put away).
+        private void Tuck(TattyWindow who)
+        {
+            who.Hide();
             effects.Clear();
             tattyPlaced = false;
         }
@@ -674,6 +771,8 @@ namespace TtCompanion
         {
             if (Native.IsOurs(hwnd) || Native.IsShellOrDesktop(hwnd) || Native.CoversItsMonitor(hwnd)) return;
             if (tatty.IsVisible) Native.KeepOnTop(tatty, true);
+            if (perch != null && perch.IsVisible) Native.KeepOnTop(perch, true);
+            foreach (var w in popped.Values) if (w.IsVisible) Native.KeepOnTop(w, true);
             if (bubble.IsShown && !bubble.IsExpanded) Native.KeepOnTop(bubble, true);
             if (effects.IsVisible) Native.KeepOnTop(effects, true); // after Tatty: the confetti is in front of him
         }
@@ -683,7 +782,7 @@ namespace TtCompanion
             // Not while there's something to answer, the person is in it, it's the
             // full panel, or it's already down in the taskbar.
             if (openAsks.Count > 0 || bubble.IsExpanded || bubble.IsActive || bubble.IsMouseOver
-                || tatty.IsMouseOver || Native.IsMinimised(bubble)) return;
+                || tatty.IsMouseOver || popped.Values.Any(w => w.IsMouseOver) || (perch?.IsMouseOver ?? false) || Native.IsMinimised(bubble)) return;
             tuck.Stop();
             TuckAway();
         }
@@ -713,10 +812,12 @@ namespace TtCompanion
                 case "mode": SetAccent(arg); break;
                 // What he looks like: the avatar chosen in the shop, in what he wears (AvatarArt.cs).
                 case "avatar": tatty.SetAvatar(arg); break;
+                // A feature's look on the perch ({feature, art}), baked by the page (wallet.js's sendPerch).
+                case "perch-look": PerchLook(arg); break;
             }
         }
 
-        // TtAccent is what TattyWindow.xaml draws him with (App.xaml): swapping
+        // TtAccent is what TattyFigure.xaml draws him with (App.xaml): swapping
         // the brush redraws him, because every use is a DynamicResource.
         private void SetAccent(string? mode)
         {
@@ -747,7 +848,18 @@ namespace TtCompanion
         private void PlaceBubbleOnce()
         {
             if (bubble.IsExpanded) return;
-            if (!HasAvatar)
+            var anchor = Caller();
+            if (anchor != null && !anchor.IsVisible) anchor = null;
+            if (HasAvatar && anchor == null && perch != null && perch.IsVisible)
+            {
+                // Nobody out: over the perch's right end.
+                var p = Native.Rect(perch);
+                var pa = Native.WorkAreaOf(perch);
+                var bs = Native.Rect(bubble);
+                Native.MoveTo(bubble, Math.Clamp(p.Right - bs.Width, pa.Left, Math.Max(pa.Left, pa.Right - bs.Width)), Math.Max(pa.Top, p.Top - bs.Height - 6));
+                return;
+            }
+            if (!HasAvatar || anchor == null)
             {
                 // Nobody to stand beside: the corner of the screen the pointer is on, as Tatty himself would take.
                 var area = Native.WorkAreaUnderPointer();
@@ -755,13 +867,13 @@ namespace TtCompanion
                 Native.MoveTo(bubble, Math.Max(area.Left, area.Right - size.Width - 24), Math.Max(area.Top, area.Bottom - size.Height - 8));
                 return;
             }
-            var wa = Native.WorkAreaOf(tatty);
-            var t = Native.Rect(tatty);
+            var wa = Native.WorkAreaOf(anchor);
+            var t = Native.Rect(anchor);
             var b = Native.Rect(bubble);
             // Off Tatty himself, not off his window: it keeps empty strips above
             // and below him to jump and sit in (TattyWindow's insets), and a
             // bubble floating over one of them would just look misplaced.
-            double s = Native.Scale(tatty);
+            double s = Native.Scale(anchor);
             int top = t.Top + (int)(TattyWindow.TopInset * s), bottom = t.Bottom - (int)(TattyWindow.BottomInset * s);
             int x = t.Right - b.Width, y = top - b.Height - 6;
             if (y < wa.Top) { x = t.Left - b.Width - 6; y = bottom - b.Height; }
@@ -769,6 +881,283 @@ namespace TtCompanion
             y = Math.Clamp(y, wa.Top, Math.Max(wa.Top, wa.Bottom - b.Height));
             Native.MoveTo(bubble, x, y);
         }
+
+        // ------------------------------------------------------------ the taskbar perch
+
+        private static PerchSize PerchSizeOf(string id) => id switch { "small" => PerchSize.Small, "hidden" => PerchSize.Hidden, _ => PerchSize.Full };
+
+        // Questions the person sent back to the perch for later (a popped-out Tatty put back while
+        // they waited): they keep their badge, and the next question pops out instead.
+        private readonly HashSet<string> later = new();
+
+        // Who is on the perch: /api/perch (server.py's "the taskbar perch").
+        private async Task RefreshPerch()
+        {
+            if (perch == null || perchFetching) return;
+            perchFetching = true;
+            perchStale = false;
+            perchFetched = DateTime.UtcNow;
+            try
+            {
+                var text = await http.GetStringAsync("/api/perch");
+                using var doc = JsonDocument.Parse(text);
+                var list = new List<PerchFeature>();
+                foreach (var f in doc.RootElement.GetProperty("features").EnumerateArray())
+                    list.Add(new PerchFeature
+                    {
+                        Name = Str(f, "name"), Title = Str(f, "title"), Stage = Str(f, "stage"),
+                        Tags = Strs(f, "tags"), Asks = Strs(f, "asks"),
+                        Live = f.TryGetProperty("live", out var l) && l.ValueKind == JsonValueKind.True,
+                        Pinned = f.TryGetProperty("pinned", out var p) && p.ValueKind == JsonValueKind.True,
+                    });
+                perched.Clear();
+                perched.AddRange(list.Where(f => f.Name.Length > 0));
+                ShowPerch();
+            }
+            catch (Exception) { }
+            finally { perchFetching = false; }
+        }
+
+        private static string[] Strs(JsonElement ev, string name) =>
+            ev.TryGetProperty(name, out var v) && v.ValueKind == JsonValueKind.Array
+                ? v.EnumerateArray().Where(x => x.ValueKind == JsonValueKind.String).Select(x => x.GetString() ?? "").ToArray()
+                : Array.Empty<string>();
+
+        // The perch as it should be now: its Tattys, their looks and what each is doing. It is out while
+        // anyone is on it (unless everything was put away), and the project's own Tatty steps aside for it.
+        private void ShowPerch()
+        {
+            if (perch == null) return;
+            if (!PerchOn)
+            {
+                foreach (var name in popped.Keys.ToList()) PutBack(name);
+                if (perch.IsVisible) perch.Hide();
+                return;
+            }
+            perch.Update(perched);
+            foreach (var f in perched) if (perchArt.TryGetValue(f.Name, out var art)) perch.SetArt(f.Name, art);
+            foreach (var gone in popped.Keys.Where(n => !perched.Any(f => f.Name == n)).ToList()) PutBack(gone);
+            TellPerch();
+            // a feature with no drawing yet: the page bakes them all again (now and then, in case it hasn't loaded)
+            if (perched.Any(f => !perchArt.ContainsKey(f.Name)) && DateTime.UtcNow - looksAsked > TimeSpan.FromSeconds(15))
+            {
+                looksAsked = DateTime.UtcNow;
+                bubble.Post("perch-looks");
+            }
+            bool want = perch.HasSlots && !perchPutAway;
+            if (want && !perch.IsVisible) perch.Show();
+            else if (!want && perch.IsVisible) perch.Hide();
+            if (want && calling != "" && tatty.IsVisible) Tuck(tatty);
+            else if (!perch.HasSlots && settings.StayVisible && !perchPutAway && !tatty.IsVisible) { tatty.Show(); PlaceTatty(); }
+        }
+
+        // What each Tatty on the perch (and each popped out) is doing: his feature's sessions only.
+        private void TellPerch()
+        {
+            if (perch == null || !PerchOn) return;
+            foreach (var f in perched)
+            {
+                int asks = openAsks.Count(id => PerchOfAsk(id) == f.Name);
+                var oops = f.Tags.Select(t => oopsOf.TryGetValue(t, out var u) ? u : DateTime.MinValue).DefaultIfEmpty(DateTime.MinValue).Max();
+                var state = Doing(tag => f.Tags.Contains(tag), asks, oops);
+                perch.SetDoing(f.Name, state, asks);
+                if (popped.TryGetValue(f.Name, out var w)) { w.SetActivity(state); w.HasBadge = asks > 0; }
+            }
+        }
+
+        // Which Tatty on the perch a session's (or a feature's) news is for: the feature whose sessions
+        // include it, else the feature itself or the one it is an iteration of (<feature>-B1). Null: none.
+        private string? PerchOf(string tag, string feature)
+        {
+            if (tag.Length > 0) foreach (var f in perched) if (f.Tags.Contains(tag)) return f.Name;
+            if (feature.Length > 0)
+                foreach (var f in perched)
+                    if (feature == f.Name || feature.StartsWith(f.Name + "-", StringComparison.Ordinal)) return f.Name;
+            return null;
+        }
+
+        private string? PerchOfAsk(string id)
+        {
+            if (askFrom.TryGetValue(id, out var a) && PerchOf(a.Tag, a.Feature) is string name) return name;
+            return perched.FirstOrDefault(f => f.Asks.Contains(id))?.Name;
+        }
+
+        // The questions that may pop a Tatty out: open, and not sent back for later.
+        private IEnumerable<string> Pending => askOrder.Where(id => openAsks.Contains(id) && !later.Contains(id));
+
+        // Who acts out the news and has the bubble beside him: the Tatty popped out for what is calling,
+        // else the project's own Tatty (no perch, nobody on it, or news no feature on it owns), else
+        // nobody (the bubble stands over the perch).
+        private TattyWindow? Caller()
+        {
+            if (!HasAvatar) return null;
+            if (!PerchOn) return tatty;
+            if (!string.IsNullOrEmpty(calling) && popped.TryGetValue(calling, out var w)) return w;
+            if (calling == "" || !perch!.HasSlots) return tatty;
+            return null;
+        }
+
+        // Whether a Tatty is out for the news, so the tuck's clock runs even with no bubble to tuck.
+        private bool AutoPopped => !string.IsNullOrEmpty(calling) && !poppedByHand.Contains(calling);
+
+        // The news is this feature's ("" : the project's own Tatty's): he pops out, and whoever was out
+        // for the last news goes back.
+        private void CallFor(string name)
+        {
+            if (calling == name) return;
+            if (!string.IsNullOrEmpty(calling) && !poppedByHand.Contains(calling)) PutBack(calling);
+            calling = name;
+            if (name.Length > 0) PopOut(name);
+        }
+
+        // His Tatty, full size, standing above his place on the perch (where it shows faintly meanwhile).
+        private TattyWindow PopOut(string name)
+        {
+            if (perch != null && !perch.IsVisible && perch.HasSlots) { perchPutAway = false; ShowPerch(); }
+            if (!popped.TryGetValue(name, out var w))
+            {
+                w = new TattyWindow(saved: false) { Icon = tatty.Icon, Title = tatty.Title };
+                w.SetAvatar(perchArt.TryGetValue(name, out var art) ? art : AvatarArt.Saved());
+                w.SetNumber(number);
+                w.ToolTip = $"{name}: click to open it, drag to move, right-click for more";
+                w.Clicked += () => PoppedClicked(name);
+                w.RightClicked += () => ShowFeatureMenu(name);
+                w.Moved += () =>
+                {
+                    if (calling != name) return;
+                    effects.PlaceOn(w);
+                    if (bubble.IsShown && !bubble.IsExpanded) PlaceBubble();
+                };
+                popped[name] = w;
+            }
+            if (!w.IsVisible) { w.Show(); StandAbove(name, w); }
+            perch?.SetOut(name, true);
+            TellPerch();
+            return w;
+        }
+
+        private void StandAbove(string name, TattyWindow w)
+        {
+            var t = Native.Rect(w);
+            var slot = perch?.SlotRect(name);
+            if (slot == null)
+            {
+                var area = Native.WorkAreaUnderPointer();
+                Native.MoveTo(w, Math.Max(area.Left, area.Right - t.Width - 24), area.Bottom - t.Height - 8);
+                return;
+            }
+            var r = slot.Value;
+            var wa = Native.WorkAreaOf(perch!);
+            int x = r.Left + r.Width / 2 - t.Width / 2;
+            int y = r.Top - t.Height + (int)(TattyWindow.BottomInset * Native.Scale(w));
+            Native.MoveTo(w, Math.Clamp(x, wa.Left, Math.Max(wa.Left, wa.Right - t.Width)), Math.Max(wa.Top, y));
+        }
+
+        private void PutBack(string name)
+        {
+            if (popped.Remove(name, out var w)) w.Close();
+            poppedByHand.Remove(name);
+            perch?.SetOut(name, false);
+            if (calling == name) { calling = null; effects.Clear(); }
+        }
+
+        // Put back by the person: a question he was out for waits for later, with its badge.
+        private void PutBackByHand(string name)
+        {
+            foreach (var id in openAsks.Where(id => PerchOfAsk(id) == name)) later.Add(id);
+            bool wasCalling = calling == name;
+            PutBack(name);
+            if (wasCalling && bubble.IsShown && !bubble.IsExpanded) PlaceBubble();
+        }
+
+        private void PoppedClicked(string name)
+        {
+            if (calling == name && alertWaiting) { OpenAlert(); return; }
+            OpenFeature(name);
+        }
+
+        // A Tatty on the perch (or popped out) clicked: the full panel, on his feature's page.
+        private void OpenFeature(string name)
+        {
+            perch?.Poke(name);
+            PopUp(activate: false);
+            if (bubble.IsExpanded) Native.BringToFront(bubble); else bubble.SetExpanded(true);
+            bubble.Activate();
+            bubble.Post("go:#feature/" + Uri.EscapeDataString(name));
+        }
+
+        // A feature's look, from the page: {feature, art}.
+        private void PerchLook(string? arg)
+        {
+            try
+            {
+                using var doc = JsonDocument.Parse(arg ?? "{}");
+                string name = Str(doc.RootElement, "feature"), art = Str(doc.RootElement, "art");
+                if (name.Length == 0 || art.Length == 0) return;
+                perchArt[name] = art;
+                perch?.SetArt(name, art);
+                if (popped.TryGetValue(name, out var w)) w.SetAvatar(art);
+            }
+            catch (JsonException) { }
+        }
+
+        // A right-click on a Tatty on the perch, or on one popped out of it.
+        private void ShowFeatureMenu(string name)
+        {
+            var f = perched.FirstOrDefault(x => x.Name == name);
+            var m = new Forms.ContextMenuStrip();
+            m.Items.Add(new Forms.ToolStripMenuItem(f != null && f.Title.Length > 0 ? $"{name} · {Clip(f.Title, 48)}" : name) { Enabled = false });
+            m.Items.Add(new Forms.ToolStripSeparator());
+            m.Items.Add("Open the feature", null, (_, _) => OpenFeature(name));
+            if (popped.ContainsKey(name)) m.Items.Add("Put back on the perch", null, (_, _) => PutBackByHand(name));
+            else m.Items.Add("Pop out", null, (_, _) => { poppedByHand.Add(name); PopOut(name); });
+            bool pinned = f?.Pinned ?? false;
+            m.Items.Add(pinned ? "Unpin" : "Pin: keep him until unpinned", null, async (_, _) => await PostPerch("/api/pin", new { feature = name, on = !pinned }));
+            m.Items.Add("New look", null, async (_, _) => await PostPerch("/api/perch", new { action = "look", feature = name }));
+            m.Items.Add(new Forms.ToolStripSeparator());
+            m.Items.Add(PerchMenu(refresh: false));
+            m.Closed += (_, _) => Dispatcher.BeginInvoke(DispatcherPriority.Background, new Action(m.Dispose));
+            var at = Native.Pointer();
+            m.Show(at.X, at.Y);
+        }
+
+        private async Task PostPerch(string path, object body)
+        {
+            try
+            {
+                using var r = await http.PostAsync(path, new StringContent(JsonSerializer.Serialize(body), Encoding.UTF8, "application/json"));
+            }
+            catch (Exception) { }
+            perchStale = true;
+        }
+
+        // The perch's size, or none (the project's own Tatty, as before): in his menu and each perch Tatty's.
+        private Forms.ToolStripMenuItem PerchMenu(bool refresh)
+        {
+            var m = new Forms.ToolStripMenuItem("Taskbar perch");
+            foreach (var (id, words) in new[] { ("full", "Full size"), ("small", "Small"), ("hidden", "Hidden until pointed at"), ("off", "Off: one Tatty for the project") })
+            {
+                var item = new Forms.ToolStripMenuItem(words) { Checked = settings.Perch == id };
+                item.Click += (_, _) => SetPerch(id);
+                if (refresh) freshen += () => item.Checked = settings.Perch == id;
+                m.DropDownItems.Add(item);
+            }
+            return m;
+        }
+
+        private void SetPerch(string id)
+        {
+            settings.Perch = id;
+            settings.Save();
+            if (perch == null) return;
+            if (id != "off") perch.Size = PerchSizeOf(id);
+            ShowPerch();
+            if (id == "off" && (bubble.IsShown || settings.StayVisible) && !tatty.IsVisible) { tatty.Show(); PlaceTatty(); }
+            if (id != "off") _ = RefreshPerch();
+        }
+
+        private static string Clip(string s, int n) => s.Length <= n ? s : s.Substring(0, n - 1) + "…";
+
 
         // ------------------------------------------------------------ his menu
 
@@ -816,6 +1205,7 @@ namespace TtCompanion
             if (HasAvatar)
             {
                 menu.Items.Add(PreviewMenu());
+                menu.Items.Add(PerchMenu(refresh: true));
                 menu.Items.Add(new Forms.ToolStripSeparator());
                 // What Tatty is like to have around: whether he moves, whether he
                 // makes a noise, whether he throws confetti, and whether he goes away
@@ -836,7 +1226,7 @@ namespace TtCompanion
                 menu.Items.Add(Choice("Keep Tatty on the desktop", () => settings.StayVisible, on =>
                 {
                     settings.StayVisible = on;
-                    if (!on || tatty.IsVisible) return;
+                    if (!on || tatty.IsVisible || (PerchOn && perch!.HasSlots)) return; // (the perch is always out while anyone is on it)
                     tatty.Show();
                     PlaceTatty();
                 }));

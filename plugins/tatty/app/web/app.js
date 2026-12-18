@@ -987,6 +987,8 @@ if (companion) {
     else if (m.data === "restored") maximised(false);
     else if (m.data === "shown") scrollFeed();
     else if (m.data === "open-alert") openAlert(true);
+    // a Tatty on the taskbar perch was clicked: the host has made the window big; go to his feature
+    else if (typeof m.data === "string" && m.data.startsWith("go:#")) { location.hash = m.data.slice(3); expand(true); }
   });
 }
 

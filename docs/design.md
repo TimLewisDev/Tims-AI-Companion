@@ -223,7 +223,7 @@ rebuilds from the plugin's own, possibly newer, sources) and falls back to
 
 Tatty is meant to be noticed when it matters and good company when it doesn't.
 Three files do that, and the drawing stays out of all of them:
-`TattyWindow.xaml` is a drawing with every moving part named, `Avatar.cs`
+`TattyFigure.xaml` is a drawing with every moving part named (the desktop's `TattyWindow` holds one, and so does each Tatty on the taskbar perch), `Avatar.cs`
 animates those parts, `Effects.cs` throws things about him and `Sounds.cs` makes
 the noise.
 
@@ -336,6 +336,59 @@ the noise.
   turned off. The page does the same thing for `prefers-reduced-motion`, where
   the card says it just as well.
 
+## The taskbar perch
+
+A project runs several features at once, so one Tatty for the whole project can't say which one is busy,
+stuck or asking. The **perch** gives each feature with work going on a little Tatty of its own, standing
+along the top edge of the taskbar beside the tray, and it takes the place of the project's own Tatty while
+anyone is on it. The mock-ups it was chosen from are in `docs/avatar-dock/` (P1, "Taskbar perch").
+
+- **Who is on it** (`perch.py`'s `members`, `server.py`'s "the taskbar perch"): a feature while one of its
+  sessions is starting or running, while a question from one of them waits, for **30 minutes** after its
+  last session was last heard from (`STAY`), and for as long as it is **pinned**. An iteration's sessions
+  (`<feature>-B1`) stand under their feature's Tatty. A feature whose folder is gone (archived, deleted)
+  never stands there. Oldest first; the stage shown is the newest live session's section.
+- **Pins** (`POST /api/pin {feature, on}`, `<project home>/pins.json`, a `pins` event) keep a feature on the
+  perch and in the Features page's **Live** filter until it is unpinned; an iteration's name pins its
+  feature. `/api/features` says `pinned` on each row, and the row's right-click menu has Pin and Unpin. A
+  pinned feature shows a pin by its ID.
+- **A look of his own.** Each feature's Tatty is picked the first time it is seen from what the person has
+  unlocked: an avatar owned (one no other feature on the perch wears, while there is one) and, slot by
+  slot, an accessory owned or nothing (`pick_look`). **Stars** weigh it: in the shop a star on an avatar's
+  or an accessory's card (`POST /api/shop {action: "star", id, on}`, kept in the wallet's `stars`) makes it
+  four times as likely, and a slot with a starred thing in it is filled more often. The look is kept
+  (`<project home>/perch-looks.json`) and picked again only when something in it is no longer owned, or on
+  **New look** (`POST /api/perch {action: "look", feature}`, a `perch` event). `GET /api/perch` is the
+  whole perch: `{features: [{name, title, stage, tags, sessions, live, pinned, asks, last, look}], stay}`.
+- **Drawn by the tray app** (`PerchWindow.cs`). Each project's tray app draws its own perch: a ledge in the
+  mode's colour with the project's number at its end, and a `TattyFigure` for each feature, scaled down.
+  The drawing that was `TattyWindow.xaml` is now `TattyFigure.xaml` (a `UserControl`, with the look,
+  `Avatar.cs`'s life and `Activity.cs`'s states), so the desktop Tatty and every perch Tatty are the same
+  figure. The page bakes each feature's look (`wallet.js`'s `sendPerch`, as `sendLook` does his) and tells
+  the window with `perch-look` `{feature, art}`; the window asks for them all again with `perch-looks`
+  when it has a feature with no drawing. Perches of several open projects line up leftwards from the tray,
+  project 1 nearest it, through a small file each in `%LOCALAPPDATA%\Tatty\perch` (`PerchLineup`).
+- **What each one does.** `Doing()` runs over that feature's sessions only (the session tags `/api/perch`
+  gives it), so one feature's Tatty writes while another's waits on a command and a third sleeps. A
+  question waiting puts a "!" badge on its Tatty (the count when more than one).
+- **Popping out.** A question pops its feature's Tatty out of the perch, full size above his place, with
+  the compact bubble beside him (`CallFor`, `PopOut`); his place on the perch shows faintly meanwhile.
+  One at a time, oldest first; the rest wait with their badges, and the next pops out when the first is
+  answered. A milestone pops its feature's Tatty for the celebration. Both go back when the bubble tucks
+  away. News that no feature on the perch owns (a session with no feature) is the project's own Tatty's,
+  as before. A right-click on any perch Tatty has **Pop out** (a full-size Tatty of that feature, which
+  stays out until **Put back**), Pin or Unpin, New look and the perch's size; putting back one that was out
+  for a question leaves that question for later, with its badge. A click opens the feature in the full
+  panel (the host posts `go:#feature/<name>`).
+- **Its size** is in Tatty's menu (**Taskbar perch**, saved as `Perch` in `avatar.json`): **Full size**
+  (the default: each with his feature's ID above him), **Small**, **Hidden until pointed at** (ducked
+  behind the ledge with only the tops of their heads showing, rising while the pointer is over them), or
+  **Off** for the one Tatty as before. Rising and ducking move only while `Motion.On`. The Hub's tray app,
+  which has no Tatty, has no perch.
+- **Tests:** the `perch` section of `test-tatty.sh` (`tools/test-tatty-perch.py`: who is on the perch, the looks
+  and stars, pins and `/api/perch`). The tray app's side is checked by building it; `PerchWindow` can be drawn
+  offscreen (`RenderTargetBitmap` of its content) to look at Full, Small and Hidden without a desktop.
+
 ## Coins and the shop
 
 Tatty pays for work done. **Tatty coins** are earned for finishing things and, a
@@ -382,7 +435,8 @@ through a feature, so most of it is in how it looks and sounds.
   `POST /api/shop` buys (`{action: "buy", id}`: an avatar or an accessory, once,
   if the coins are there; refused with how many more are `need`ed), wears
   (`{action: "wear", slot, id}`, an accessory owned, in its own spot; `id: ""`
-  takes it off) and chooses an avatar unlocked (`{action: "choose", id}`). Each
+  takes it off), chooses an avatar unlocked (`{action: "choose", id}`) and stars an avatar or an
+  accessory for the taskbar perch (`{action: "star", id, on}`, above). Each
   change is a `wallet` event, for the other windows.
 - **Themes are switched off for now** (`THEMES_ON` in `server.py`; `TATTY_THEMES=on` turns
   them back on, and the tests run with it). While off, the app wears Minimal: `worn_theme`

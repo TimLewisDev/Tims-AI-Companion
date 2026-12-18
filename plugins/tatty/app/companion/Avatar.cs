@@ -25,7 +25,7 @@ namespace TtCompanion
     // nothing plays over the alert -- no fidget, no sitting, no sleep, no
     // celebration -- until every question is answered.
     //
-    // Everything here animates the transforms TattyWindow.xaml names, so the
+    // Everything here animates the transforms TattyFigure.xaml names, so the
     // drawing stays in the XAML and the movement stays here. Two properties are
     // owned outright to keep the clocks from fighting over them: BodyShift.Y is
     // the idle bob's and Blink.ScaleY the blink's and the poses', so a
@@ -40,7 +40,7 @@ namespace TtCompanion
 
         private static readonly IEasingFunction Ease = new SineEase { EasingMode = EasingMode.EaseInOut };
 
-        private readonly TattyWindow w;
+        private readonly TattyFigure w;
         private readonly DispatcherTimer blink = new DispatcherTimer();
         private readonly DispatcherTimer ladder = new DispatcherTimer { Interval = TimeSpan.FromSeconds(1) };
         private readonly Random random = new Random();
@@ -51,7 +51,7 @@ namespace TtCompanion
         private Pose pose = Pose.Stand;
         private bool projectIdle, asking, holding;
 
-        public Avatar(TattyWindow window) => w = window;
+        public Avatar(TattyFigure figure) => w = figure;
 
         // Sitting down and getting up are worth knowing about outside: that is
         // when the Zzz's start and stop (App.xaml.cs, Effects.cs).
@@ -62,13 +62,27 @@ namespace TtCompanion
         public void Start()
         {
             poked = nextFidget = DateTime.UtcNow;
-            blink.Tick += (_, _) => Blink();
-            blink.Interval = TimeSpan.FromSeconds(2);
+            if (!hooked)
+            {
+                hooked = true;
+                blink.Tick += (_, _) => Blink();
+                blink.Interval = TimeSpan.FromSeconds(2);
+                ladder.Tick += (_, _) => Tick();
+            }
             blink.Start();
-            ladder.Tick += (_, _) => Tick();
             ladder.Start();
             Bob();
         }
+
+        // His figure has left the screen for good (a Tatty gone from the perch, or one put back):
+        // his clocks stop, so nothing keeps ticking for a drawing nobody can see. Start brings him back.
+        public void Stop()
+        {
+            blink.Stop();
+            ladder.Stop();
+        }
+
+        private bool hooked;
 
         // What the project is doing, as App.xaml.cs's Doing() names it: "idle"
         // (nothing running anywhere), "needs" (a question waiting) or one of the
@@ -275,7 +289,7 @@ namespace TtCompanion
             w.MouthH.Visibility = Visibility.Collapsed;
         }
 
-        // A new drawing (an avatar from the shop, TattyWindow.Apply): its mouths take up the pose.
+        // A new drawing (an avatar from the shop, TattyFigure.Apply): its mouths take up the pose.
         public void Refresh() => Mouth(pose == Pose.Asleep);
 
         // A value animated to and then kept: the pose is where he stays until

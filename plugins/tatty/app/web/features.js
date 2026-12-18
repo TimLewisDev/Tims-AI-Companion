@@ -450,7 +450,7 @@ async function renderHome(quiet) {
   // data null: the page's frame (title, buttons) with no list yet; the list goes in when it is read
   const drawList = data => {
     const r = data && data.root;
-    const live = data ? data.features.filter(f => f.live) : [];
+    const live = data ? data.features.filter(featureGoing) : []; // (as the Live filter counts: pinned ones too)
     const n = data ? data.features.length : 0;
     const waiting = data ? data.features.filter(f => featureWaits(f).length).length : 0;
     const head = el("div", { class: "fhead" },
@@ -649,9 +649,11 @@ function focusAsk(id) {
 // waits on the person, how many of its needed sections are done, its session, documents and age. Filter chips
 // and a search box narrow it; both are kept while the page is redrawn.
 let featureFilter = "all", featureSearch = "";
+// Live: a session runs on it or one of its iterations, or it is pinned (it stays on the taskbar perch and in this list until unpinned)
+const featureGoing = f => !!f.live || !!f.pinned || (f.iterations || []).some(k => k.live);
 const FEATURE_FILTERS = [
   ["all", "All", () => true],
-  ["live", "Live", f => !!f.live || (f.iterations || []).some(k => k.live)],
+  ["live", "Live", featureGoing],
   ["needs", "Needs you", f => featureWaits(f).length > 0],
   ["blocked", "Waiting on a section", f => (f.sections || []).some(s => s.state === "blocked" && s.supplies)],
   ["stale", "Out of date", f => (f.sections || []).some(s => (s.stale || []).length)],
@@ -659,8 +661,7 @@ const FEATURE_FILTERS = [
 const TABLE_COLS = [["explore", "Ex"], ["debug", "Db"], ["plan", "Pl"], ["breakdown", "Bd"], ["build", "Bu"], ["review", "Rv"], ["merge", "Mg"]];
 
 function featureTable(features) {
-  const going = f => !!f.live || (f.iterations || []).some(k => k.live);
-  const ordered = [...features.filter(going), ...features.filter(f => !going(f))];
+  const ordered = [...features.filter(featureGoing), ...features.filter(f => !featureGoing(f))];
   const chips = el("div", { class: "ag-filters", role: "toolbar", "aria-label": "Show" });
   const tbody = el("tbody");
   const search = el("input", { type: "search", class: "ag-search", id: "feature-search", placeholder: "Filter by ID or title", "aria-label": "Filter by ID or title" });
@@ -703,7 +704,7 @@ function featureRow(f) {
   const count = kids.length ? el("span", { class: "it-count", title: "Its iterations are the rows under it" },
     `${kids.length} iteration${kids.length === 1 ? "" : "s"}`, kidsLive ? el("span", { class: "it-count-live" }, ` · ${kidsLive} live`) : "") : "";
   const row = el("tr", { class: "ag-frow" + (live ? " live" : "") + (kids.length ? " it-parent" : ""), "data-name": f.name },
-    el("td", {}, el("a", { class: "ag-fname", href }, el("b", {}, f.name), el("span", {}, f.title || "")),
+    el("td", {}, el("a", { class: "ag-fname", href }, el("b", {}, f.name), f.pinned ? el("i", { class: "ag-pin", title: "Pinned: it stays on the taskbar perch and in Live until unpinned", "aria-label": "Pinned" }, "📌") : "", el("span", {}, f.title || "")),
       next || count ? el("div", { class: "ag-fnext" }, next ? "Next: " + (SECTION_LABELS[next.key] || next.key) : "", next && count ? " · " : "", count) : ""),
     TABLE_COLS.map(([k]) => {
       const s = sectionByKey(f, k);
@@ -736,10 +737,20 @@ function featureRowMenu(f, href) {
         else if (++tries > 25) clearInterval(wait);
       }, 200);
     } });
+  if (!f.iteration) items.push({ label: f.pinned ? "Unpin" : "Pin", ok: true,
+    title: f.pinned ? "Let it leave the taskbar perch and Live 30 minutes after its last session" : "Keep it on the taskbar perch and in Live until it is unpinned",
+    run: () => pinFeature(f, !f.pinned) });
   items.push({ label: "Copy ID", ok: true, title: f.name, run: () => navigator.clipboard.writeText(f.name) });
   items.push({ label: "Copy folder path", ok: !!f.folder, why: "The folder isn't known", title: f.folder || "", run: () => navigator.clipboard.writeText(f.folder) });
   if (!f.iteration) items.push({ label: "Archive", ok: !f.live, why: "A session is running", title: "Move it to Archived. Restore brings it back.", run: () => archiveFeature(f) }); // archive.js (an iteration goes with its feature)
   return { items, label: "Ways to use this feature", heading: f.name };
+}
+
+// Pin a feature, or unpin it (server.py's "the taskbar perch"): the list is drawn again from the answer kept.
+async function pinFeature(f, on) {
+  try { await api("/api/pin", { feature: f.name, on }); } catch (e) { note("Couldn't " + (on ? "pin" : "unpin") + " " + f.name + ": " + e.message, true); return; }
+  f.pinned = on;
+  if (parseRoute().page === "home") renderHome(true);
 }
 
 // ------------------------------------------------------------- a new feature

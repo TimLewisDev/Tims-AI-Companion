@@ -1,0 +1,81 @@
+<!doctype html>
+<html lang="en" data-theme="dark" data-shade="dark">
+<head>
+<meta charset="utf-8">
+<title>Tatty: an avatar per feature, docked (mock-up board, round one)</title>
+<!--
+  A mock-up board: four ways to keep one avatar per running feature on the desktop (from every open project)
+  without filling the screen, each on the same pretend Windows desktop, with the same made-up features. Each
+  concept has three sizes (Full, Small, Hidden), and an avatar pops out of any of them with a question or a
+  milestone. It loads the app's own stylesheets and avatar.js by relative path, so the drawings, their states
+  and the glass are the real ones. The data is made up (board.js), and what you do on the page changes it
+  until Reset. Open it straight from the folder: no server, no build step. Nothing uses a style attribute.
+-->
+<link rel="stylesheet" href="../../plugins/tatty/app/web/theme.css">
+<link rel="stylesheet" href="../../plugins/tatty/app/web/style.css">
+<link rel="stylesheet" href="../../plugins/tatty/app/web/glass.css">
+<link rel="stylesheet" href="../../plugins/tatty/app/web/avatar.css">
+<link rel="stylesheet" href="board.css">
+<link rel="stylesheet" href="c-e1.css">
+<link rel="stylesheet" href="c-h1.css">
+<link rel="stylesheet" href="c-p1.css">
+<link rel="stylesheet" href="c-o1.css">
+</head>
+<body data-mode="engineering">
+<div class="sb" id="sb">
+  <b>Avatar dock</b>
+  <span class="seg" id="concepts" aria-label="Concept"></span>
+  <span class="seg" id="looks" aria-label="How they differ"></span>
+  <span class="seg" id="sizes" aria-label="Dock size"></span>
+  <span class="sep"></span>
+  <label>Feature <select id="featpick" aria-label="Which feature"></select></label>
+  <button type="button" id="ask" title="This feature's session asks you something">Ask</button>
+  <button type="button" id="milestone" title="This feature reaches a milestone">Milestone</button>
+  <button type="button" id="oops" title="A tool call in this feature fails">Oops</button>
+  <button type="button" id="answer" title="Answer the question on show">Answer</button>
+  <button type="button" id="idle" title="Every session stops, or they all start again">All idle</button>
+  <button type="button" id="play" title="A minute of a working day, played out">Play the day</button>
+  <span class="grow"></span>
+  <span class="cost" id="cost" title="The screen the dock takes, in logical px (the same at 1080p 100% and 4K 200%)"></span>
+  <span class="seg" id="motion" aria-label="Motion"><button type="button" data-v="on">Motion</button><button type="button" data-v="off">Still</button></span>
+  <span class="seg" id="shade" aria-label="Light or dark"><button type="button" data-v="light">Light</button><button type="button" data-v="dark">Dark</button></span>
+  <button type="button" id="reset" title="Undo everything you did on the board">Reset</button>
+  <button type="button" id="notesbtn">Notes</button>
+</div>
+
+<div id="stagewrap">
+  <div id="desk" class="desk">
+    <div class="wall" aria-hidden="true"><i class="w1"></i><i class="w2"></i><i class="w3"></i></div>
+    <div class="win ed" aria-hidden="true">
+      <div class="wbar"><span class="wt">FilterPresets.cs — Sunflower — Rider</span><span class="wbtn">— ▢ ×</span></div>
+      <div class="wbody code"></div>
+    </div>
+    <div class="win br" aria-hidden="true">
+      <div class="wbar"><span class="wt">Tatty — Features</span><span class="wbtn">— ▢ ×</span></div>
+      <div class="wbody pg"></div>
+    </div>
+    <div id="dock" class="dockroot"></div>
+    <div id="pop" class="poproot"></div>
+    <div class="taskbar" aria-hidden="true">
+      <div class="tb-mid"><i class="tb-start"></i><i></i><i></i><i class="tb-on"></i><i></i><i class="tb-on"></i><i class="tb-tatty"></i></div>
+      <div class="tb-tray"><span class="tb-chev">⌃</span><i class="tb-ti"></i><span class="tb-net">◔ ♪</span><span class="tb-clock"><b>14:32</b><br>18/12/2026</span></div>
+    </div>
+    <div id="peek" class="peek dk-peek" hidden></div>
+  </div>
+</div>
+<div id="toasts" role="region" aria-label="What happened" aria-live="polite"></div>
+<p class="caption" id="caption"></p>
+
+<aside class="notes" id="notes" hidden>
+  <button type="button" class="x" id="notesx" aria-label="Close the notes">×</button>
+  <div id="notesbody"></div>
+</aside>
+
+<script src="../../plugins/tatty/app/web/avatar.js"></script>
+<script src="board.js"></script>
+<script src="c-e1.js"></script>
+<script src="c-h1.js"></script>
+<script src="c-p1.js"></script>
+<script src="c-o1.js"></script>
+</body>
+</html>

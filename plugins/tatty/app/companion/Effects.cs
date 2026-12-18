@@ -19,7 +19,7 @@ namespace TtCompanion
     //
     // Everything is drawn in Tatty's own 104x120 coordinates plus the offset to
     // the middle of the stage, so the numbers here line up with
-    // TattyWindow.xaml's: his head is at (52, 50) in both.
+    // TattyFigure.xaml's: his head is at (52, 50) in both.
     internal sealed class Effects : Window
     {
         private const double StageW = 280, StageH = 240;

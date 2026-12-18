@@ -287,6 +287,7 @@
 .ag-fname b { font: 600 11.5px var(--mono); white-space: nowrap; }
 .ag-fname span { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; max-width: 420px; }
 .ag a.ag-fname:focus-visible { outline-offset: 3px; }
+.ag-fname .ag-pin { font-style: normal; font-size: 11px; align-self: center; filter: saturate(.8); } /* pinned to the taskbar perch (features.js) */
 .ag-fnext { font-size: 11px; color: var(--glass-faint); margin-top: 1px; }
 .ag-mini { display: flex; align-items: center; gap: 8px; }
 .ag-mini b { font-size: 12px; font-variant-numeric: tabular-nums; min-width: 26px; }

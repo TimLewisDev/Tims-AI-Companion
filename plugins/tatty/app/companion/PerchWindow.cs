@@ -1,0 +1,372 @@
+using System;
+using System.Collections.Generic;
+using System.Diagnostics;
+using System.IO;
+using System.Linq;
+using System.Text.Json;
+using System.Windows;
+using System.Windows.Controls;
+using System.Windows.Input;
+using System.Windows.Media;
+using System.Windows.Media.Animation;
+using System.Windows.Shapes;
+using System.Windows.Threading;
+
+namespace TtCompanion
+{
+    // How big the Tattys on the perch are: Full (a little Tatty each, with his feature's ID above
+    // him), Small (just the Tattys, smaller) or Hidden (ducked behind the taskbar's edge with only
+    // the tops of their heads showing, rising while the pointer is over them).
+    internal enum PerchSize { Full, Small, Hidden }
+
+    // A feature on the perch, as /api/perch tells it (server.py's "the taskbar perch").
+    internal sealed class PerchFeature
+    {
+        public string Name = "", Title = "", Stage = "";
+        public string[] Tags = Array.Empty<string>();
+        public string[] Asks = Array.Empty<string>();
+        public bool Live, Pinned;
+    }
+
+    // The taskbar perch: a little Tatty for each of the project's running (or pinned) features,
+    // standing along the top edge of the taskbar beside the tray, on a ledge in the project's colour
+    // with its number at the end. Each wears his feature's look and does what his feature's sessions
+    // are doing (App.xaml.cs). A click opens the feature, a right-click has his menu (Pop out, Pin,
+    // New look); one with a question pops out full size above the perch (App.xaml.cs), and his
+    // place on the perch shows faintly until he is back.
+    //
+    // Every open project has a perch of its own (each tray app draws its own): they line up leftwards
+    // from the tray, project 1 nearest it, through a small file each in %LOCALAPPDATA%\Tatty\perch.
+    //
+    // A transparent window: only what is drawn takes the mouse, so the strip between and above the
+    // Tattys is the desktop's as before.
+    internal sealed class PerchWindow : Window
+    {
+        private const double LedgeH = 4, ChipH = 15, Gap = 3, Pill = 18, Pad = 3;
+        private const double FullScale = 0.42, SmallScale = 0.27;
+
+        public event Action<string>? Clicked;
+        public event Action<string>? RightClicked;
+
+        private sealed class Slot
+        {
+            public string Name = "";
+            public PerchFeature F = new PerchFeature();
+            public readonly Canvas Wrap = new Canvas { Cursor = Cursors.Hand };
+            public readonly Canvas Mover = new Canvas();
+            public readonly TranslateTransform Duck = new TranslateTransform();
+            public readonly TattyFigure Fig = new TattyFigure();
+            public readonly Border Chip = new Border { CornerRadius = new CornerRadius(4), Padding = new Thickness(3, 0, 3, 0) };
+            public readonly TextBlock ChipText = new TextBlock { FontFamily = new FontFamily("Segoe UI"), FontSize = 9, FontWeight = FontWeights.Bold, Foreground = Brushes.White };
+            public readonly Border Badge = new Border { Width = 14, Height = 14, CornerRadius = new CornerRadius(7), Background = new SolidColorBrush(Color.FromRgb(0xC6, 0x28, 0x28)), BorderBrush = Brushes.White, BorderThickness = new Thickness(1.5), Visibility = Visibility.Collapsed };
+            public readonly TextBlock BadgeText = new TextBlock { FontFamily = new FontFamily("Segoe UI"), FontSize = 9, FontWeight = FontWeights.Bold, Foreground = Brushes.White, HorizontalAlignment = HorizontalAlignment.Center, VerticalAlignment = VerticalAlignment.Center };
+            public string Art = "";
+            public string Doing = "idle";
+            public int Asks;
+            public bool Out;
+        }
+
+        private readonly Canvas stage = new Canvas { ClipToBounds = true };
+        private readonly Rectangle ledge = new Rectangle { RadiusX = 2, RadiusY = 2, Opacity = 0.85 };
+        private readonly Border pill = new Border { Width = Pill, Height = 14, CornerRadius = new CornerRadius(7) };
+        private readonly TextBlock pillText = new TextBlock { FontFamily = new FontFamily("Segoe UI"), FontSize = 9, FontWeight = FontWeights.ExtraBold, Foreground = Brushes.White, HorizontalAlignment = HorizontalAlignment.Center, VerticalAlignment = VerticalAlignment.Center };
+        private readonly List<Slot> slots = new();
+        private readonly DispatcherTimer place = new DispatcherTimer { Interval = TimeSpan.FromSeconds(2) };
+        private readonly DispatcherTimer duck = new DispatcherTimer { Interval = TimeSpan.FromMilliseconds(700) };
+        private readonly string id;
+        private PerchSize size = PerchSize.Full;
+        private int number;
+        private bool risen;
+
+        // id: the project's (with ".dev" for a dev build), for the line-up's file.
+        public PerchWindow(string id)
+        {
+            this.id = id;
+            Title = "Tatty's perch";
+            WindowStyle = WindowStyle.None;
+            AllowsTransparency = true;
+            Background = Brushes.Transparent;
+            Topmost = true;
+            ShowInTaskbar = false;
+            ShowActivated = false;
+            ResizeMode = ResizeMode.NoResize;
+            Width = 60;
+            Height = 60;
+            Content = stage;
+            ledge.SetResourceReference(Shape.FillProperty, "TtAccent");
+            pill.SetResourceReference(Border.BackgroundProperty, "TtAccent");
+            pill.Child = pillText;
+            pill.ToolTip = "This project's Tattys: one for each feature running or pinned";
+            stage.Children.Add(ledge);
+            stage.Children.Add(pill);
+            SourceInitialized += (_, _) => Native.MakeToolWindow(this, noActivate: true);
+            place.Tick += (_, _) => Place();
+            duck.Tick += (_, _) => { duck.Stop(); Rise(false); };
+            MouseEnter += (_, _) => { duck.Stop(); Rise(true); };
+            MouseLeave += (_, _) => { if (size == PerchSize.Hidden) duck.Start(); };
+            IsVisibleChanged += (_, _) => { if (IsVisible) { place.Start(); Place(); } else { place.Stop(); PerchLineup.Leave(this.id); } };
+            Closed += (_, _) => PerchLineup.Leave(this.id);
+        }
+
+        public bool HasSlots => slots.Count > 0;
+        public IEnumerable<string> Names => slots.Select(s => s.Name);
+
+        public PerchSize Size
+        {
+            get => size;
+            set { if (size == value) return; size = value; risen = false; Layout(); }
+        }
+
+        public void SetNumber(int n)
+        {
+            number = n;
+            pillText.Text = n > 99 ? "99+" : n > 0 ? n.ToString() : "·";
+            Place();
+        }
+
+        // The features to stand on the perch, in their order; a Tatty already standing keeps his
+        // figure (and whatever he was in the middle of).
+        public void Update(IReadOnlyList<PerchFeature> features)
+        {
+            var had = slots.ToDictionary(s => s.Name);
+            var next = new List<Slot>();
+            foreach (var f in features)
+            {
+                if (!had.TryGetValue(f.Name, out var s)) s = NewSlot(f.Name);
+                s.F = f;
+                next.Add(s);
+            }
+            foreach (var gone in slots.Where(s => !features.Any(f => f.Name == s.Name))) stage.Children.Remove(gone.Wrap);
+            slots.Clear();
+            slots.AddRange(next);
+            foreach (var s in slots) Tell(s);
+            Layout();
+        }
+
+        private Slot NewSlot(string name)
+        {
+            var s = new Slot { Name = name };
+            s.Fig.ApplySaved(); // the project's own look until his feature's arrives
+            s.Fig.HasBadge = false; // the perch's own badge is bigger than his would be at this size
+            s.Mover.RenderTransform = s.Duck;
+            s.Mover.Children.Add(s.Fig);
+            s.Badge.Child = s.BadgeText;
+            s.Mover.Children.Add(s.Badge);
+            s.Chip.SetResourceReference(Border.BackgroundProperty, "TtAccent");
+            s.Chip.Child = s.ChipText;
+            s.Wrap.Children.Add(s.Mover);
+            s.Wrap.Children.Add(s.Chip);
+            ToolTipService.SetInitialShowDelay(s.Wrap, 250);
+            s.Wrap.MouseLeftButtonUp += (_, e) => { e.Handled = true; Clicked?.Invoke(s.Name); };
+            s.Wrap.MouseRightButtonUp += (_, e) => { e.Handled = true; s.Fig.Poke(); RightClicked?.Invoke(s.Name); };
+            stage.Children.Add(s.Wrap);
+            return s;
+        }
+
+        // The look his feature has (the page's bake of /api/perch's look). False when there's no such Tatty.
+        public bool SetArt(string feature, string art)
+        {
+            var s = slots.FirstOrDefault(x => x.Name == feature);
+            if (s == null) return false;
+            if (s.Art != art && s.Fig.SetAvatar(art)) s.Art = art;
+            return true;
+        }
+
+        public bool HasArt(string feature) => slots.Any(s => s.Name == feature && s.Art.Length > 0);
+
+        // What his feature's sessions are doing (App.xaml.cs's Doing), and how many of its questions wait.
+        public void SetDoing(string feature, string state, int asks)
+        {
+            var s = slots.FirstOrDefault(x => x.Name == feature);
+            if (s == null) return;
+            s.Doing = state;
+            s.Fig.SetActivity(state);
+            if (s.Asks != asks) { s.Asks = asks; Tell(s); }
+            else s.Wrap.ToolTip = Words(s);
+        }
+
+        // Popped out (App.xaml.cs stands him full size above the perch): his place shows faintly.
+        public void SetOut(string feature, bool isOut)
+        {
+            var s = slots.FirstOrDefault(x => x.Name == feature);
+            if (s == null || s.Out == isOut) return;
+            s.Out = isOut;
+            Tell(s);
+        }
+
+        public void Poke(string feature) => slots.FirstOrDefault(x => x.Name == feature)?.Fig.Poke();
+        public void Stir() { foreach (var s in slots) s.Fig.Stir(); }
+
+        // Where his figure is on the screen (physical pixels), for standing a popped-out Tatty above it.
+        public System.Drawing.Rectangle? SlotRect(string feature)
+        {
+            var s = slots.FirstOrDefault(x => x.Name == feature);
+            if (s == null || !IsVisible) return null;
+            var r = Native.Rect(this);
+            double k = Native.Scale(this);
+            int x = r.Left + (int)(Canvas.GetLeft(s.Wrap) * k);
+            return new System.Drawing.Rectangle(x, r.Top, (int)(SlotWidth * k), r.Height);
+        }
+
+        private void Tell(Slot s)
+        {
+            s.ChipText.Text = s.Name;
+            s.Badge.Visibility = s.Asks > 0 ? Visibility.Visible : Visibility.Collapsed;
+            s.BadgeText.Text = s.Asks > 1 ? (s.Asks > 9 ? "9+" : s.Asks.ToString()) : "!";
+            s.Wrap.Opacity = s.Out ? 0.3 : s.F.Live || s.Asks > 0 ? 1 : 0.8;
+            s.Wrap.ToolTip = Words(s);
+        }
+
+        private static readonly Dictionary<string, string> Doings = new()
+        {
+            ["needs"] = "Waiting for you", ["oops"] = "A step just failed", ["delegating"] = "Handing work to helpers",
+            ["reading"] = "Reading", ["writing"] = "Writing", ["running"] = "Running a command", ["thinking"] = "Thinking",
+            ["waiting"] = "Waiting on a command",
+        };
+
+        private static string Words(Slot s)
+        {
+            var f = s.F;
+            string doing = Doings.TryGetValue(s.Doing, out var d) ? d : f.Live ? "Between turns" : f.Pinned ? "Pinned: no session running" : "Resting: no session running";
+            var lines = new List<string> { f.Title.Length > 0 ? $"{f.Name} · {f.Title}" : f.Name };
+            lines.Add(f.Stage.Length > 0 ? $"{f.Stage} · {doing}" : doing);
+            if (s.Asks > 0) lines.Add(s.Asks == 1 ? "A question waits for you" : $"{s.Asks} questions wait for you");
+            if (s.Out) lines.Add("Popped out: right-click to put him back");
+            lines.Add("Click to open it · right-click for more");
+            return string.Join("\n", lines);
+        }
+
+        // ------------------------------------------------------------ layout
+
+        private double Scale => size == PerchSize.Small ? SmallScale : FullScale;
+        private double SlotWidth => size == PerchSize.Full ? Math.Max(104 * Scale, 52) : 104 * Scale + 2;
+        private double FigTop => size == PerchSize.Full ? ChipH : 0;
+        // His feet: the ground between them is 100 down his drawing (TattyFigure.xaml's Robot), and they
+        // stand on the ledge; what is below them (room to sit into) goes behind the taskbar.
+        private const double Feet = TattyFigure.TopInset + 100;
+        private double StageHeight => FigTop + Feet * Scale + LedgeH;
+        // Hidden: ducked so that only his antenna (or hat) and the top of his head show over the taskbar's edge.
+        private double DuckBy => size == PerchSize.Hidden ? (Feet - (TattyFigure.TopInset + 42)) * Scale : 0;
+
+        private void Layout()
+        {
+            double sc = Scale, w = Pad + Pill + Gap + slots.Count * (SlotWidth + Gap) + Pad, h = StageHeight;
+            Width = w;
+            Height = h;
+            stage.Width = w;
+            stage.Height = h;
+            Canvas.SetLeft(ledge, Pad);
+            Canvas.SetTop(ledge, h - LedgeH);
+            ledge.Width = w - Pad * 2;
+            ledge.Height = LedgeH - 1;
+            Canvas.SetLeft(pill, Pad);
+            // Hidden: they duck behind the ledge (the taskbar's edge), so it is drawn in front of them
+            Panel.SetZIndex(ledge, size == PerchSize.Hidden ? 10 : 0);
+            Panel.SetZIndex(pill, 11);
+            Canvas.SetTop(pill, h - LedgeH - 14 - 2);
+            double x = Pad + Pill + Gap;
+            foreach (var s in slots)
+            {
+                s.Fig.LayoutTransform = new ScaleTransform(sc, sc);
+                s.Wrap.Width = SlotWidth;
+                s.Wrap.Height = h;
+                Canvas.SetLeft(s.Wrap, x);
+                Canvas.SetTop(s.Wrap, 0);
+                Canvas.SetLeft(s.Mover, (SlotWidth - 104 * sc) / 2);
+                Canvas.SetTop(s.Mover, FigTop);
+                Canvas.SetLeft(s.Badge, 82 * sc - 7);
+                Canvas.SetTop(s.Badge, (TattyFigure.TopInset + 22) * sc - 7);
+                s.Chip.Visibility = size == PerchSize.Full ? Visibility.Visible : Visibility.Collapsed;
+                s.Chip.Measure(new Size(double.PositiveInfinity, double.PositiveInfinity));
+                Canvas.SetLeft(s.Chip, Math.Max(0, (SlotWidth - s.Chip.DesiredSize.Width) / 2));
+                Canvas.SetTop(s.Chip, 0);
+                s.Duck.Y = risen ? 0 : DuckBy;
+                x += SlotWidth + Gap;
+            }
+            Place();
+        }
+
+        // Hidden: up they come while the pointer is over them, and back down a moment after it leaves.
+        private void Rise(bool up)
+        {
+            if (size != PerchSize.Hidden) up = true;
+            risen = up && size == PerchSize.Hidden;
+            double to = up ? 0 : DuckBy;
+            foreach (var s in slots)
+            {
+                if (Motion.On) s.Duck.BeginAnimation(TranslateTransform.YProperty, new DoubleAnimation(to, TimeSpan.FromMilliseconds(up ? 180 : 260)) { EasingFunction = new QuadraticEase() });
+                else { s.Duck.BeginAnimation(TranslateTransform.YProperty, null); s.Duck.Y = to; }
+            }
+        }
+
+        // On the taskbar's top edge, its right end beside the tray (or at the work area's bottom right
+        // when the taskbar is elsewhere), left of the perches of the projects numbered before this one.
+        public void Place()
+        {
+            if (!IsVisible) return;
+            var (work, bottom, trayLeft) = Native.Taskbar();
+            double k = Native.Scale(this);
+            int w = (int)Math.Ceiling(Width * k), h = (int)Math.Ceiling(Height * k);
+            PerchLineup.Say(id, number, w);
+            int right = (bottom ? trayLeft - 6 : work.Right - 16) - PerchLineup.OffsetFor(id, number, (int)(8 * k));
+            Native.SetBounds(this, Math.Max(work.Left, right - w), work.Bottom - h, w, h);
+        }
+    }
+
+    // The perches of the open projects, side by side: each says where it is (its number and width)
+    // in a file of its own, and stands left of every fresh one numbered before it.
+    internal static class PerchLineup
+    {
+        private static string Dir => System.IO.Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "Tatty", "perch");
+        private static string FileOf(string id) => System.IO.Path.Combine(Dir, id + ".json");
+        private static readonly Dictionary<string, (int, int)> said = new();
+        private static DateTime lastSaid;
+
+        public static void Say(string id, int number, int width)
+        {
+            if (said.TryGetValue(id, out var was) && was == (number, width) && DateTime.UtcNow - lastSaid < TimeSpan.FromSeconds(5)) return;
+            try
+            {
+                Directory.CreateDirectory(Dir);
+                File.WriteAllText(FileOf(id), JsonSerializer.Serialize(new { number, width, pid = Environment.ProcessId }));
+                said[id] = (number, width);
+                lastSaid = DateTime.UtcNow;
+            }
+            catch (Exception) { }
+        }
+
+        public static void Leave(string id)
+        {
+            said.Remove(id);
+            try { File.Delete(FileOf(id)); } catch (Exception) { }
+        }
+
+        // The room the perches before this one take (physical pixels, with a gap after each).
+        public static int OffsetFor(string id, int number, int gap)
+        {
+            int sum = 0;
+            try
+            {
+                if (!Directory.Exists(Dir)) return 0;
+                foreach (var file in Directory.GetFiles(Dir, "*.json"))
+                {
+                    var other = System.IO.Path.GetFileNameWithoutExtension(file);
+                    if (other == id || DateTime.UtcNow - File.GetLastWriteTimeUtc(file) > TimeSpan.FromSeconds(20)) continue;
+                    using var doc = JsonDocument.Parse(File.ReadAllText(file));
+                    var r = doc.RootElement;
+                    int n = r.GetProperty("number").GetInt32(), w = r.GetProperty("width").GetInt32(), pid = r.GetProperty("pid").GetInt32();
+                    if (!Alive(pid)) continue;
+                    if (n < number || (n == number && string.CompareOrdinal(other, id) < 0)) sum += w + gap;
+                }
+            }
+            catch (Exception) { }
+            return sum;
+        }
+
+        private static bool Alive(int pid)
+        {
+            try { using var p = Process.GetProcessById(pid); return !p.HasExited; }
+            catch (Exception) { return false; }
+        }
+    }
+}

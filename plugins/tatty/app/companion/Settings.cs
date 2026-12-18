@@ -49,6 +49,11 @@ namespace TtCompanion
         // he stays on the desktop and gets on with his own day.
         public bool StayVisible { get; set; }
 
+        // The taskbar perch (PerchWindow): a little Tatty for each running feature, in place of the
+        // project's own one. "full", "small" or "hidden" (ducked behind the taskbar until pointed at), or
+        // "off" for the one Tatty as before.
+        public string Perch { get; set; } = "full";
+
         private static string Where => Path.Combine(
             Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "Tatty", "avatar.json");
 

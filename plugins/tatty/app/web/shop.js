@@ -252,13 +252,37 @@ function shopCard(t) {
     el("span", { class: "sc-note" }, note || " "),
     el("span", { class: "sc-act" }, act),
     worn ? el("span", { class: "sc-worn", "aria-hidden": "true" }, "✓") : "",
-    shopNew.has(t.id) ? el("span", { class: "sc-new", "aria-hidden": "true" }, "NEW!") : "");
+    shopNew.has(t.id) ? el("span", { class: "sc-new", "aria-hidden": "true" }, "NEW!") : "",
+    kind !== "theme" && owned ? starNode(t) : "");
   card.addEventListener("mouseenter", () => tryOn(t, kind));
   card.addEventListener("focus", () => tryOn(t, kind));
   card.addEventListener("mouseleave", tryOff);
   card.addEventListener("blur", tryOff);
   card.addEventListener("click", () => shopAct(t, card));
   return card;
+}
+
+// The star on an avatar's or an accessory's card: the taskbar perch dresses each running feature's
+// Tatty from what is owned, and picks the starred ones more often. A span, not a button, as the card is one.
+function starNode(t) {
+  const on = () => (shopNow.stars || []).includes(t.id);
+  const words = () => on() ? `${t.name} is a favourite: the perch picks it more often. Click to unstar it.`
+    : `Star ${t.name}: the perch's Tattys pick starred things more often`;
+  const s = el("span", { class: "sc-star" + (on() ? " on" : ""), role: "button", tabindex: "0", "aria-pressed": String(on()), title: words() }, on() ? "★" : "☆");
+  const flip = async e => {
+    e.stopPropagation();
+    e.preventDefault();
+    const want = !on();
+    try { await shopPost({ action: "star", id: t.id, on: want }); } catch (err) { TattySfx.play("denied"); return; }
+    TattySfx.play(want ? "equip" : "unequip");
+    s.classList.toggle("on", want);
+    s.setAttribute("aria-pressed", String(want));
+    s.textContent = want ? "★" : "☆";
+    s.title = words();
+  };
+  s.addEventListener("click", flip);
+  s.addEventListener("keydown", e => { if (e.key === "Enter" || e.key === " ") flip(e); });
+  return s;
 }
 
 function drawWearing() {
@@ -374,7 +398,7 @@ document.addEventListener("tt-event", e => {
     return;
   }
   if (ev.type !== "wallet") return;
-  Object.assign(shopNow, { coins: ev.coins, owned: ev.owned, avatar: ev.avatar, outfit: ev.outfit, theme: ev.theme || shopNow.theme, log: ev.log || shopNow.log });
+  Object.assign(shopNow, { coins: ev.coins, owned: ev.owned, avatar: ev.avatar, outfit: ev.outfit, theme: ev.theme || shopNow.theme, stars: ev.stars || shopNow.stars, log: ev.log || shopNow.log });
   drawShelves(false);
   if (shopStage && shopStage.box.querySelector(".shop-trying").hidden) setStage(shopNow.avatar, shopNow.outfit);
 });
