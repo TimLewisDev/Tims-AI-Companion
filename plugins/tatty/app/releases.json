@@ -1,8 +1,15 @@
 [
  {
+  "version": "0.98.1",
+  "date": "2026-12-18",
+  "commit": "c8bb1b2",
+  "summary": "the coder's settings are on the Build section's panel: Human verification and Critics are two dropdowns above the work-unit panel on a feature's page, saved as you change them and applying from the next Build session, in place of the Coder menu in the page header",
+  "notes": []
+ },
+ {
   "version": "0.98.0",
   "date": "2026-12-18",
-  "commit": "739384e",
+  "commit": "110b80c",
   "summary": "a Coder menu on a feature's page sets how its Build behaves: Human verification (after every work unit, off, or the agent decides) and Critics (none, the coder applies their findings, you choose, or review at the end), kept per feature and carried by each new Build session as TT_VERIFY and TT_CRITICS to the toolbox's coder-mode.sh, so with verification off a build rolls from unit to unit on the agent's own checks and no unit break appears; the menu shows only with a toolbox that has the script",
   "notes": []
  },

@@ -1582,7 +1582,7 @@ function sectionBody(f, s, open) {
     }
   }
   if (run) body.append(el("div", { class: "sec-why" }, `${run.name || "A session"} is already running: open it from Active sessions, or stop it.`));
-  if (s.key === "build") body.append(unitPanel(f));
+  if (s.key === "build") body.append(coderPanel(f), unitPanel(f)); // coder.js
   if (s.key === "merge" && f.iteration) body.append(iterationBringBody(f)); // iterations.js
   return body;
 }
