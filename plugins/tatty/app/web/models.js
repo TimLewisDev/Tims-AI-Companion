@@ -11,6 +11,7 @@ let modelsAt = 0;
 let modelRefreshFlight = null;
 const EFFORT_LEVELS = ["low", "medium", "high", "xhigh", "max"];
 const OWN = "Claude Code's own";
+const SESSION_DEFAULT = "Session default"; // a Start's blank model: the server starts it on the toolbox's `session` model
 const modelPickers = new Set();
 let modelRefreshTimer = 0;
 let modelRefreshPending = false;
@@ -34,7 +35,7 @@ function modelValue(m) {
   return m.id.includes(":") ? m.id : `${m.provider}:${m.id}`;
 }
 
-// The options for a model select: Claude Code's own, then each provider's models.
+// The options for a model select: the blank choice (labelled `first`), then each provider's models.
 // A specific version (scope "session": sonnet 5.5, ...) is listed under its alias,
 // which comes first and follows the latest model; indented so they read as a group.
 function modelOptions(models, first = OWN) {
@@ -110,13 +111,22 @@ function effortOptions(list, first = OWN) {
   return [el("option", { value: "" }, first), ...list.map(e => el("option", { value: e }, e))];
 }
 
+// The blank model's label in a Start's picker: the session model it stands for, by name when it is known.
+function sessionDefaultLabel(d) {
+  const id = d && d.session && d.session.model;
+  if (!id) return SESSION_DEFAULT;
+  const m = (d.models || []).find(x => modelValue(x) === id);
+  return `${SESSION_DEFAULT} (${m ? m.label : id})`;
+}
+
 // A model select and an effort select for a Start. It starts on the toolbox's
 // `session` setting (Settings) and fields() gives what to send with the Start:
-// both, even when blank (blank = Claude Code's own); nothing until the models are
-// known, so the server falls back to the same setting.
+// both, even when blank (a blank model is the session's model, a blank effort
+// Claude Code's own); nothing until the models are known, so the server falls
+// back to the same setting.
 function modelPicker(id) {
   const chosen = {}; // a model and effort saved earlier for what this starts (choose), shown instead of the session default
-  const model = el("select", { id: id + "-model", "aria-label": "Model" }, el("option", { value: "" }, OWN));
+  const model = el("select", { id: id + "-model", "aria-label": "Model" }, el("option", { value: "" }, SESSION_DEFAULT));
   const effort = el("select", { id: id + "-effort", "aria-label": "Effort" }, effortOptions(EFFORT_LEVELS));
   let models = null;
   const fillEfforts = saved => {
@@ -135,7 +145,7 @@ function modelPicker(id) {
     const selectedModel = initial ? (chosen.model !== undefined ? chosen.model : d.session && d.session.model || "") : model.value;
     const selectedEffort = initial ? (chosen.effort !== undefined ? chosen.effort : d.session && d.session.effort || "") : effort.value;
     models = d.models;
-    model.replaceChildren(...modelSelectOptions(models, selectedModel));
+    model.replaceChildren(...modelSelectOptions(models, selectedModel, sessionDefaultLabel(d)));
     model.value = selectedModel;
     fillEfforts(selectedEffort);
   };

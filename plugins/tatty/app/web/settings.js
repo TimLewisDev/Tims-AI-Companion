@@ -353,14 +353,14 @@ function chatSettings(s) {
     });
     return el("label", { class: "opt-row" }, input, el("span", {}, el("strong", {}, label), el("br"), el("span", { class: "dim small" }, hint)));
   };
-  const model = settingsModelSelect("chatModel", s.chatModel, "Claude Code's own");
+  const model = settingsModelSelect("chatModel", s.chatModel);
   return el("section", { id: "chat-settings" },
     el("h3", {}, "Chats"),
     el("p", { class: "dim small" }, "A side chat starts with what you picked out of a workflow and a summary of it, put in front of your first message."),
     radio("tatty", "Tatty writes the summary", "Where the piece came from, in a line. Free, and at once."),
     radio("model", "A small model writes the summary", "Two or three sentences on what the piece is about. Costs a little, and takes a few seconds."),
     el("label", { class: "field-row" }, el("strong", {}, "Model"), model,
-      el("span", { class: "dim small" }, "The model chats answer with. Blank: Claude Code's own choice.")));
+      el("span", { class: "dim small" }, "The model chats answer with. Blank: Tatty's default.")));
 }
 
 // Branches (see "branches and merging" in the server): every workflow Tatty starts works on a branch of its
@@ -793,14 +793,21 @@ function sessionSettings() {
     el("p", { class: "dim small" }, "The model and effort Start launches the main Claude session with, for /tt-workflow and /tt-workflow-lite. A running session can't be switched, so this is set when it starts; each Start can still choose its own. A family name (sonnet) follows its latest model; the versions listed under it pin one."));
   loadModels(true).then(d => {
     if (!d || !d.models) { box.append(el("p", { class: "dim small" }, "Can't read the models.")); return; }
+    // No blank model here: every Start that doesn't choose uses this one, so it must name a model.
+    const sessionModelOptions = (data, saved) => {
+      const options = settingsModelOptions(data, saved, "Choose a model");
+      options[0].disabled = true;
+      return options;
+    };
     const model = el("select", { id: "set-sessionModel", "aria-label": "Model" },
-      ...settingsModelOptions(d, d.session.model, "Claude Code's own"));
+      ...sessionModelOptions(d, d.session.model));
     const effort = el("select", { id: "set-sessionEffort", "aria-label": "Effort" });
     const fillEfforts = saved => retainEffort(effort, d.models, model.value,
       saved === undefined ? effort.value : saved);
     const save = async () => {
+      if (!model.value) return;
       try {
-        const r = await api("/api/model-config", { action: "set", role: "session", model: model.value || "-", effort: effort.value || "-" });
+        const r = await api("/api/model-config", { action: "set", role: "session", model: model.value, effort: effort.value || "-" });
         d.session = { model: model.value, effort: effort.value };
         modelsAsked = null;
         return r;
@@ -810,14 +817,14 @@ function sessionSettings() {
     effort.addEventListener("change", save);
     model.value = d.session.model || "";
     fillEfforts(d.session.effort);
-    box.append(el("label", { class: "field-row" }, el("strong", {}, "Model"), model, el("span", { class: "dim small" }, "Blank: Claude Code's own choice.")),
+    box.append(el("label", { class: "field-row" }, el("strong", {}, "Model"), model, el("span", { class: "dim small" }, "What a Start begins on when it doesn't choose.")),
       el("label", { class: "field-row" }, el("strong", {}, "Effort"), effort, el("span", { class: "dim small" }, "How hard it thinks.")));
     const refresh = (inventory, modelConfig) => {
       if (!box.isConnected) { settingsCatalogRenderers.delete(refresh); return; }
       const selectedModel = model.value, selectedEffort = effort.value;
       d = { ...d, ...(modelConfig || {}), models: inventory.models || d.models,
         session: (modelConfig && modelConfig.session) || d.session };
-      model.replaceChildren(...settingsModelOptions({ ...inventory, models: d.models }, selectedModel, "Claude Code's own"));
+      model.replaceChildren(...sessionModelOptions({ ...inventory, models: d.models }, selectedModel));
       model.value = selectedModel;
       fillEfforts(selectedEffort);
     };

@@ -3882,29 +3882,38 @@ def check_settings(p):
     so only ever on a server with a throwaway TT_CONFIG_DIR."""
     res = {}
     p.js("location.hash = '#settings'; 1")
-    wait(p, "!!document.querySelector('#llm-table') && !!document.querySelector('#step-table') && !!document.querySelector('#set-sessionModel option:nth-child(2)')")
+    # the step table comes after the connections and the catalog: several seconds on a fresh server
+    wait(p, "!!document.querySelector('#llm-table') && !!document.querySelector('#step-coder-model') && !!document.querySelector('#set-sessionModel option:nth-child(2)')", tries=160)
     res["connections"] = p.js("""[...document.querySelectorAll('#llm-table tr[id]')].map(r => r.id + ': ' + r.children[1].textContent)""")
     res["sessionModels"] = p.js("""[...document.querySelectorAll('#set-sessionModel option')].map(o => o.value + (o.disabled ? ' (disabled)' : ''))""")
     res["steps"] = p.js("document.querySelectorAll('#step-table tr[id]').length")
     res["noSessionRow"] = p.js("!document.querySelector('#step-session')")
     # a step is offered the model families only; a specific version is for the session (the setting above)
     res["stepModels"] = p.js("[...document.querySelectorAll('#step-coder-model option')].map(o => o.value)")
-    res["sessionVersionsListed"] = p.js("[...document.querySelectorAll('#set-sessionModel option')].some(o => /^claude-/.test(o.value))")
-    # change one step's model, as a person would, and wait for the table to redraw with it marked
-    p.js("""(() => { const s = document.querySelector('#step-coder-model'); s.value = 'haiku'; s.dispatchEvent(new Event('change')); return 1; })()""")
-    res["changed"] = wait(p, "document.querySelector('#step-coder.current') && document.querySelector('#step-coder-model').value === 'haiku'")
-    p.js("""(() => { const s = document.querySelector('#step-coder-model'); s.value = 'sonnet'; s.dispatchEvent(new Event('change')); return 1; })()""")
-    res["restored"] = wait(p, "!document.querySelector('#step-coder.current') && document.querySelector('#step-coder-model').value === 'sonnet'")
+    # the session can have no blank model: every Start that chooses none starts on it
+    res["sessionBlankDisabled"] = p.js("(o => !!o && o.value === '' && o.disabled)(document.querySelector('#set-sessionModel option'))")
+    # a specific version is listed indented under its alias (no-break spaces), with the catalog's own id
+    res["sessionVersionsListed"] = p.js("[...document.querySelectorAll('#set-sessionModel option')].some(o => o.textContent.startsWith('\\u00a0'))")
+    # change one step's model, as a person would, and wait for the table to redraw with it marked; then put it back
+    coder = p.js("document.querySelector('#step-coder-model').value")
+    other = "claude:haiku" if coder != "claude:haiku" else "claude:opus"
+    p.js("""(() => { const s = document.querySelector('#step-coder-model'); s.value = '%s'; s.dispatchEvent(new Event('change')); return 1; })()""" % other)
+    res["changed"] = wait(p, "document.querySelector('#step-coder.current') && document.querySelector('#step-coder-model').value === '%s'" % other)
+    p.js("""(() => { const s = document.querySelector('#step-coder-model'); s.value = '%s'; s.dispatchEvent(new Event('change')); return 1; })()""" % coder)
+    res["restored"] = wait(p, "!document.querySelector('#step-coder.current') && document.querySelector('#step-coder-model').value === '%s'" % coder)
     # a model picker, as a Start panel draws it
     p.js("""(() => { const m = modelPicker('zz'); m.node.id = 'zz-holder'; document.body.append(m.node); return 1; })()""")
     wait(p, "document.querySelectorAll('#zz-model option').length > 1")
-    res["picker"] = p.js("""({ models: [...document.querySelectorAll('#zz-model option')].map(o => o.value + (o.disabled ? ' (disabled)' : '')),
+    res["picker"] = p.js("""({ blank: document.querySelector('#zz-model option').textContent,
+                              models: [...document.querySelectorAll('#zz-model option')].map(o => o.value + (o.disabled ? ' (disabled)' : '')),
                               efforts: [...document.querySelectorAll('#zz-effort option')].map(o => o.value),
                               fields: document.querySelector('#zz-holder') ? 1 : 0 })""")
-    p.js("""(() => { const s = document.querySelector('#zz-model'); s.value = 'opus'; s.dispatchEvent(new Event('change')); return 1; })()""")
+    p.js("""(() => { const s = document.querySelector('#zz-model'); s.value = 'claude:opus'; s.dispatchEvent(new Event('change')); return 1; })()""")
     res["opusEfforts"] = p.js("[...document.querySelectorAll('#zz-effort option')].map(o => o.value)")
     # a specific version can be picked, and shows indented under its alias
-    p.js("""(() => { const s = document.querySelector('#zz-model'); s.value = 'claude-sonnet-5-5'; s.dispatchEvent(new Event('change')); return 1; })()""")
+    p.js("""(() => { const s = document.querySelector('#zz-model');
+      const v = [...s.options].find(o => o.textContent.startsWith('\\u00a0') && !o.disabled);
+      if (v) { s.value = v.value; s.dispatchEvent(new Event('change')); } return 1; })()""")
     res["versionPicked"] = p.js("""({ value: document.querySelector('#zz-model').value,
                                      label: (document.querySelector('#zz-model option:checked') || {}).textContent || '',
                                      efforts: [...document.querySelectorAll('#zz-effort option')].map(o => o.value) })""")

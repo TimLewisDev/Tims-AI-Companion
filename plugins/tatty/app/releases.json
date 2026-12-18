@@ -1,8 +1,22 @@
 [
  {
+  "version": "0.100.1",
+  "date": "2026-12-18",
+  "commit": "3917964",
+  "summary": "the test suite passes again, and the bugs it was hiding are fixed: a feature built outside Tatty can start its review once the build is done, the review's Start panel no longer runs git on every look, a Start's blank model says it is the session's model (Session default) and the Workflow session setting can no longer be left blank, which had made every Start that chose no model fail, and saving the settings no longer fails on Windows when the file is being read",
+  "notes": [
+   "Review: with no branch recorded there was nothing to count, and the review stayed blocked on \"Needs commits on the feature's branch\" for good. Now an unknown count waits only for the build; the Start panel picks the repo and branch.",
+   "The review's Start panel listed the repo's worktrees with an uncached git call each time it was read. The list is now cached, and kept fresh when a worktree is added, removed or switches branch.",
+   "Models: a Start with no model chosen starts on the toolbox's session model, but the picker still called that choice \"Claude Code's own\". It now reads \"Session default (<model>)\". Settings no longer offers a blank Workflow session model, and /api/model-config refuses one. The Chats model's blank reads \"Tatty's default\", like the other surfaces.",
+   "Settings: a save that met a reader holding settings.json open got \"Access is denied\" on Windows. The replace is now tried again for a moment, for settings.json and every other JSON file Tatty writes.",
+   "Tests: 173 checks failed in a full run, about 130 of them because the model checks' fake toolbox took over the variable that names the features folder. Checks for behaviour that is gone were removed (no --model flag on a blank choice, the retired state sentence, Debug done without a report). The rest were brought up to date: qualified model ids, a branch record before a merge request, a task's type in the stand-in task, the coins section's own wallet, Archived counted by name, and the fake claude's code-diff file kept beside it rather than in Git's install folder.",
+   "Running one section (--only) works again: a section that calls a setup function of the base now counts as defining what it sets. The Settings walk in features-check.py waits for the step table and uses the qualified ids."
+  ]
+ },
+ {
   "version": "0.100.0",
   "date": "2026-12-18",
-  "commit": "9a1ef8e",
+  "commit": "43427fe",
   "summary": "a Worktree drawer beside Usage on a feature's Overview shows the branch and worktree the feature's work is on and changes them: Move here puts the branch in another free slot of the repo's worktree pool and frees the old one, Switch branch puts the feature's own worktree on another existing branch, and a link opens the Worktrees page; each refuses while a session of the feature runs or when files would be left behind, and a shared branch is never put on a feature's worktree",
   "notes": []
  },

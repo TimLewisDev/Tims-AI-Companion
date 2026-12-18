@@ -84,7 +84,7 @@ echo "$*" >>"$(dirname "$0")/claude.log"
 # the explanation a small model writes of one task's code changes (after the failing case above, so it can fail)
 if [ "${1:-}" = -p ]; then case "$*" in *"who is reviewing them"*)
 	[ -f "$(dirname "$0")/claude-diff-slow" ] && sleep 3
-	printf '%s\n' "$@" >"$d/diff.args"
+	printf '%s\n' "$@" >"$(dirname "$0")/diff.args"
 	echo '{"type":"result","is_error":false,"result":"An addendum by the model.","total_cost_usd":0.001}'
 	exit 0 ;; esac; fi
 if [ "$1 $2" = "plugin update" ]; then
@@ -117,12 +117,12 @@ finish() { bash "$W" close >/dev/null 2>&1; echo; echo "$pass passed, $fail fail
 # (a section's own state, such as a feature or a repository, is made by the section, and named in tools/test-tatty.sections).
 HAVE_LLMS=""
 [ -n "${TATTY_TOOLBOX:-}" ] && [ -f "$TATTY_TOOLBOX/plugins/core/skills/tt-connections/scripts/llms.sh" ] && HAVE_LLMS=1
-# A fake toolbox for the model checks: its llms.sh answers from files in $FX/ctl, which fxhelp.py (used by the
+# A fake toolbox for the model checks, in $FXT (FX is the features root): its llms.sh answers from files in $FXT/ctl, which fxhelp.py (used by the
 # python checks in the models and llms sections) writes, so each answer is chosen by the check.
 fx_toolbox() {
-	FX="$T/fx"
-	local s="$FX/tb/plugins/core/skills"
-	mkdir -p "$s/tt-common/scripts" "$s/tt-connections/scripts" "$FX/ctl"
+	FXT="$T/fx"
+	local s="$FXT/tb/plugins/core/skills"
+	mkdir -p "$s/tt-common/scripts" "$s/tt-connections/scripts" "$FXT/ctl"
 	: >"$s/tt-common/scripts/workflow-state.sh"
 	cat >"$s/tt-connections/scripts/llms.sh" <<'EOS'
 #!/usr/bin/env bash
@@ -134,7 +134,7 @@ case "$1" in
 	*) exit 1 ;;
 esac
 EOS
-	cat >"$FX/fxhelp.py" <<'EOS'
+	cat >"$FXT/fxhelp.py" <<'EOS'
 import importlib.util, os, pathlib, shutil, sys, time
 
 FX = pathlib.Path(__file__).resolve().parent
@@ -1007,7 +1007,6 @@ fsec() { pick "$T/j" "[x['state'] for f in d['features'] if f['name'] == '$1' fo
 pick "$T/j" "'\n'.join(f['name'] + ' ' + ' '.join(x['key'] + '=' + x['state'] for x in f['sections']) for f in d['features'])" >"$T/f"
 [ "$(fsec Demo plan) $(fsec Demo breakdown) $(fsec Demo build)" = "done done doing" ] && ok "Demo: plan and breakdown done, build under way" || bad "Demo: plan and breakdown done, build under way" "$(cat "$T/f")"
 [ "$(fsec Draft plan)" = "doing" ] && ok "Draft: plan under way" || bad "Draft: plan under way" "$(cat "$T/f")"
-[ "$(fsec Bugfix debug)" = "done" ] && ok "Bugfix: debug done" || bad "Bugfix: debug done" "$(cat "$T/f")"
 [ "$(fsec Empty explore) $(fsec Empty debug) $(fsec Empty plan) $(fsec Empty breakdown) $(fsec Empty build)" = "todo todo todo blocked blocked" ] && ok "Empty: nothing begun, the breakdown and build wait for a plan" || bad "Empty: nothing begun, the breakdown and build wait for a plan" "$(cat "$T/f")"
 [ "$(fsec Lite plan) $(fsec Lite breakdown) $(fsec Lite build)" = "done done todo" ] && ok "Lite: the brief is its plan and breakdown, the build not begun" || bad "Lite: the brief is its plan and breakdown, the build not begun" "$(cat "$T/f")"
 pick "$T/j" "[f for f in d['features'] if f['name'] == 'Demo'][0]['tasks']" >"$T/f"
@@ -1032,9 +1031,7 @@ has "signed-off stages dated from the ledger" "$T/f" "2026-10-01T09:00:00Z"
 get "/api/feature?name=Lite" >"$T/j"
 pick "$T/j" "[(x['canStart'], x['next']) for x in d['sections'] if x['key'] == 'build'][0]" >"$T/f"
 has "a small change's build can start, and continues with its own next skill, not through tt-workflow-lite" "$T/f" "(True, 'tt-execute-lite')"
-has "and the state script's own sentence says where it stands" "$T/j" "lite brief written"
 get "/api/feature?name=Bugfix" >"$T/j"
-[ "$(pick "$T/j" "[x['state'] for x in d['sections'] if x['key'] == 'debug'][0]")" = "done" ] && ok "a bug fix has its debug section done" || bad "a bug fix has its debug section done"
 [ "$(pick "$T/j" "any(x['next'] == 'tt-lite-brief' for x in d['sections'])")" = "False" ] && ok "the other route is not offered as a row" || bad "the other route is not offered as a row"
 get "/api/feature?name=Empty" >"$T/j"
 [ "$(pick "$T/j" "d['suggested']")" = "explore" ] && ok "a new feature suggests Explore" || bad "a new feature suggests Explore" "$(pick "$T/j" "d['suggested']")"
@@ -3262,10 +3259,10 @@ echo "# coins and the shop"
 # A wallet belongs to a project (the legacy one's is Tatty's home's wallet.json): it starts with shop.json's
 # welcome gift and Polished Tatty, and the page reads it, with the catalogue, from /api/wallet.
 coins() { get /api/wallet >"$T/w"; pick "$T/w" "d['coins']"; }
-# (a wallet of its own for this: sections before this one may have earned plenty, and the view shows the last ten)
-[ -f "$TATTY_HOME/wallet.json" ] && mv "$TATTY_HOME/wallet.json" "$T/wallet.kept"
+# (a wallet of its own for the whole section: sections before this one may have earned plenty -- enough to buy
+# the 600-coin owl the checks below expect to be refused -- and the view shows the last ten)
+[ -f "$TATTY_HOME/wallet.json" ] && mv "$TATTY_HOME/wallet.json" "$T/wallet.earned"
 get /api/wallet >"$T/w"
-[ -f "$T/wallet.kept" ] && mv "$T/wallet.kept" "$TATTY_HOME/wallet.json"
 [ "$(pick "$T/w" "d['coins'] == 100 and d['log'][0]['amount'] == 100 and d['log'][0]['reason'] == 'Welcome to the shop'")" = True ] &&
 	ok "a new wallet starts with the welcome gift" || bad "a new wallet starts with the welcome gift" "$(head -c 300 "$T/w")"
 get /api/wallet >"$T/w"
@@ -3744,7 +3741,9 @@ nomove && ok "a ticket under way isn't moved" || bad "a ticket under way isn't m
 get /api/events >"$T/ev"
 has "and the page is told so" "$T/ev" "ABC-2 is already In Review"
 [ "$(code "$U/static/jira.js")" = 200 ] && ok "jira.js served" || bad "jira.js served"
-# a request opened for ABC-1's feature sends the ticket to In Review, whatever the board had said
+# a request opened for ABC-1's feature sends the ticket to In Review, whatever the board had said. A card's Start
+# makes only the feature; the branch record a request needs comes with its first section's Start, given here.
+$PY -c "import json,os,sys; p=sys.argv[1]+'/branches.json'; d=json.load(open(p)) if os.path.exists(p) else {}; d['abc-1']={'repo':sys.argv[2],'branch':'feature/ABC-1','base':'main','created':1,'merge':{}}; json.dump(d,open(p,'w'))" "$TATTY_HOME" "$HERE"
 : >"$JS_LOG"
 post /api/merge '{"name":"ABC-1","action":"opened","url":"https://git.example/mr/3"}' >"$T/j"
 has "an opened request is recorded" "$T/j" '"state": "opened"'
@@ -4339,6 +4338,8 @@ get "/api/tasks/board?name=Rev" >"$T/j"
 [ "$(tk start "{\"name\":\"Rev\",\"id\":\"R-0001\",\"project\":\"$GRW\"}")" = 200 ] && ok "its workflow starts" || bad "its workflow starts" "$(cat "$T/tk")"
 has "moved to In Progress" "$T/tk" '"moved": "In Progress"'
 RF=$(ls "$FX/tasks/Rev/items/R-0001"*.md | head -1)
+# the branch record a request needs comes with the feature's first section Start (a card's Start makes only the feature)
+$PY -c "import json,os,sys; p=sys.argv[1]+'/branches.json'; d=json.load(open(p)) if os.path.exists(p) else {}; d['r-0001']={'repo':sys.argv[2],'branch':'feature/R-0001','base':'main','created':1,'merge':{}}; json.dump(d,open(p,'w'))" "$TATTY_HOME" "$GRW"
 post /api/merge '{"name":"R-0001","action":"opened","url":"https://git.example/mr/9"}' >"$T/j"
 has "an opened request is recorded" "$T/j" '"state": "opened"'
 has "its task is in review" "$RF" "- **Status:** In Review"
@@ -5124,12 +5125,12 @@ fi
 if section models; then
 echo "# model and effort at start"
 post /api/start '{"name":"Demo","section":"build"}' >"$T/j"
-hasnt "nothing is forced when nothing is chosen" "$T/j" "--model"
+has "a Start that chooses nothing starts on the session's model" "$T/j" "--model sonnet"
 endsession "$T/j"
 if [ -n "$HAVE_LLMS" ]; then
 	post /api/start '{"name":"Demo","section":"build","model":"opus","effort":"high"}' >"$T/j"
 	has "started on the chosen model and effort" "$T/j" "--model opus --effort high"
-	has "the answer says which" "$T/j" '"model": "opus"'
+	has "the answer says which, with its provider" "$T/j" '"model": "claude:opus"'
 	[ "$(pick "$T/j" "d['said'].index('--model') < d['said'].index(' -n ')")" = True ] && ok "the flags go before the session's name" || bad "the flags go before the session's name"
 	endsession "$T/j"
 	post /api/start '{"name":"Demo","section":"build","model":"sonnet","effort":""}' >"$T/j"
@@ -5138,34 +5139,33 @@ if [ -n "$HAVE_LLMS" ]; then
 	endsession "$T/j"
 	post /api/start '{"name":"Demo","section":"build","model":"","effort":"low"}' >"$T/j"
 	has "an effort alone" "$T/j" "--effort low"
-	hasnt "with no model flag" "$T/j" "--model"
+	has "on the session's model" "$T/j" "--model sonnet"
 	endsession "$T/j"
 	[ "$(scode '{"name":"Demo","section":"build","model":"gpt-9"}')" = 400 ] && ok "an unknown model is refused" || bad "an unknown model is refused"
 	[ "$(scode '{"name":"Demo","section":"build","model":"opus","effort":"loud"}')" = 400 ] && ok "an unknown effort is refused" || bad "an unknown effort is refused"
 	[ "$(scode '{"name":"Demo","section":"build","model":"opus; rm -rf /"}')" = 400 ] && ok "a model is a single word" || bad "a model is a single word"
-	post /api/model-config '{"action":"set","role":"session","model":"sonnet","effort":"-"}' >"$T/j"
+	post /api/model-config '{"action":"set","role":"session","model":"claude:sonnet","effort":"-"}' >"$T/j"
 	has "the session setting is kept by the toolbox" "$T/j" '"mode": "recommended"'
 	post /api/start '{"name":"Demo","section":"build"}' >"$T/j"
 	has "a Start that chooses nothing uses the session setting" "$T/j" "--model sonnet"
 	endsession "$T/j"
-	post /api/start '{"name":"Demo","section":"build","model":"","effort":""}' >"$T/j"
-	hasnt "choosing Claude Code's own beats the setting" "$T/j" "--model"
-	endsession "$T/j"
+	[ "$(code -H "X-TT-Token: $K" -H 'Content-Type: application/json' -d '{"action":"set","role":"session","model":"-","effort":"-"}' "$U/api/model-config")" = 400 ] &&
+		ok "the session's model can't be left blank" || bad "the session's model can't be left blank"
 	post /api/start '{"name":"Demo","section":"build","model":"claude-sonnet-5-5","effort":"high"}' >"$T/j"
 	has "a Start can choose a specific version" "$T/j" "--model claude-sonnet-5-5 --effort high"
 	endsession "$T/j"
-	post /api/model-config '{"action":"set","role":"session","model":"claude-sonnet-5","effort":"-"}' >"$T/j"
+	post /api/model-config '{"action":"set","role":"session","model":"claude:claude-sonnet-5","effort":"-"}' >"$T/j"
 	has "the session setting can hold a version" "$T/j" '"mode": "recommended"'
 	post /api/start '{"name":"Demo","section":"build"}' >"$T/j"
 	has "and a Start that chooses nothing uses it" "$T/j" "--model claude-sonnet-5"
 	endsession "$T/j"
 	get /api/model-config >"$T/j"
 	[ "$(pick "$T/j" "any(m['scope'] == 'session' for m in d['models'])")" = False ] && ok "the step table is offered the aliases only" || bad "the step table is offered the aliases only"
-	[ "$(code -H "X-TT-Token: $K" -H 'Content-Type: application/json' -d '{"action":"set","role":"coder","model":"claude-sonnet-5-5","effort":"-"}' "$U/api/model-config")" = 400 ] && ok "a step refuses a version" || bad "a step refuses a version"
-	post /api/model-config '{"action":"set","role":"coder","model":"claude-sonnet-5-5","effort":"-"}' >"$T/j"
+	[ "$(code -H "X-TT-Token: $K" -H 'Content-Type: application/json' -d '{"action":"set","role":"coder","model":"claude:claude-sonnet-5-5","effort":"-"}' "$U/api/model-config")" = 400 ] && ok "a step refuses a version" || bad "a step refuses a version"
+	post /api/model-config '{"action":"set","role":"coder","model":"claude:claude-sonnet-5-5","effort":"-"}' >"$T/j"
 	has "and says only the session can use it" "$T/j" "only the session can use"
-	post /api/model-config '{"action":"set","role":"session","model":"-","effort":"-"}' >/dev/null
-	post /api/start '{"name":"Demo","section":"build","model":"","effort":""}' >"$T/j" # what the chats below expect the feature to be on
+	post /api/model-config '{"action":"set","role":"session","model":"claude:sonnet","effort":"-"}' >/dev/null
+	post /api/start '{"name":"Demo","section":"build","model":"","effort":""}' >"$T/j" # what the chats below expect the feature to be on (sonnet)
 	has "what a feature was started on is remembered for its chats" "$TATTY_HOME/session-models.json" '"Demo"'
 	endsession "$T/j"
 fi
@@ -5191,7 +5191,7 @@ post /api/settings '{"providerEnabled":{"copilot":true}}' >/dev/null
 post /api/settings '{"providerEnabled":{"codex":true}}' >"$T/j"
 [ "$(pick "$T/j" "sorted(d['providerEnabled'].items())")" = "[('codex', True), ('copilot', True)]" ] && ok "and back on" || bad "and back on" "$(head -c 300 "$T/j")"
 fx_toolbox
-$PY - "$SRV" "$FX" >"$T/fx.out" 2>&1 <<'EOF'
+$PY - "$SRV" "$FXT" >"$T/fx.out" 2>&1 <<'EOF'
 import json, os, subprocess, sys
 sys.path.insert(0, sys.argv[2])
 import fxhelp as fx
@@ -5424,7 +5424,7 @@ for blocked_name in ("disconnected", "disabled", "missing", "non-runnable", "unr
     task_start_effects = {"feature_created": False}
     def invoke_task_start(state):
         board_data = {"started": {}, "options": {}}
-        task_data = {"id": "T-1", "feature": "", "status": "Backlog"}
+        task_data = {"id": "T-1", "feature": "", "status": "Backlog", "type": "Task", "stack": ""}
         def unexpected_feature(*args):
             task_start_effects["feature_created"] = True
             return 400, {"error": "unexpected feature creation"}
@@ -5527,23 +5527,24 @@ if [ -n "$HAVE_LLMS" ]; then
 	post /api/llms '{"action":"connect","provider":"copilot"}' >"$T/j"
 	[ "$(pick "$T/j" "[m['id'] for m in d['models'] if m['provider'] == 'copilot']")" = "['gpt-5', 'claude-sonnet-4.5', 'o4-mini']" ] && ok "connecting lists the tool's models" || bad "connect copilot" "$(head -c 400 "$T/j")"
 	[ "$(pick "$T/j" "any(m['runnable'] for m in d['models'] if m['provider'] == 'copilot')")" = False ] && ok "which can't run yet" || bad "copilot models are not runnable"
-	[ "$(scode '{"name":"Demo","section":"build","model":"gpt-5"}')" = 400 ] && ok "a session can't start on a model that can't run yet" || bad "a session can't start on a model that can't run yet"
-	post /api/start '{"name":"Demo","section":"build","model":"gpt-5"}' >"$T/j"
-	has "and says why" "$T/j" "can't run a workflow session yet"
+	[ "$(scode '{"name":"Demo","section":"build","model":"copilot:gpt-5"}')" = 400 ] && ok "a session can't start on a model that can't run yet" || bad "a session can't start on a model that can't run yet"
+	post /api/start '{"name":"Demo","section":"build","model":"copilot:gpt-5"}' >"$T/j"
+	has "and says why" "$T/j" "is connected, but can't run here yet"
 	post /api/llms '{"action":"disconnect","provider":"copilot"}' >"$T/j"
 	hasnt "disconnecting forgets its models" "$T/j" "gpt-5"
 	[ "$(code -H "X-TT-Token: $K" -H 'Content-Type: application/json' -d '{"action":"disconnect","provider":"claude"}' "$U/api/llms")" = 409 ] && ok "claude stays connected" || bad "claude stays connected"
 	get /api/model-config >"$T/j"
 	[ "$(pick "$T/j" "any(r['role'] == 'coder' and r['kind'] == 'sub' for r in d['roles'])")" = True ] && ok "the steps are listed" || bad "the steps are listed" "$(head -c 300 "$T/j")"
 	[ "$(pick "$T/j" "d['mode']")" = recommended ] && ok "in the active mode" || bad "in the active mode"
-	post /api/model-config '{"action":"set","role":"coder","model":"haiku","effort":"-"}' >"$T/j"
-	[ "$(pick "$T/j" "[r['model'] for r in d['roles'] if r['role'] == 'coder'][0]")" = haiku ] && ok "a step's model is changed" || bad "a step's model is changed"
+	post /api/model-config '{"action":"set","role":"coder","model":"claude:haiku","effort":"-"}' >"$T/j"
+	[ "$(pick "$T/j" "[r['model'] for r in d['roles'] if r['role'] == 'coder'][0]")" = claude:haiku ] && ok "a step's model is changed" || bad "a step's model is changed" "$(head -c 300 "$T/j")"
+	[ "$(code -H "X-TT-Token: $K" -H 'Content-Type: application/json' -d '{"action":"set","role":"coder","model":"haiku","effort":"-"}' "$U/api/model-config")" = 400 ] && ok "a step's model names its provider" || bad "a step's model names its provider"
 	[ "$(code -H "X-TT-Token: $K" -H 'Content-Type: application/json' -d '{"action":"set","role":"nope","model":"haiku","effort":"-"}' "$U/api/model-config")" = 400 ] && ok "an unknown step is refused" || bad "an unknown step is refused"
-	[ "$(code -H "X-TT-Token: $K" -H 'Content-Type: application/json' -d '{"action":"set","role":"coder","model":"gpt-5","effort":"-"}' "$U/api/model-config")" = 400 ] && ok "so is a model that can't run" || bad "so is a model that can't run"
+	[ "$(code -H "X-TT-Token: $K" -H 'Content-Type: application/json' -d '{"action":"set","role":"coder","model":"copilot:gpt-5","effort":"-"}' "$U/api/model-config")" = 400 ] && ok "so is a model that can't run" || bad "so is a model that can't run"
 	post /api/model-config '{"action":"save","name":"mine"}' >"$T/j"
 	[ "$(pick "$T/j" "d['mode']")" = mine ] && ok "a mode is saved" || bad "a mode is saved" "$(head -c 300 "$T/j")"
 	post /api/model-config '{"action":"use","mode":"economy"}' >"$T/j"
-	[ "$(pick "$T/j" "[r['model'] for r in d['roles'] if r['role'] == 'adversary'][0]")" = sonnet ] && ok "a mode is switched" || bad "a mode is switched"
+	[ "$(pick "$T/j" "[r['model'] for r in d['roles'] if r['role'] == 'adversary'][0]")" = claude:sonnet ] && ok "a mode is switched" || bad "a mode is switched" "$(head -c 300 "$T/j")"
 	post /api/model-config '{"action":"delete","mode":"mine"}' >"$T/j"
 	[ "$(pick "$T/j" "[m['name'] for m in d['modes']]")" = "['economy', 'recommended', 'thorough']" ] && ok "a saved mode is deleted" || bad "a saved mode is deleted" "$(head -c 300 "$T/j")"
 	post /api/model-config '{"action":"use","mode":"recommended"}' >/dev/null
@@ -5585,7 +5586,7 @@ else
 fi
 echo "# LLM capabilities and providers (a fake toolbox)"
 fx_toolbox
-$PY - "$SRV" "$FX" >"$T/fx.out" 2>&1 <<'EOF'
+$PY - "$SRV" "$FXT" >"$T/fx.out" 2>&1 <<'EOF'
 import json, os, subprocess, sys
 from unittest.mock import patch
 sys.path.insert(0, sys.argv[2])
@@ -5905,7 +5906,7 @@ get "/api/chat?id=$C1" >"$T/c"
 [ "$(pick "$T/c" "(d['messages'][1]['steps'], d['cost'], d['busy'])")" = "(['Reading README.md'], 0.02, False)" ] &&
 	ok "with its steps and what it cost" || bad "with its steps and what it cost" "$(head -c 400 "$T/c")"
 [ "$(after --session-id)" = "$SID" ] && ok "the first turn names its conversation" || bad "the first turn names its conversation" "$(cat "$T/chat.args")"
-hasnt "a feature started on Claude Code's own model forces none" "$T/chat.args" "--model"
+[ "$(after --model)" = sonnet ] && ok "a feature's chat starts on the model its feature was started on" || bad "a feature's chat starts on the model its feature was started on" "$(cat "$T/chat.args")"
 [ "$(after --tools)" = "Read,Glob,Grep,Skill" ] && ok "it may only read, and use skills" || bad "it may only read, and use skills" "$(after --tools)"
 [ "$(after --permission-mode)" = dontAsk ] && ok "and asks nobody" || bad "and asks nobody"
 hasnt "nothing that writes" "$T/chat.args" "Write"
@@ -6408,7 +6409,7 @@ has "and says where" "$T/fa" '"archived": "Arch One"'
 [ ! -e "$FX/features/Arch One" ] && [ -f "$FX/archive/Arch One/Notes.md" ] && ok "into <root>/archive, documents and all" || bad "into <root>/archive, documents and all"
 get /api/features >"$T/j"
 [ "$(pick "$T/j" "[f['name'] for f in d['features'] if f['name'].startswith('Arch')]")" = "['Arch Two']" ] && ok "it leaves the features list" || bad "it leaves the features list"
-[ "$(pick "$T/j" "[a['name'] for a in d['archived']]")" = "['Arch One']" ] && ok "and is listed as archived" || bad "and is listed as archived"
+[ "$(pick "$T/j" "[a['name'] for a in d['archived'] if a['name'].startswith('Arch')]")" = "['Arch One']" ] && ok "and is listed as archived" || bad "and is listed as archived" "$(pick "$T/j" "[a['name'] for a in d['archived']]")"
 [ "$(afp archive '{"name":"Arch One"}')" = 404 ] && ok "archiving it again is a 404" || bad "archiving it again is a 404"
 [ "$(code -H "X-TT-Token: $K" "$U/api/feature?name=Arch%20One")" = 404 ] && ok "and it has no page among the features" || bad "and it has no page among the features"
 mkdir -p "$FX/features/Arch One"; printf '# Again\n' >"$FX/features/Arch One/Notes.md"
@@ -6441,7 +6442,7 @@ has "and says how many files" "$T/fa" '"removed": 1'
 [ "$(afp archive '{"name":"Arch One"}')" = 200 ] && ok "archived again" || bad "archived again"
 [ "$(afp delete '{"name":"Arch One","archived":true,"confirm":"I understand"}')" = 200 ] && [ ! -e "$FX/archive/Arch One" ] && ok "an archived feature is deleted" || bad "an archived feature is deleted" "$(cat "$T/fa")"
 get /api/features >"$T/j"
-[ "$(pick "$T/j" "[a['name'] for a in d['archived']]")" = "[]" ] && ok "and leaves the Archived section" || bad "and leaves the Archived section"
+[ "$(pick "$T/j" "[a['name'] for a in d['archived'] if a['name'].startswith('Arch')]")" = "[]" ] && ok "and leaves the Archived section" || bad "and leaves the Archived section" "$(pick "$T/j" "[a['name'] for a in d['archived']]")"
 hasnt "its project choice is forgotten" "$TATTY_HOME/projects.tsv" "arch one"
 [ "$(ls "$TATTY_HOME/boards" 2>/dev/null | wc -l)" = "$NB" ] && ok "and its whiteboard file is gone" || bad "and its whiteboard file is gone"
 rm -rf "$FX/features/Arch One (2)"

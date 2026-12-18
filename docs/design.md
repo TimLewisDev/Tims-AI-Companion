@@ -2274,7 +2274,9 @@ every picker read the same provider and model state from it.
   offered. Turning one off leaves running sessions and their steps alone.
 - **Defaults and ownership.** Each surface has its own default, used when its
   choice is blank: Start and sessions `claude:sonnet`, kept by the toolbox in its
-  `session` role; chat (`chatModel`) `claude:sonnet`; the
+  `session` role (which can't itself be blank, as every Start that chooses no model
+  starts on it: Settings offers no blank choice and `/api/model-config` refuses `-`,
+  and a Start's picker names it as Session default); chat (`chatModel`) `claude:sonnet`; the
   helpers `claude:haiku`. The helpers are Tatty settings, with the same name in the
   API: `storiesModel` (User Stories), `tasksModel` (writing a task), `qaModel`
   (drafting a bug), `qaPlanModel` (breaking a plan into areas) and `docReviewModel` (reviewing a

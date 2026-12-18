@@ -331,6 +331,10 @@ def _need(inp, key, states, skips):
     elif key == "review":
         if inp.get("commits") == 0:
             return "Needs commits on the feature's branch.", "build"
+        # commits None: no branch is recorded (built outside Tatty, say), so there is nothing to count; a finished
+        # build is enough then, and the review's Start picks the repo and branch
+        if "commits" in inp and inp["commits"] is None and not satisfied("build"):
+            return "Needs the build to be done.", "build"
     elif key == "merge":
         if not satisfied("review"):
             return "Needs the review to be done.", "review"

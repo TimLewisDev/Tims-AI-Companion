@@ -129,11 +129,56 @@ def used_in(text, funcs):
     return out
 
 
+LOCAL_VAR = re.compile(r"\blocal\s+(?:-\w+\s+)*(" + NAME + r")=")
+
+
+def base_functions(base_text):
+    """(top-level names, {function: variables it sets}): what the base defines for every section, and what each of
+    its functions sets only once a section calls it (prepare_feature_fixture's FX, say). A function's variables
+    include those of the base functions it calls; `local` ones are left out."""
+    top, sets, calls, cur = set(), {}, {}, None
+    for l in code_lines(base_text):
+        m = DEF_FUNC.match(l) if cur is None else None
+        if m:
+            cur = m.group(1)
+            top.add(cur)
+            sets[cur], calls[cur] = set(), set()
+            body = l[m.end():]
+            one_line = body.rstrip().endswith("}")
+        else:
+            body, one_line = l, False
+        if cur is None:
+            top.update(defined_in(l))
+            continue
+        local = {x.group(1) for x in LOCAL_VAR.finditer(body)}
+        sets[cur].update(n for n in defined_in(body) if n not in local)
+        calls[cur].update(w for w in re.findall(NAME, body))
+        if one_line or l.rstrip() == "}":
+            cur = None
+    for f in sets:
+        seen, todo = {f}, [f]
+        while todo:
+            for g in calls[todo.pop()] & set(sets):
+                if g not in seen:
+                    seen.add(g)
+                    todo.append(g)
+        sets[f] = set().union(*(sets[g] for g in seen))
+    return top, sets
+
+
 def static_needs(sections, lines):
-    """slug -> set of earlier slugs that define something the section uses before it defines it itself"""
+    """slug -> set of earlier slugs that define something the section uses before it defines it itself. A section
+    that calls a base function defines what that function sets, at the line of the call."""
     base_text = "\n".join(lines[n - 1] for n in parse_script(lines)[1])
-    base_defs = set(defined_in(base_text))
-    defs = [defined_in(s["text"]) for s in sections]
+    base_defs, func_sets = base_functions(base_text)
+    defs = []
+    for s in sections:
+        d = defined_in(s["text"])
+        for f, at in used_in(s["text"], set(func_sets)).items():
+            if f in func_sets:
+                for n in func_sets[f]:
+                    d[n] = min(d.get(n, at), at)
+        defs.append(d)
     funcs = {n for d in defs for n in d if re.search(r"(?:^|\n)\s*" + re.escape(n) + r"\(\)\s*\{", "\n".join(lines))}
     funcs -= base_defs
     needs = {}

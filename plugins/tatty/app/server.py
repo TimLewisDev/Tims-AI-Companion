@@ -580,8 +580,21 @@ def _save_settings(changes, internal=False):
     home().mkdir(parents=True, exist_ok=True)
     tmp = home() / "settings.json.tmp"
     tmp.write_text(json.dumps(now, indent=2), encoding="utf-8")
-    os.replace(tmp, home() / "settings.json")
+    replace_file(tmp, home() / "settings.json")
     return now
+
+
+def replace_file(tmp, path):
+    """os.replace(tmp, path), tried again for a moment when Windows refuses it: a reader that has the file open
+    (load_settings, read_json, another Tatty) makes the replace fail with "Access is denied" until it closes it."""
+    for wait in (0.01, 0.02, 0.05, 0.1, 0.2, 0.3, 0.5, 0.8):
+        try:
+            return os.replace(tmp, path)
+        except PermissionError:
+            if os.name != "nt":
+                raise
+            time.sleep(wait)
+    return os.replace(tmp, path)
 
 
 # ---------------------------------------------------------------- updates
@@ -1947,6 +1960,9 @@ def model_config_change(state, b):
         args = ["set", role, str(b.get("model") or "-").strip() or "-", str(b.get("effort") or "-").strip() or "-"]
         if args[2] != "-" and not QUALIFIED_MODEL.match(args[2]):
             return 400, {"error": "A step's model is a provider and a model, like claude:sonnet. Choose it from the list."}
+        if role == "session" and args[2] == "-":
+            # a Start that chooses no model starts on this one (session_model_choice), so it can't be blank
+            return 400, {"error": "The workflow session needs a model: a Start that doesn't choose one starts on it."}
     elif action in ("use", "reset", "delete"):
         mode = str(b.get("mode", ""))
         if mode not in names:
@@ -4154,17 +4170,51 @@ def is_protected(repo, branch):
     return branch in PROTECTED_BRANCHES or (bool(branch) and branch == default_branch(repo))
 
 
+def worktrees_stamp(repo):
+    """git_stamp(repo) and what `git worktree list` depends on besides: the shared worktrees folder (a
+    worktree added or removed) and each linked worktree's HEAD and gitdir files, and the main checkout's
+    HEAD (a worktree switched to another branch). None when git_stamp is."""
+    base = git_stamp(repo)
+    if base is None:
+        return None
+    common = git_dir_of(repo)[1]
+    seen = []
+    wt = os.path.join(common, "worktrees")
+    for name, path in (("main/HEAD", os.path.join(common, "HEAD")), ("worktrees", wt)):
+        try:
+            st = os.stat(lp(path))
+        except OSError:
+            continue
+        seen.append((name, st.st_mtime_ns, st.st_size))
+    try:
+        names = os.listdir(lp(wt))
+    except OSError:
+        names = []
+    for n in names:
+        for f in ("HEAD", "gitdir"):
+            try:
+                st = os.stat(lp(os.path.join(wt, n, f)))
+            except OSError:
+                continue
+            seen.append(("worktrees/" + n + "/" + f, st.st_mtime_ns, st.st_size))
+    return base + tuple(sorted(seen))
+
+
 def worktrees_of(repo):
-    """[{path, branch}] of every worktree of the repo (the main checkout first); branch is "" when detached."""
-    code, out = git(repo, "worktree", "list", "--porcelain")
-    rows, cur = [], None
-    for line in (out.splitlines() if code == 0 else []):
-        if line.startswith("worktree "):
-            cur = {"path": Path(line[9:]).as_posix(), "branch": ""}
-            rows.append(cur)
-        elif line.startswith("branch ") and cur is not None:
-            cur["branch"] = line[7:].removeprefix("refs/heads/")
-    return rows
+    """[{path, branch}] of every worktree of the repo (the main checkout first); branch is "" when detached.
+    Kept while worktrees_stamp(repo) is unchanged, as the review's Start panel reads it on every look."""
+    def run():
+        code, out = git(repo, "worktree", "list", "--porcelain")
+        rows, cur = [], None
+        for line in (out.splitlines() if code == 0 else []):
+            if line.startswith("worktree "):
+                cur = {"path": Path(line[9:]).as_posix(), "branch": ""}
+                rows.append(cur)
+            elif line.startswith("branch ") and cur is not None:
+                cur["branch"] = line[7:].removeprefix("refs/heads/")
+        return code == 0, rows
+
+    return cached_run(("worktrees", str(repo)), worktrees_stamp(repo), run)
 
 
 def worktree_holding(repo, branch):
@@ -5764,13 +5814,14 @@ def section_texts(folder, docs):
 
 
 def section_git_facts(folder, merge, review_doc):
-    """(commits, reviewed, head) for the git-based parts of the sections; only asked for with detail."""
+    """(commits, reviewed, head) for the git-based parts of the sections; only asked for with detail.
+    commits is None when no branch is recorded (a feature built outside Tatty): unknown, not none, so
+    the review's Start can still pick the repo and branch."""
     repo, base, branch = merge.get("repo"), merge.get("base"), merge.get("branch")
+    commits = None
     if repo and base and branch:
         commits = git_read(repo, ("ahead", base, branch), ("rev-list", "--count", f"{base}..{branch}"),
                            lambda code, out: int(out.strip()) if code == 0 and out.strip().isdigit() else None)
-    else:
-        commits = 0
     head = git_read(repo, ("head", branch), ("rev-parse", "--verify", "--quiet", branch),
                     lambda code, out: out.strip() if code == 0 else "") if repo and branch else None
     reviewed = review_doc.head.get("Reviewed", "") if review_doc else ""
@@ -9241,7 +9292,7 @@ def write_json(path, data):
     path.parent.mkdir(parents=True, exist_ok=True)
     tmp = path.with_name(path.name + ".tmp")
     tmp.write_text(json.dumps(data, indent=2), encoding="utf-8")
-    os.replace(tmp, path)
+    replace_file(tmp, path)
 
 
 def read_json(path, default):
