@@ -2084,6 +2084,7 @@ def check_actions(p):
       window.__real = { api: window.api }; window.__sent = [];
       window.api = async (path, body) => {
         if (['/api/start', '/api/section/revise', '/api/section/fresh', '/api/section/answer'].includes(path)) { window.__sent.push({ path, ...body }); return { ok: false, said: 'stand-in' }; }
+        if (path === '/api/gate' && body.fresh) { window.__sent.push({ path, ...body }); return { ok: true, choice: body.choice, fresh: true, section: 'plan', stopped: { tag: 's1', name: 'Demo : Plan' } }; }
         if (path === '/api/gate') { window.__sent.push({ path, ...body }); return { ok: true, choice: body.choice, ask: body.choice !== 'stop', sections: (window.__list || []).filter(s => s.canStart) }; }
         if (path.startsWith('/api/branch')) return { repo: '', note: 'stand-in' };
         return window.__real.api(path, body);
@@ -2197,7 +2198,39 @@ def check_actions(p):
     res["askSent"] = p.js("window.__pick(window.__sent[1])")
     p.js("window.__cancel(); window.__draw({ " + building + ", gate: { label: 'Review', skippable: false, why: 'Review is needed', answer: '' } }); 1")
     res["gateHeld"] = p.js("({ skipDisabled: document.querySelector('#gate-skip').disabled, why: (document.querySelector('#gate-why') || {}).textContent || null })")
-    p.js("window.__draw({ " + building + ", unitGate: { unit: 'WU1', outcome: 'The first unit', next: 'WU2', committed: '' } }); 1")
+    # the break with a session open: Continue in new session second, and how worn the session is (usage.js sessionMeter)
+    res["noFreshWithoutSession"] = p.js("!document.querySelector('#gate-continue-new') && !document.querySelector('#gate-session')")
+    fresh_bad = []
+    def fresh_need(ok, what):
+        if not ok:
+            fresh_bad.append(what)
+    sess = ("sessions: [{ tag: 's1', name: 'Demo : Plan', status: 'running', section: 'plan', started: Date.now() / 1000 - %d, usage: { input: 1000, output: 2000, "
+            "cacheRead: 100000, cacheWrite: 5000, costUsd: 4.2, model: 'm', context: { tokens: %d, window: 100000 } } }]")
+    brk = "gate: { label: 'Scope', skippable: true, why: '', answer: '' }"
+    read = """(() => { const m = document.querySelector('#gate-session'), n = document.querySelector('#gate-continue-new');
+        return { ids: [...document.querySelectorAll('#attention .sec-attn-line button')].map(b => b.id), meter: m ? m.innerText : null, level: m ? m.dataset.level : null,
+                 parts: m ? [...m.querySelectorAll('.gate-meter-part')].map(x => x.className.replace('gate-meter-part', '').trim() || 'ok') : null,
+                 newPulse: n ? n.classList.contains('gate-pulse') : null, contPulse: document.querySelector('#gate-continue').classList.contains('gate-pulse') }; })()"""
+    p.js("window.__draw({ " + building + ", " + sess % (600, 30000) + ", " + brk + " }); 1")
+    res["freshFine"] = p.js(read)
+    p.js("window.__draw({ " + building + ", " + sess % (7500, 75000) + ", " + brk + " }); 1")
+    res["freshWorn"] = p.js(read)
+    p.js("window.__draw({ " + building + ", " + sess % (12000, 93000) + ", " + brk + " }); 1")
+    res["freshLong"] = p.js(read)
+    fresh_need(res["freshFine"]["ids"] == ["gate-continue", "gate-continue-new", "gate-skip", "gate-stop"], "Continue in new session is not second")
+    fresh_need(res["freshFine"]["level"] == "0" and not res["freshFine"]["newPulse"] and res["freshFine"]["contPulse"], "a fresh session should leave Continue the main button")
+    fresh_need(res["freshWorn"]["level"] == "1" and res["freshWorn"]["newPulse"] and not res["freshWorn"]["contPulse"], "a worn session should lift Continue in new session")
+    fresh_need(res["freshLong"]["level"] == "2" and "bad" in res["freshLong"]["parts"], "a long session should read red")
+    # pressing it: the answer says fresh, and the section's Start panel opens, whose Start says handoff
+    p.js("window.__sent = []; window.__draw({ sections: window.__secs({ explore: 'done' }), suggested: 'plan', " + sess % (7500, 75000) + ", " + brk + " }); 1")
+    p.js("document.querySelector('#gate-continue-new').click(); 1")
+    wait(p, "!!document.querySelector('.start-panel #start-session')")
+    p.js("document.querySelector('#start-session').click(); 1")
+    wait(p, "window.__sent.length === 2")
+    res["freshSent"] = p.js("window.__sent.map(b => ({ path: b.path, choice: b.choice, fresh: b.fresh, section: b.section, handoff: b.handoff }))")
+    fresh_need(res["freshSent"][0].get("fresh") is True and res["freshSent"][1].get("handoff") is True and res["freshSent"][1].get("section") == "plan",
+         "Continue in new session did not go on to a Start with handoff")
+    p.js("window.__cancel(); window.__draw({ " + building + ", unitGate: { unit: 'WU1', outcome: 'The first unit', next: 'WU2', committed: '' } }); 1")
     res["unitGate"] = p.js("({ buttons: [...document.querySelectorAll('#unit-gate button')].map(b => b.textContent), text: document.querySelector('#unit-gate p').innerText })")
     p.js("window.__draw({ sections: window.__secs({ explore: 'done', plan: 'done', breakdown: 'done', build: 'done' }), suggested: 'review' }); 1")
     res["commit"] = p.js("({ ...window.__bar(), slot: !!document.querySelector('#commit-slot') })")
@@ -2239,7 +2272,7 @@ def check_actions(p):
     # what the walk above must have shown; a failed one is listed and the run exits 1
     sec_keys = ["explore", "debug", "plan", "breakdown", "build", "review", "merge"]
     fresh = res["fresh"]["rows"]
-    problems = []
+    problems = list(fresh_bad)
     for k in sec_keys:
         if not any(r.startswith(k + ":") and "[" in r for r in fresh):
             problems.append("fresh: no Start button on the " + k + " row")

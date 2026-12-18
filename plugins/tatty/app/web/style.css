@@ -399,6 +399,10 @@ body.companion.expanded #feed > .card:not(.ask, .notice), body.companion.expande
 .sec-attn-line { display: flex; align-items: center; justify-content: space-between; flex-wrap: wrap; gap: 8px; padding: 7px 12px; font-size: 13px;
   background: var(--accent-soft); border-left: 4px solid var(--accent); border-radius: 6px; }
 .sec-attn-line button, .sec-attn-line a { margin-left: auto; }
+/* how long and how full the open session is, under the break's buttons (usage.js sessionMeter) */
+.gate-meter { flex: 1 1 100%; font-size: 11.5px; }
+.gate-meter-part.warn { color: var(--warn); font-weight: 600; }
+.gate-meter-part.bad { color: var(--bad); font-weight: 600; }
 table.units td { padding: 3px 8px; }
 .timeline { list-style: none; padding: 0; margin: 0; }
 .timeline li { display: flex; gap: 12px; padding: 3px 0; border-bottom: 1px dashed var(--line); }

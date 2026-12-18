@@ -503,7 +503,11 @@ through a feature, so most of it is in how it looks and sounds.
       `.ag-row[data-key]` on its row, `#start-<key>` on its primary Start button,
       `#needed-<key>` on its toggle, `#plan-revise` and `#plan-fresh` in the dialog,
       `#unit-reopen-<id>` and `#unit-accept-<id>` in the unit panel, `#gate-continue`,
-      `#gate-skip`, `#gate-stop` (the break), `#decide-waiting`, `#feature-stages` and
+      `#gate-continue-new` (Continue in new session, second, only with a session open: `POST /api/gate`
+      with `fresh` closes it, answers Continue, leaves the answer recorded and names the section whose
+      Start panel opens; that Start says `handoff` so the new session reads the answer),
+      `#gate-session` (its age, context fill, tokens and cost; amber from 70 % context or 90 min, red from
+      90 % or 3 h, and the new-session button then stands out), `#gate-skip`, `#gate-stop` (the break), `#decide-waiting`, `#feature-stages` and
       `#overview-progress`.
   The journey scene is drawn only by the shop now: `web/looks.js` holds the registry, the
   drawing kit and Minimal (Hairline) built in; each other theme is a module,

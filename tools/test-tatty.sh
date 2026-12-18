@@ -6612,6 +6612,23 @@ if [ -f "$BREAKS_SH" ]; then
 	has "that starts no session" "$T/gj" '"started": null'
 	[ ! -e "$GD/.tt/break" ] && ok "and clears the wait" || bad "and clears the wait"
 	[ "$(gpost '{"name":"Gate Three","choice":"continue"}')" = 409 ] && ok "an answer with nothing waiting is refused" || bad "an answer with nothing waiting is refused"
+	# Continue in new session: the open session is closed, the break answered and left for the new one to read
+	gate_feature "Gate Four"; GD="$FX/features/Gate Four"
+	bash "$BREAKS_SH" wait "$GD" --kind challenge --step requirements --label "the Requirements challenge" --prefix GateFour --skill tt-adversarial-plan >/dev/null
+	[ "$(gpost '{"name":"Gate Four","choice":"continue","fresh":true}')" = 409 ] && ok "a new session needs one to leave" || bad "a new session needs one to leave" "$(cat "$T/gj")"
+	[ -e "$GD/.tt/break" ] && ok "and the wait is left as it was" || bad "and the wait is left as it was"
+	post /api/start '{"name":"Gate Four","section":"plan","model":"","effort":""}' >"$T/j"
+	GT=$(pick "$T/j" "d['tag']")
+	post /api/hello "{\"tag\":\"$GT\",\"session\":\"claude-gate4\"}" >/dev/null
+	[ "$(gpost '{"name":"Gate Four","choice":"skip","fresh":true}')" = 400 ] && ok "only Continue goes on in a new session" || bad "only Continue goes on in a new session" "$(cat "$T/gj")"
+	[ "$(gpost '{"name":"Gate Four","choice":"continue","fresh":true}')" = 200 ] && ok "Continue in new session is an answer" || bad "Continue in new session is an answer" "$(cat "$T/gj")"
+	[ "$(pick "$T/gj" "(d['fresh'], d['section'], d['stopped']['tag'] == '$GT')")" = "(True, 'plan', True)" ] && ok "it names the section to start and the session it closed" || bad "it names the section to start and the session it closed" "$(head -c 300 "$T/gj")"
+	hasnt "and nothing was nudged into the old session" "$T/gj" '"nudged"'
+	has "the break is answered Continue" "$GD/.tt/break" "answer=continue"
+	get "/api/sessions?name=Gate%20Four" >"$T/f"
+	[ "$(pick "$T/f" "[s['status'] for s in d if s['tag'] == '$GT'][0]")" = ended ] && ok "the old session is closed" || bad "the old session is closed" "$(head -c 300 "$T/f")"
+	post /api/start '{"name":"Gate Four","section":"plan","model":"","effort":"","handoff":true}' >"$T/j"
+	has "the new session is told to read the answer" "$T/j" "breaks.sh take"
 else
 	echo "skip  the break gate: the toolbox checkout has no breaks.sh"
 fi

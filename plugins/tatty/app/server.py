@@ -3274,15 +3274,48 @@ def break_view(state, folder):
     return cached_run(("break_view", folder.as_posix(), ()), folder_stamp(folder, script), run)
 
 
-def gate_answer(state, folder, choice):
+PLAN_BREAK_STEPS = ("explore", "requirements", "scope", "approach", "design", "whole-plan", "signoff")
+
+
+def break_section(state, folder, brk, stopped_section):
+    """The section a break's next step belongs to, for starting it as a new session: a planning stage's
+    challenge or stage is the plan's own; another stage is that section; a skill is the section whose chain
+    holds it. Else the session's own section when it can start again, else the feature's suggested one.
+    "" when none can start."""
+    step = str((brk or {}).get("step") or "")
+    kind = str((brk or {}).get("kind") or "")
+    want = ""
+    if kind == "challenge" or step in PLAN_BREAK_STEPS:
+        want = "plan"
+    elif step in sections.SECTION_KEYS:
+        want = step
+    elif kind == "skill":
+        want = _skill_sections().get(step, "")
+    items = feature_summary(state, folder)["sections"]
+    startable = {i["key"] for i in items if i.get("canStart")}
+    for key in (want, stopped_section):
+        if key in startable:
+            return key
+    return next((i["key"] for i in items if i.get("suggested") and i["key"] in startable), "")
+
+
+def gate_answer(state, folder, choice, fresh=False):
     """Answer the break the feature is stopped at: continue, skip or stop. (http code, answer)
     The running session is told to read it; with none open, Continue and Skip start nothing and the page
-    asks which section to start."""
+    asks which section to start. With `fresh` (Continue only) the open session is closed instead and the
+    answer is left recorded for the new session to read (NEW_SESSION_NOTE): the answer names the section
+    to start, and the page opens its Start panel."""
     script = toolbox_script("tt-common/scripts/breaks.sh")
     if not script:
         return 409, {"error": "The installed toolbox is too old to record breaks. Update its core plugin."}
     if choice not in ("continue", "skip", "stop"):
         return 400, {"error": "continue, skip or stop"}
+    if fresh:
+        if choice != "continue":
+            return 400, {"error": "Only Continue can go on in a new session."}
+        old = next((s for s in sessions_of(state, folder) if s["status"] in ("running", "starting", "lost")), None)
+        if not old:
+            return 409, {"error": "No session is open to leave: Continue starts a new one by itself."}
     try:
         p = quiet_run(state, [state.bash, script.as_posix(), "answer", folder.as_posix(), choice], cwd=str(folder))
     except (OSError, subprocess.TimeoutExpired) as e:
@@ -3290,6 +3323,20 @@ def gate_answer(state, folder, choice):
     if p.returncode:
         said = (p.stderr or p.stdout).strip().splitlines()
         return (409 if p.returncode == 1 else 400), {"error": (said[-1] if said else "breaks.sh refused it").removeprefix("breaks.sh: ")}
+    if fresh:
+        brk = break_view(state, folder)
+        stop_session(state, old["tag"])
+        state.emit("gate", feature=folder.name, answer=choice)
+        key = break_section(state, folder, brk, old.get("section", ""))
+        stopped = {"tag": old["tag"], "name": old.get("name", "")}
+        if key:
+            return 200, {"ok": True, "choice": choice, "fresh": True, "section": key, "stopped": stopped}
+        try:  # (no section to hand the answer to: as with no session open, the page asks, and the wait is cleared)
+            quiet_run(state, [state.bash, script.as_posix(), "clear", folder.as_posix()], cwd=str(folder))
+        except (OSError, subprocess.TimeoutExpired):
+            pass
+        ordered = sorted(feature_summary(state, folder)["sections"], key=lambda s: not s.get("suggested"))
+        return 200, {"ok": True, "choice": choice, "fresh": True, "ask": True, "sections": ordered, "stopped": stopped}
     state.emit("gate", feature=folder.name, answer=choice)
     live = next((s for s in sessions_of(state, folder) if s["status"] == "running"), None)
     if live:
@@ -7647,6 +7694,11 @@ def launch(state, project, name, prompt, tag, workdir="", flags=(), section="", 
 
 CONTINUE_NOTE = ("(An earlier session on this was lost part-way. Do not start over: read this feature's documents and "
                  "carry on from where they say it stood, and say what you found before you change anything.)")
+# A session started on purpose in place of one that was getting long (Continue in new session at a break). The break
+# is still recorded, answered Continue: breaks.sh take reads it and removes it, as a session told in its inbox would.
+NEW_SESSION_NOTE = ("(This is a new session, started on purpose to keep the context small. The person answered the break "
+                    "with Continue in Tatty: run breaks.sh take on this feature's folder first and go on as it says. Do not "
+                    "start over: read this feature's documents and carry on from where they say it stood.)")
 
 
 def start_session(state, folder, body):
@@ -7693,6 +7745,11 @@ def _start_session(state, folder, body):
     if body.get("continues"):  # a new session carrying on what a lost one left: its documents say where it stood
         fresh = False
         cmd += " " + CONTINUE_NOTE
+    elif body.get("handoff"):  # a new session in place of a long one, at a break answered Continue
+        cmd += " " + NEW_SESSION_NOTE
+        # (the section's run goes on: a start from the chain's first skill would otherwise begin its run again)
+        if fresh and section_runs_get(folder).get(str(row.get("section") or body.get("section") or "")):
+            fresh = False
     review_repo, why = "", ""
     skill = row.get("skill")
     # these only read, or edit a branch as it is (the reviewed one; for an iteration's clash, the feature's)
@@ -17966,7 +18023,7 @@ class Handler(BaseHTTPRequestHandler):
             folder = feature_dir(str(b.get("name", "")))
             if not folder:
                 return self.send(404, {"error": "no such feature"})
-            code, answer = gate_answer(st, folder, str(b.get("choice", "")))
+            code, answer = gate_answer(st, folder, str(b.get("choice", "")), bool(b.get("fresh")))
             return self.send(code, answer)
         if path == "/api/skip":
             folder = feature_dir(str(b.get("name", "")))

@@ -55,11 +55,40 @@ function unitGateCard(f) {
 // Where a toolbox skill would stop and ask "continue, or stop here?" it records the wait and ends its turn;
 // the card in the attention strip shows Continue / Skip / Stop and this sends the answer. The running session is
 // told to read it; with none open, Continue and Skip ask which section to start next.
-async function gateAnswer(f, choice, buttons) {
+//
+// Continue in new session (fresh): the server closes the open session, answers the break and names the section the next
+// step belongs to; its Start panel is opened, and the Start that follows says `handoff` so the new session is told to read
+// the answer (server.py NEW_SESSION_NOTE). pendingHandoff holds that between the two, for a little while.
+let pendingHandoff = null; // { name, key, at }
+const handoffFor = (name, key) => !!pendingHandoff && pendingHandoff.name === name && pendingHandoff.key === key && Date.now() - pendingHandoff.at < 30 * 60 * 1000;
+
+// Opens the section's Start panel once the page has drawn the closed session's section as startable (the Overview's Start
+// button is disabled while a session of it is running, and the page is drawn again a moment after it closes). Where it is
+// not startable in a few seconds the strip asks which section instead, as a break with no session open does.
+function startWhenReady(name, key) {
+  let tries = 0;
+  // (the button of a page that is shown: a card not picked yet is hidden, and a hidden page may keep an old one)
+  const ready = () => [...document.querySelectorAll("#start-" + key)].some(b => { const page = b.closest('[id^="page-"]'); return !b.disabled && (!page || page.classList.contains("on")); });
+  const wait = setInterval(() => {
+    const go = !document.querySelector(".overview.ag") || ready(); // (from another page the Overview is opened first, and waited for)
+    if (go || ++tries > 30) {
+      clearInterval(wait);
+      if (go) startSectionOf(name, key); // overview.js
+      else { sectionAsk = { name }; route(); }
+    }
+  }, 150);
+}
+
+async function gateAnswer(f, choice, buttons, fresh = false) {
   for (const b of buttons) b.disabled = true;
   try {
-    const r = await api("/api/gate", { name: f.name, choice });
+    const r = await api("/api/gate", { name: f.name, choice, ...(fresh ? { fresh: true } : {}) });
     featureCache.delete(f.name);
+    if (r.fresh && r.section) {
+      pendingHandoff = { name: f.name, key: r.section, at: Date.now() };
+      startWhenReady(f.name, r.section);
+      return;
+    }
     if (r.ask) sectionAsk = { name: f.name };
     route();
   } catch (e) {

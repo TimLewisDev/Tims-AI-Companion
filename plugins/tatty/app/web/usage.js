@@ -60,3 +60,43 @@ function usageWidget(usage, opts) {
   update(usage);
   return { node, update };
 }
+
+// ---- a session's age and fill in one line, for where a person decides whether to carry on in it or begin again
+// (the break's Continue in new session, features.js). fmtAge: seconds as "45 min", "2 h 14 m".
+function fmtAge(seconds) {
+  const m = Math.max(0, Math.round((seconds || 0) / 60));
+  if (m < 60) return m + " min";
+  const h = Math.floor(m / 60), r = m % 60;
+  return r ? `${h} h ${r} m` : `${h} h`;
+}
+// How worn a session is, 0 fine, 1 getting long, 2 long. The window's fill uses the context bar's own limits (70 and 90 %);
+// the age is 90 minutes and 3 hours (seconds).
+const SESSION_AGE_WARN = 90 * 60, SESSION_AGE_BAD = 3 * 3600;
+const sessionWear = (fill, age) => ({
+  context: fill == null ? 0 : fill >= 90 ? 2 : fill >= 70 ? 1 : 0,
+  age: age >= SESSION_AGE_BAD ? 2 : age >= SESSION_AGE_WARN ? 1 : 0,
+});
+// sessionMeter(session): { node, update(session), level }. `session` is a session record (started, usage, section).
+// level is the worse of the two wears: the page uses it to say which button to press.
+function sessionMeter(session) {
+  const node = el("span", { class: "gate-meter", id: "gate-session" });
+  const meter = { node, level: 0 };
+  meter.update = s => {
+    const u = s.usage, now = Date.now() / 1000, age = now - (s.started || now), fill = u ? usageFill(u) : null;
+    const wear = sessionWear(fill, age);
+    const part = (text, w, why) => el("span", { class: "gate-meter-part" + (w === 2 ? " bad" : w === 1 ? " warn" : ""), title: w ? why : "" }, text);
+    const parts = [part(`open ${fmtAge(age)}`, wear.age, "A long session: a new one starts with a small context.")];
+    if (!u) parts.push(part("no usage reported yet", 0, ""));
+    else {
+      if (fill != null) parts.push(part(`${fill}% context`, wear.context, "The context window is filling, and the session answers less well as it does."));
+      parts.push(part(`${fmtTokens(usageTotal(u))} tokens`, 0, ""));
+      if (u.costUsd != null) parts.push(part(fmtUsd(u.costUsd), 0, ""));
+    }
+    const label = typeof SECTION_LABELS !== "undefined" && SECTION_LABELS[s.section] ? SECTION_LABELS[s.section] : "Session";
+    node.replaceChildren(el("span", { class: "dim" }, label + ": "), ...parts.flatMap((p, i) => (i ? [" · ", p] : [p])));
+    meter.level = Math.max(wear.context, wear.age);
+    node.dataset.level = String(meter.level);
+  };
+  meter.update(session);
+  return meter;
+}

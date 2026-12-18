@@ -1060,7 +1060,7 @@ function markRail() {
 // state (the commit card reads git, a button may be mid-click), so a read that found the same is left alone.
 function needsSig(f) {
   const m = f.merge || {}, mr = m.mr || {}, r = f.review || {}, g = f.gate;
-  return JSON.stringify([(f.decide || {}).open || 0, (f.validate || {}).open || 0, r.phase, r.total, r.decided, g ? [g.label, g.step, !!g.answer, g.skippable] : 0,
+  return JSON.stringify([(f.decide || {}).open || 0, (f.validate || {}).open || 0, r.phase, r.total, r.decided, g ? [g.label, g.step, !!g.answer, g.skippable, (openSessionOf(f) || {}).tag || ""] : 0,
     f.unitGate ? [f.unitGate.unit, f.unitGate.committed || ""] : 0, sectionState(f, "build"), sectionState(f, "review"), m.state, m.url || "", mr.open, mr.failed, mr.changes,
     asksFor(f.name).map(a => a.id), !!(sectionAsk && sectionAsk.name === f.name)]);
 }
@@ -1477,9 +1477,11 @@ function startPanel(f, key, close, opts = {}) {
     tell("allow-foreground");
     try {
       const body = { name: f.name, section: key, ...(opts.step ? { step: opts.step } : {}), ...(opts.variant ? { variant: opts.variant } : {}),
-        ...picker.fields(), ...(review ? review.fields() : (wt.fields ? wt.fields() : {})) };
+        ...picker.fields(), ...(review ? review.fields() : (wt.fields ? wt.fields() : {})),
+        ...(handoffFor(f.name, key) ? { handoff: true } : {}) }; // (Continue in new session: unitgate.js)
       const r = await api("/api/start", body);
       if (r.ok) {
+        pendingHandoff = null;
         // its tab opens straight away: the panel fills in as the session reports
         sessionInfo.set(r.tag, { tag: r.tag, feature: f.name, name: r.name, command: r.command, project: r.project,
           started: Date.now() / 1000, status: "starting" });
@@ -2151,6 +2153,16 @@ function mergeCard(f) {
 // The Overview itself is in overview.js.
 let sectionAsk = null; // set by the break's answer: { name }, so the strip asks which section starts next
 
+// The feature's newest session that is running, as the latest session event says (its usage), or null.
+function openSessionOf(f) {
+  for (const s of f.sessions || []) {
+    const info = sessionInfo.get(s.tag);
+    const now = info ? { ...s, ...info, section: s.section || info.section } : s;
+    if (now.status === "running" && !now.closed) return now;
+  }
+  return null;
+}
+
 // What wants the person now, in the Overview's Needs-you banner: open decisions or checks, the review's suggestions, the
 // break, a validated unit, files to commit, and the choice of section after a break. "" when there is nothing.
 function attentionStrip(f) {
@@ -2180,9 +2192,38 @@ function attentionStrip(f) {
     const skip = el("button", { type: "button", id: "gate-skip", title: f.gate.skippable ? "" : f.gate.why || "" }, "Skip");
     const stop = el("button", { type: "button", id: "gate-stop" }, "Stop here");
     skip.disabled = !f.gate.skippable;
-    for (const [b, choice] of [[go, "continue"], [skip, "skip"], [stop, "stop"]]) b.addEventListener("click", () => gateAnswer(f, choice, [go, skip, stop]));
-    line(PLAN_STAGES.includes(f.gate.label) ? "Plan" : "Break", el("span", {}, `Next: ${f.gate.label}.`), " ", go, skip, stop,
-      !f.gate.skippable && f.gate.why ? el("span", { class: "dim small gate-why", id: "gate-why" }, f.gate.why) : "");
+    // With a session open: Continue in new session closes it and starts the next step in a new one (a small context),
+    // and a line says how long and how full the open one is (usage.js sessionMeter), the button standing out once it is worn.
+    const open = openSessionOf(f);
+    const fresh = open ? el("button", { type: "button", id: "gate-continue-new",
+      title: "Close this session and carry on in a new one, which starts with a small context" }, "Continue in new session") : null;
+    const meter = open ? sessionMeter(open) : null;
+    const buttons = [go, ...(fresh ? [fresh] : []), skip, stop];
+    const restyle = () => {
+      const worn = meter && meter.level > 0;
+      fresh.classList.toggle("primary", worn);
+      fresh.classList.toggle("gate-pulse", worn);
+      go.classList.toggle("gate-pulse", !worn);
+      go.classList.toggle("primary", !worn);
+    };
+    if (fresh) {
+      restyle();
+      // repainted as the session reports (statusViews); the banner drawn again drops the view of the one it replaced
+      const view = { update() {
+        if (!meter.node.isConnected) { const list = statusViews.get(open.tag) || [], i = list.indexOf(view); if (i >= 0) list.splice(i, 1); return; }
+        const now = sessionInfo.get(open.tag);
+        if (now) meter.update({ ...open, ...now, section: open.section || now.section });
+        restyle();
+      } };
+      addStatusView(open.tag, view);
+      // (an idle session at a break reports nothing, yet its age goes on: the line is read again while it is on screen)
+      const tick = setInterval(() => { if (meter.node.isConnected) view.update(); else { clearInterval(tick); view.update(); } }, 30000);
+    }
+    for (const [b, choice, again] of [[go, "continue", false], [fresh, "continue", true], [skip, "skip", false], [stop, "stop", false]])
+      if (b) b.addEventListener("click", () => gateAnswer(f, choice, buttons, again));
+    line(PLAN_STAGES.includes(f.gate.label) ? "Plan" : "Break", el("span", {}, `Next: ${f.gate.label}.`), " ", ...buttons,
+      !f.gate.skippable && f.gate.why ? el("span", { class: "dim small gate-why", id: "gate-why" }, f.gate.why) : "",
+      meter ? meter.node : "");
   }
   const unit = unitGateCard(f); // unitgate.js
   if (unit) { unit.dataset.label = "Build"; lines.push(unit); }
