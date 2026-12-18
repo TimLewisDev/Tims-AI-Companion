@@ -298,6 +298,7 @@ function overview(f) {
         if (r) { if (r.folder === "removed") location.hash = "#home"; else route(); }
       } }, "Cancel workflow") : "",
     f.iteration ? iterationActions(f) : "", // iterations.js: Make it a feature, Remove
+    coderButton(f), // coder.js
     stagesButton(f), // stages.js
     el("button", { type: "button", class: "ag-ghost", onclick: () => route() }, "Refresh"),
     f.iteration ? "" : archiveCombo(f)); // archive.js (an iteration is archived with its feature)

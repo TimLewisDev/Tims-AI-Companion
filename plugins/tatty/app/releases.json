@@ -1,8 +1,15 @@
 [
  {
+  "version": "0.98.0",
+  "date": "2026-12-18",
+  "commit": "739384e",
+  "summary": "a Coder menu on a feature's page sets how its Build behaves: Human verification (after every work unit, off, or the agent decides) and Critics (none, the coder applies their findings, you choose, or review at the end), kept per feature and carried by each new Build session as TT_VERIFY and TT_CRITICS to the toolbox's coder-mode.sh, so with verification off a build rolls from unit to unit on the agent's own checks and no unit break appears; the menu shows only with a toolbox that has the script",
+  "notes": []
+ },
+ {
   "version": "0.97.0",
   "date": "2026-12-18",
-  "commit": "1caef15",
+  "commit": "c4eb2bd",
   "summary": "a Tatty for each running feature, on a perch along the taskbar: every feature with a session going (its iterations included) gets a little Tatty of its own standing on the taskbar's top edge beside the tray, in place of the project's one, doing what that feature's sessions are doing and wearing a badge when it asks something; a question pops its Tatty out full size beside the bubble, one at a time, oldest first; each wears a look picked from the avatars and accessories you own, with the ones you star in the shop picked more often; a feature leaves 30 minutes after its last session unless it is pinned (Pin on its Features row, or on its Tatty's right-click menu, which also has Pop out, Put back and New look), and the perch's size is in Tatty's menu: Full, Small, Hidden until pointed at, or Off for the one Tatty as before",
   "notes": [
    "Server: perch.py (who is on the perch, and the looks), /api/perch, /api/pin and the shop's star action; pinned features count as Live on the Features page. tools/test-tatty-perch.py is the new perch section of test-tatty.sh. Tray app: the drawing is now TattyFigure.xaml, held by TattyWindow and by each Tatty on PerchWindow; the perches of several open projects line up beside the tray.",

@@ -98,7 +98,7 @@ STATIC = {"index.html": "text/html", "app.js": "text/javascript", "modes.js": "t
           "ids.js": "text/javascript", "split.js": "text/javascript", "split.css": "text/css",
           "chat.js": "text/javascript", "chat.css": "text/css", "archive.js": "text/javascript", "archive.css": "text/css",
           "intake.js": "text/javascript", "intake.css": "text/css", "overview.js": "text/javascript", "overview.css": "text/css", "iterations.js": "text/javascript", "iterations.css": "text/css", "glass.css": "text/css",
-          "review.js": "text/javascript", "commit.js": "text/javascript", "mr.js": "text/javascript", "mr.css": "text/css", "mrs.js": "text/javascript", "mrs.css": "text/css", "spinner.js": "text/javascript", "spinner.css": "text/css", "pool.js": "text/javascript", "pool.css": "text/css", "unitgate.js": "text/javascript", "commit.css": "text/css",
+          "review.js": "text/javascript", "commit.js": "text/javascript", "mr.js": "text/javascript", "mr.css": "text/css", "mrs.js": "text/javascript", "mrs.css": "text/css", "spinner.js": "text/javascript", "spinner.css": "text/css", "pool.js": "text/javascript", "pool.css": "text/css", "unitgate.js": "text/javascript", "coder.js": "text/javascript", "commit.css": "text/css",
           "review-page.js": "text/javascript", "review-page.css": "text/css", "decide-page.js": "text/javascript", "validate-page.js": "text/javascript",
           "diff.js": "text/javascript", "diff.css": "text/css", "stages.js": "text/javascript",
           "avatar.js": "text/javascript", "face.js": "text/javascript", "avatar.css": "text/css", "sfx.js": "text/javascript",
@@ -3509,7 +3509,7 @@ def feature_summary(state, folder, detail=False, chains=None):
         out.update({"toolbox": toolbox_core() is not None, "docList": docs, "notes": notes, "events": events, "unitList": units,
                     "stages": stages_of(read_doc(folder, plan) if plan else "", events, left_out), "profile": profile,
                     "project": project, "projectFrom": project_from, "sessions": sessions,
-                    "unitGate": unit_gate(folder, units), "gate": gate_break})
+                    "unitGate": unit_gate(folder, units), "gate": gate_break, "coder": coder_view(folder)})
         found = task_for_feature(folder.name)
         out["task"] = {"board": found[0].name, "id": found[1], **task_stack_brief(*found)} if found else None
         tickets = jira_for_feature(folder.name)
@@ -4654,6 +4654,52 @@ def commit_diff(folder, path):
     answer["edits"] = sorted(edits, key=lambda e: e["ts"])[-12:]
     answer["external"] = not answer["units"] and not edits
     return 200, answer
+
+
+# ---------------------------------------------------------------- how a feature's coder behaves
+# Two settings, kept per feature in <project home>/coder-settings.json: how a validated work unit is
+# verified (TT_VERIFY: per-unit, off, agent) and what the critic agents' findings lead to (TT_CRITICS: none,
+# auto, choose, end). A Build session carries them as those environment variables (see launch); the
+# toolbox's coder-mode.sh reads them. A toolbox without that script offers no settings.
+
+CODER_CHOICES = {"verify": ("per-unit", "off", "agent"), "critics": ("none", "auto", "choose", "end")}
+CODER_DEFAULTS = {"verify": "per-unit", "critics": "none"}
+_CODER_LOCK = threading.Lock()
+
+
+def coder_file():
+    return project_home() / "coder-settings.json"
+
+
+def coder_get(folder):
+    """{verify, critics} for a feature, every value one of the known ones."""
+    saved = read_json(coder_file(), {}).get(folder.name.lower())
+    saved = saved if isinstance(saved, dict) else {}
+    return {k: saved[k] if saved.get(k) in CODER_CHOICES[k] else CODER_DEFAULTS[k] for k in CODER_CHOICES}
+
+
+def coder_view(folder):
+    """The settings with their choices, or None when the installed toolbox cannot read them."""
+    if not toolbox_script("tt-common/scripts/coder-mode.sh"):
+        return None
+    return {**coder_get(folder), "choices": {k: list(v) for k, v in CODER_CHOICES.items()}}
+
+
+def coder_set(folder, body):
+    """Change one or both settings (http code, answer)."""
+    if not toolbox_script("tt-common/scripts/coder-mode.sh"):
+        return 409, {"error": "The installed toolbox is too old to have coder settings. Update its core plugin."}
+    changes = {k: body[k] for k in CODER_CHOICES if k in body}
+    if not changes:
+        return 400, {"error": "verify or critics is required"}
+    for k, v in changes.items():
+        if v not in CODER_CHOICES[k]:
+            return 400, {"error": f"{k} must be one of: {', '.join(CODER_CHOICES[k])}"}
+    with _CODER_LOCK:
+        rows = read_json(coder_file(), {})
+        rows[folder.name.lower()] = {**coder_get(folder), **changes}
+        write_json(coder_file(), rows)
+    return 200, coder_view(folder)
 
 
 # ---------------------------------------------------------------- the break after a validated work unit
@@ -7729,7 +7775,7 @@ def session_name(base):
     return name
 
 
-def launch(state, project, name, prompt, tag, workdir="", flags=(), section="", run="", resume=""):
+def launch(state, project, name, prompt, tag, workdir="", flags=(), section="", run="", resume="", feature=""):
     """Open a new terminal running claude in the project, named, started with the
     prompt, carrying TATTY_SESSION so Tatty's mod there reports to this window.
     A workdir (the folder the work is done in, when that isn't the project) is
@@ -7761,6 +7807,9 @@ def launch(state, project, name, prompt, tag, workdir="", flags=(), section="", 
     if section:
         exports["TT_SECTION"] = section
         exports["TT_SECTION_RUN"] = run or tag
+    if section == "build" and feature and toolbox_script("tt-common/scripts/coder-mode.sh"):
+        mine_coder = coder_get(Path(feature))
+        exports["TT_VERIFY"], exports["TT_CRITICS"] = mine_coder["verify"], mine_coder["critics"]
     # The project this window is for: the session's mod finds this window by it, and the toolbox's
     # scripts there keep this project's root however many other projects are opened meanwhile.
     mine = instance_project()
@@ -7936,7 +7985,7 @@ def _start_session(state, folder, body):
     # The new session carries a tag naming it (TATTY_SESSION): Tatty's mod there
     # joins this window and reports what it does, for this feature's page.
     tag = "s-" + secrets.token_hex(4)
-    ok, said = launch(state, project, name, cmd, tag, workdir or add, flags, section, tag)
+    ok, said = launch(state, project, name, cmd, tag, workdir or add, flags, section, tag, feature=folder.as_posix())
     answer = {"ok": ok, "name": name, "command": cmd, "project": project, "workdir": workdir, "said": said, "tag": tag,
               "model": model, "effort": effort,
               "branch": branch.get("branch", ""), "base": branch.get("base", ""), "branchNote": branch.get("note", ""),
@@ -8926,7 +8975,7 @@ def resume_session(state, tag):
         kill_pid(pid)
     section = record.get("section") if record.get("section") in sections.SECTION_KEYS else ""
     ok, said = launch(state, record["project"], record.get("name") or tag, "", tag, record.get("addDir") or record.get("workdir") or "",
-                      (), section, tag, resume=cid)
+                      (), section, tag, resume=cid, feature=record.get("folder") or "")
     if not ok:
         return 500, {"error": said}
     with state.cond:
@@ -18387,6 +18436,12 @@ class Handler(BaseHTTPRequestHandler):
             batch = str(b.get("batch", ""))
             code, answer = (decide_batch(st, folder, b["answers"], batch if DECIDE_BATCH_ID.fullmatch(batch) else "")
                             if "answers" in b else decide_set(st, folder, b))
+            return self.send(code, answer)
+        if path == "/api/coder":
+            folder = feature_dir(str(b.get("name", "")))
+            if not folder:
+                return self.send(404, {"error": "no such feature"})
+            code, answer = coder_set(folder, b if isinstance(b, dict) else {})
             return self.send(code, answer)
         if path == "/api/stages":
             folder = feature_dir(str(b.get("name", "")))

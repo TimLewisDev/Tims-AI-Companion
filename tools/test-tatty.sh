@@ -1840,11 +1840,21 @@ has "the break stays after committing" "$T/j" '"unit": "WU1"'
 [ "$(upost unit-commit '{"name":"Gate Demo"}')" = 409 ] && ok "a second Commit work has nothing to commit" || bad "a second Commit work has nothing to commit" "$(cat "$T/ug")"
 if [ "$TOOLBOX" = 1 ]; then
 	post /api/project "{\"name\":\"Gate Demo\",\"path\":\"$GRW\"}" >/dev/null
+	get "/api/feature?name=Gate%20Demo" >"$T/j"
+	[ "$(pick "$T/j" "d['coder']['verify'] + ' ' + d['coder']['critics']")" = "per-unit none" ] && ok "the coder starts as it always was" || bad "the coder starts as it always was" "$(pick "$T/j" "d['coder']")"
+	[ "$(upost coder '{"name":"Nope","verify":"off"}')" = 404 ] && ok "coder settings: no such feature" || bad "coder settings: no such feature"
+	[ "$(upost coder '{"name":"Gate Demo","verify":"sometimes"}')" = 400 ] && ok "coder settings: an unknown value is refused" || bad "coder settings: an unknown value is refused"
+	[ "$(upost coder '{"name":"Gate Demo"}')" = 400 ] && ok "coder settings: nothing to change is refused" || bad "coder settings: nothing to change is refused"
+	[ "$(upost coder '{"name":"Gate Demo","verify":"off","critics":"choose"}')" = 200 ] && ok "coder settings are saved" || bad "coder settings are saved" "$(cat "$T/ug")"
+	get "/api/feature?name=Gate%20Demo" >"$T/j"
+	[ "$(pick "$T/j" "d['coder']['verify'] + ' ' + d['coder']['critics']")" = "off choose" ] && ok "and read back" || bad "and read back"
 	[ "$(upost unit-continue '{"name":"Gate Demo"}')" = 200 ] && ok "Continue opens a new session" || bad "Continue opens a new session" "$(cat "$T/ug")"
 	has "which was started" "$T/ug" '"ok": true'
 	has "as a Build session" "$T/ug" '"name": "Gate Demo : Build"'
 	has "that runs the build skill" "$T/ug" "Prompt: /tt-execute"
 	has "and says which section it is for" "$T/ug" "TT_SECTION=build"
+	has "a Build session carries the verification setting" "$T/ug" "TT_VERIFY=off"
+	has "and the critics setting" "$T/ug" "TT_CRITICS=choose"
 	get "/api/feature?name=Gate%20Demo" >"$T/j"
 	[ "$(pick "$T/j" "d['unitGate']")" = None ] && ok "and the break is over" || bad "and the break is over"
 else
