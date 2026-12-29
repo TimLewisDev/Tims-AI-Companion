@@ -68,7 +68,8 @@ throwaway root and home only.
 (tools/fixtures/claude-design-review.sh, with TATTY_TOOLBOX at a toolbox that has tt-design-review), a suggestion accepted,
 reworded and confirmed into the document, and the added text marked. It writes a document: a throwaway root and home only.
 --brainstorm only design mode's Brainstorm: a brainstorm made and talked through with a stand-in claude
-(tools/fixtures/claude-brainstorm.sh): the Overview written and sections proposed, one kept and written on the notepad, a
+(tools/fixtures/claude-brainstorm.sh): the Overview written and sections proposed, its question settled in a thread,
+edited in the tray and worked into the text, one section kept and written on the notepad, a
 rewrite marked and undone, an edit of the person's own, Export into Documents, the list as Cards and Rows. It writes a
 brainstorm and a document: a throwaway root and home only.
 --notepad only a feature's notepad (the Demo feature's): real mouse and keys on the floating formatting bar, the preview
@@ -4171,25 +4172,39 @@ def brainstorm_steps(p, res):
     ck["the bar counts them"] = p.js("[...document.querySelectorAll('.bs-bar .chip')].some(c => c.textContent === '3 proposed')")
     ck["a quick pick that names a section is a way to it"] = wait(p, has_pick("Queue slots →"))
 
-    # the Overview's open question: talked through, answered, then set aside
-    last_you = "([...document.querySelectorAll('.bs-chat .chat-msg.you .text')].pop() || {textContent: ''}).textContent"
+    # the Overview's open question: set aside and restored, then settled in a thread of its own, edited in the tray,
+    # and worked into the text
     press(".bs-item[data-part=overview]")
-    ck["an open question in the summary can be acted on"] = wait(p, "[...document.querySelectorAll('.bs-preview .bs-qi')].some(li => li.querySelector('.bs-q').textContent === 'Does VIP add slots?' && li.querySelectorAll('.bs-q-acts button').length === 3)")
-    press(".bs-preview .bs-qi .bs-q-talk")
-    ck["Talk it through sends it to the session"] = wait(p, f"{last_you} === 'Let\\'s talk through the open question: \"Does VIP add slots?\"'", 60)
-    ck["which dives into it"] = wait(p, has_pick("Both"), 120)
-    press(".bs-preview .bs-qi .bs-q-answer")
-    ck["Answer opens a box under the question"] = wait(p, "!!document.querySelector('.bs-preview .bs-qa textarea')")
-    p.js("document.querySelector('.bs-preview .bs-qa textarea').value = 'Two more slots'; 1")
-    press(".bs-preview .bs-qa button[type=submit]")
-    ck["and the answer goes to the session"] = wait(p, f"{last_you} === 'About the open question \"Does VIP add slots?\": Two more slots'", 60)
-    ck["which plays it back"] = wait(p, has_pick("Not quite"), 120)
+    ck["an open question in the summary can be acted on"] = wait(p, "[...document.querySelectorAll('.bs-preview .bs-qi')].some(li => li.querySelector('.bs-q').textContent === 'Does VIP add slots?' && li.querySelectorAll('.bs-q-acts button').length === 4)")
     press(".bs-preview .bs-qi .bs-q-dismiss")
     ck["Not helpful sets it aside"] = wait(p, "!document.querySelector('.bs-preview .bs-qi') && (document.querySelector('.bs-preview .bs-set-aside > summary') || {}).textContent === '1 set aside as not helpful'", 40)
     press(".bs-preview .bs-set-aside > summary")
     ck["the questions set aside unfold under their count"] = wait(p, "[...document.querySelectorAll('.bs-preview .bs-aside-list li .bs-q')].map(s => s.textContent).join('|') === 'Does VIP add slots?'")
     press(".bs-preview .bs-aside-list .bs-q-restore")
     ck["Restore opens it again"] = wait(p, "[...document.querySelectorAll('.bs-preview .bs-qi .bs-q')].some(s => s.textContent === 'Does VIP add slots?') && !document.querySelector('.bs-preview .bs-set-aside')", 40)
+    shown_chat = "document.querySelector('.bs-chatbox > .bs-chat:not([hidden]) .chat')"
+    press(".bs-preview .bs-qi .bs-q-talk")
+    ck["Talk it through opens a thread in a tab beside the planning session"] = wait(p, "(() => { const t = document.querySelector('.bs-tabs:not([hidden]) .bs-tab.on button[role=tab]'); return !!t && t.title === 'Does VIP add slots?' && document.querySelectorAll('.bs-tabs .bs-tab').length === 2; })()", 60)
+    ck["its first message goes at once"] = wait(p, f"(() => {{ const c = {shown_chat}; return !!c && [...c.querySelectorAll('.chat-msg.you .text')].map(n => n.textContent).join('|') === 'Let\\'s settle this question.'; }})()", 60)
+    ck["the thread asks, with quick picks"] = wait(p, has_pick("Four"), 120)
+    ck["the question says it is in a thread"] = p.js("[...document.querySelectorAll('.bs-preview .bs-qi')].some(li => /In a thread/.test(li.textContent))")
+    pick("Two")
+    ck["once agreed, the thread says the answer waits in the tray"] = wait(p, f"(() => {{ const c = {shown_chat}; return !!c && [...c.querySelectorAll('.bs-note .bs-ok')].some(n => n.textContent.includes('waits in the tray')); }})()", 120)
+    ck["the tray holds it, settled in a thread"] = wait(p, "(() => { const t = document.querySelector('.bs-preview #bs-tray'); return !!t && t.querySelectorAll('.bs-tray-card').length === 1 && t.textContent.includes('VIP players get two more queue slots.') && t.textContent.includes('Settled in a thread'); })()", 60)
+    ck["the question is marked answered, and its tab ticked"] = p.js("[...document.querySelectorAll('.bs-preview .bs-qi')].some(li => li.textContent.includes('✓ Answered')) && !!document.querySelector('.bs-tab .bs-tab-mark.ok')")
+    press(".bs-preview .bs-tray-card .bs-tray-acts button.linkish")
+    ck["Edit turns the answer into a box"] = wait(p, "!!document.querySelector('.bs-preview .bs-tray-card textarea')")
+    p.js("(() => { const b = document.querySelector('.bs-preview .bs-tray-card textarea'); b.value = 'VIP players get two more queue slots, shown with a crown.'; b.dispatchEvent(new Event('input', {bubbles: true})); return 1; })()")
+    press(".bs-preview .bs-tray-card button.primary")
+    ck["saved, it is the person's"] = wait(p, "(() => { const t = document.querySelector('.bs-preview #bs-tray'); return !!t && t.textContent.includes('shown with a crown.') && t.textContent.includes('Typed by you'); })()", 40)
+    press(".bs-tabs .bs-tab button[role=tab]")
+    ck["the first tab is the planning session again"] = wait(p, f"(() => {{ const c = {shown_chat}; return !!c && !!c.closest('.bs-chat') && !c.closest('.bs-chat').previousElementSibling.matches('.bs-chat'); }})()", 20)
+    press("#bs-merge")
+    ck["Work in writes the answers into the text"] = wait(p, "document.querySelector('.bs-preview .bs-text').innerText.includes('shown with a crown.')", 120)
+    ck["and empties the tray, and the question leaves the list"] = wait(p, "!document.querySelector('.bs-preview #bs-tray') && ![...document.querySelectorAll('.bs-preview .bs-qi .bs-q')].some(s => s.textContent === 'Does VIP add slots?')", 40)
+    ck["the page says it was worked in"] = wait(p, "(document.querySelector('.bs-note-line') || {textContent: ''}).textContent === 'Worked 1 answer into the text.'", 20)
+    press(".bs-tabs .bs-tab-x")
+    ck["closing the thread takes its tab away"] = wait(p, "!!document.querySelector('.bs-tabs[hidden]')", 40)
 
     # a proposal, kept from the preview
     press(".bs-item[data-part=queue]")

@@ -347,6 +347,7 @@ class State:
         self.mrs_lock = threading.Lock()  # one read of the inbox, and one send to a host, at a time
         self.task_writes = {}  # run id -> the "Write it for me" run on a task's description (see "tasks: write it for me")
         self.chat_runs = {}  # chat id -> the turn (or summary) it is answering now (see "chats")
+        self.bs_merges = {}  # (brainstorm, part) -> the answers being worked into its text now (see "brainstorm")
         self.chat_lock = threading.Lock()  # one change to a chat's file at a time
         self.compact = compact_chat.CompactChat(self, compact_hooks(self))  # see "the compact chat"
         self.diff_lock = threading.Lock()  # one change to a feature's file of code changes at a time
@@ -443,6 +444,8 @@ SETTINGS_DEFAULTS = {"autoUpdate": True,
                      "docReviewModel": "claude:sonnet",
                      # the Brainstorm area's planning sessions (see "brainstorm"): they write a feature's sections
                      "brainstormModel": "claude:sonnet",
+                     # the one-off step that works a part's agreed answers into its text (editing, no conversation)
+                     "brainstormMergeModel": "claude:sonnet",
                      # per provider (claude, copilot, codex): false once switched off in Tatty; no key means on
                      "providerEnabled": {},
                      # set once the model choices above and the old helper environment variables were carried over
@@ -481,7 +484,7 @@ def load_settings():
 
 QUALIFIED_MODEL = re.compile(r"(claude|copilot|codex):[A-Za-z0-9._:/-]+\Z")
 MODEL_KEYS = ("chatModel", "storiesModel", "tasksModel", "qaModel", "qaPlanModel", "docReviewModel",
-              "brainstormModel")
+              "brainstormModel", "brainstormMergeModel")
 
 
 def unresolved_models(settings):
@@ -11795,6 +11798,10 @@ def watch_documents(state):
 #        (dismiss: value is an open question the person set aside as not helpful; it stays out of the list)
 #   POST /api/brainstorm/text {name, section, text, expected, client}         -> 200 {updated} | 409 | 423
 #   POST /api/brainstorm/session {name, section, new}                         -> {chat, reused}
+#   POST /api/brainstorm/thread {name, section, question, text?}               -> {chat, reused} (a thread on one question;
+#        text, when given, is its first message, sent at once)
+#   POST /api/brainstorm/merge {name, section}                                -> 202 {count} | 400 | 409 | 423 (the part's
+#        waiting answers worked into its text by one model call, with no conversation)
 #   POST /api/brainstorm/export {name, doc?, overwrite?}                      -> {doc} | 409 {error, doc}
 # Events: "brainstorm" {name, what: list|change|text|turn|export|disk, section, client}.
 
@@ -11818,10 +11825,15 @@ def bs_part_name(data, sid):
 
 
 def bs_chat_running(state, name, sid=None):
-    """The chat answering now on this brainstorm (on this part of it, given sid), or None."""
+    """What is writing this brainstorm now (this part of it, given sid): a planning session's chat id, "merge" while
+    answers are worked in, or None. A thread (one question) never writes the text, so it counts only for the whole
+    brainstorm (sid None)."""
+    for (n, s) in list(state.bs_merges):
+        if n == name and (sid is None or s == sid):
+            return "merge"
     for cid, run in list(state.chat_runs.items()):
         on = run.get("brainstorm")
-        if on and on[0] == name and (sid is None or on[1] == sid):
+        if on and on[0] == name and (sid is None or (on[1] == sid and len(on) < 3)):
             return cid
     return None
 
@@ -11856,6 +11868,7 @@ def brainstorm_view(state, folder):
     answering now, and whether its export is out of date."""
     data = brainstorm.load(folder)
     sess = brainstorm.sessions(folder)
+    held = brainstorm.threads(folder)
     parts = {}
     for sid in [brainstorm.OVERVIEW, *data["order"]]:
         p = brainstorm.part(data, sid)
@@ -11869,10 +11882,11 @@ def brainstorm_view(state, folder):
                       "text": text, "updatedFile": updated, "words": len(text.split()),
                       "undo": bool(brainstorm.history(folder, sid)), "sessions": len(sess.get(sid, [])),
                       "chat": chats[-1] if chats else "", "chats": chats,
-                      "busy": bs_chat_running(state, folder.name, sid) is not None}
+                      "busy": bs_chat_running(state, folder.name, sid) is not None,
+                      "merging": (folder.name, sid) in state.bs_merges, "threads": bs_threads_view(state, held.get(sid, []), p)}
     last = data["exports"][-1] if data["exports"] else None
     return {"name": folder.name, "title": data["title"], "rev": data["rev"], "order": data["order"], "parts": parts,
-            "sources": data["sources"], "exports": data["exports"], "code": data["code"],
+            "sources": data["sources"], "exports": data["exports"], "code": data["code"], "findings": len(data["findings"]),
             "exported": "" if not last else "stale" if last.get("rev", 0) < data["rev"] else "fresh",
             "claude": claude_path() is not None, "documents": [d["name"] for d in documents_list(state)["documents"]]}
 
@@ -11945,6 +11959,10 @@ def brainstorm_action(state, folder, b):
             if not src.is_file() or src.suffix.lower() not in BS_SOURCE_TYPES or src.stat().st_size > BS_SOURCE_MAX:
                 return 400, {"error": "Pick a markdown or text document (at most 512 KB)."}
             brainstorm.add_source(folder, src.name, src.read_bytes(), "file")
+        elif action == "answer":  # an agreed answer to an open question, waiting in the tray to be worked in
+            brainstorm.add_answer(folder, sid, b.get("value"), b.get("answer"), b.get("heading") or "")
+        elif action in ("answer-edit", "answer-drop"):
+            brainstorm.answer_op(folder, sid, action.split("-")[1], str(b.get("id") or ""), b.get("value"))
         elif action in ("add-code", "remove-code"):
             path = Path(str(b.get("value") or ""))
             if action == "add-code" and not path.is_dir():
@@ -11955,7 +11973,8 @@ def brainstorm_action(state, folder, b):
                 return 423, {"error": "Tatty is answering in this section's session; wait for it, or press Stop."}
             brainstorm.section_op(folder, action, sid, b.get("value"))
         else:
-            return 400, {"error": "action: add, add-source, accept, reject, remove, rename, status, reorder, undo, dismiss or restore"}
+            return 400, {"error": "action: add, add-source, add-code, remove-code, answer, answer-edit, answer-drop, accept, "
+                                  "reject, remove, rename, status, reorder, undo, dismiss or restore"}
     except (brainstorm.BrainstormError, reviewdoc.DocError, OSError) as e:
         return 400, {"error": str(e)}
     state.emit("brainstorm", name=folder.name, what="text" if action == "undo" else "change", section=sid,
@@ -12034,6 +12053,9 @@ def brainstorm_facts(folder, data, sid, lost=False):
     rows += ["", "Sources (the documents it started from):"] + ([f"  {s['file']}" for s in data["sources"]] or ["  (none)"])
     rows += ["", "Code (the current systems: Read, Glob and Grep these to learn what already exists):"] + (
         [f"  {c}" for c in data["code"]] or ["  (none set: say so if a question needs the code)"])
+    if data["findings"]:
+        rows += ["", "Known about the code (found by earlier threads; trust these before searching again):"] + [
+            f"  - {f['claim']}" + (f" ({f['file']})" if f.get("file") else "") for f in data["findings"]]
     p = brainstorm.part(data, sid)
     text = brainstorm.read_text(folder, sid)
     rows += ["", f"This part's summary: {p['summary'] or '(none yet)'}"] + [f"  open: {q}" for q in p["open"]]
@@ -12058,13 +12080,16 @@ def brainstorm_prompt(state, c, text):
     sid = on["section"]
     part = brainstorm.part(data, sid)
     now = {"hash": brainstorm.text_hash(brainstorm.read_text(folder, sid)), "open": list(part["open"])}
+    if on.get("thread"):
+        return bs_thread_prompt(c, folder, data, sid, text), now, ""
     if not conversation_exists(c["claudeSession"]):
         lost = any(m["role"] == "claude" for m in c["messages"])
         return f"/tatty:brainstorm\n{brainstorm_facts(folder, data, sid, lost)}\n\n{text}\n", now, ""
     pre = []
     if on.get("seenHash") is not None and on["seenHash"] != now["hash"]:
         body = brainstorm.read_text(folder, sid)[:BS_FACTS_TEXT].rstrip()
-        pre.append("<brainstorm-now>\nThe person edited this part's text since you last saw it. It is now:\n"
+        pre.append("<brainstorm-now>\nThis part's text changed since you last saw it (the designer edited it, or answers "
+                   "settled in other threads were worked in). It is now:\n"
                    + (f"<text>\n{body}\n</text>" if body else "(empty)") + "\n</brainstorm-now>")
     fresh = [q for q in part.get("dismissed", []) if q not in (on.get("seenDismissed") or [])]
     if fresh and on.get("seenDismissed") is not None:
@@ -12097,6 +12122,8 @@ def brainstorm_turn_end(state, c, reply, seen):
     shown = brainstorm.strip(reply) or "Done."
     if not folder:
         return shown, {"blockError": "the brainstorm isn't there any more"}
+    if on.get("thread"):
+        return bs_thread_turn_end(state, c, folder, reply)
     block, text, error = brainstorm.parse(reply)
     if block is None:
         if not error and text is None:  # a plain answer (a play-back after reading the sources): nothing to apply, nothing lost
@@ -12112,6 +12139,232 @@ def brainstorm_turn_end(state, c, reply, seen):
     if said["error"]:
         keep["blockError"] = said["error"]
     return shown, keep
+
+
+# ---- threads: one open question each, talked through beside the part's planning session
+# A thread starts from a short brief (the part's summary and text, one line per other part and source, the code
+# folders, what earlier threads found in the code, the answers agreed but not yet worked in) instead of the planning
+# session's conversation, and the brief comes before the question so threads started together share its cached
+# reading. It never writes the text: it ends with a tatty-thread block, and once the designer agrees, its answer
+# waits in the part's tray with the typed ones until a merge works them all in at once.
+BS_THREADS = 4         # threads open on one part at once
+BS_THREAD_TURNS = 8    # replies after which a thread is asked to settle the question or let it go
+BS_BRIEF_TEXT = 12 * 1024
+BS_MERGE_TIMEOUT = 300
+BS_MERGE_SYSTEM = (
+    "You edit one part of a feature design document. You are given the part's current text, its summary and open "
+    "questions, and answers the designer has agreed. Work every answer into the text where it belongs (under the "
+    "heading named, when there is one; else where it fits, or under a new ## heading). Write as the text is written: "
+    "## and ### headings, short paragraphs, lists where they help, plain words, saying what the feature does, not how "
+    "it would be built. Keep every paragraph that is there unless an answer changes it, and add nothing the answers "
+    "don't say. Where two answers contradict each other, or an answer contradicts the text, don't choose: leave that "
+    "point as it was and add an open question that names the clash. Reply with exactly two things and nothing else: "
+    "the part's whole new text in a fence of four tildes opened with ~~~~tatty-text and closed with ~~~~, then a "
+    "```tatty-brainstorm block holding JSON: {\"section\": the part's id, \"summary\": one or two sentences on what the "
+    "part is now (at most 240 characters), \"open\": the open questions still open (drop the ones answered, keep the "
+    "rest as they are, add any clash)}.")
+
+
+def bs_threads_view(state, cids, p):
+    out = []
+    for cid in cids:
+        c = read_chat(cid)
+        if not c or c.get("closed"):
+            continue
+        out.append({"id": cid, "question": (c.get("brainstorm") or {}).get("thread", ""), "busy": cid in state.chat_runs,
+                    "answered": any(a.get("chat") == cid for a in p.get("answers", [])),
+                    "turns": sum(m["role"] == "claude" for m in c["messages"])})
+    return out
+
+
+def bs_brief(folder, data, sid):
+    """What a thread starts from, the same for every thread on the part until the part changes (so it is read from
+    the cache): the feature, the parts and sources in a line each, the code folders, and this part as it stands."""
+    p = brainstorm.part(data, sid)
+    text = brainstorm.read_text(folder, sid)
+    rows = [f"Brainstorm: {data['title']}", f"Folder (Read here when you need more): {folder.as_posix()}",
+            f"The part: {bs_part_name(data, sid)} (section id: {sid})",
+            "", "The Overview: " + (data["overview"]["summary"] or "(no summary yet)"),
+            "Sections (id · title · summary; each one's text is sections/<id>.md):"]
+    rows += [f"  {s} · {data['sections'][s]['title']} · {data['sections'][s]['summary'] or '-'}" for s in data["order"]] or ["  (none yet)"]
+    rows += ["Sources (Read one only when the question needs it):"] + ([f"  {s['file']}" for s in data["sources"]] or ["  (none)"])
+    rows += ["Code (the current systems: look here before asking how something works now):"] + (
+        [f"  {c}" for c in data["code"]] or ["  (none set)"])
+    rows += ["", f"This part's summary: {p['summary'] or '(none yet)'}",
+             "Its text:" if text.strip() else "Its text: nothing written yet.",
+             *(["<text>", text[:BS_BRIEF_TEXT].rstrip(), "</text>"] if text.strip() else [])]
+    return "<brainstorm-brief>\n" + "\n".join(rows) + "\n</brainstorm-brief>"
+
+
+def bs_shared(data, sid, question):
+    """What changes as threads go: what they found in the code, and the answers agreed on the part (not this one's)."""
+    p = brainstorm.part(data, sid)
+    rows = []
+    if data["findings"]:
+        rows += ["Known about the code (found by other threads; trust these before searching again):"] + [
+            f"  - {f['claim']}" + (f" ({f['file']})" if f.get("file") else "") for f in data["findings"]]
+    agreed = [a for a in p["answers"] if not brainstorm.same_question(a["question"], question)]
+    if agreed:
+        rows += ["Agreed on this part in other threads, not yet in the text:"] + [f"  - {a['question']} -> {a['answer']}" for a in agreed]
+    return ("<brainstorm-shared>\n" + "\n".join(rows) + "\n</brainstorm-shared>\n\n") if rows else ""
+
+
+def bs_thread_prompt(c, folder, data, sid, text):
+    on = c["brainstorm"]
+    q = on["thread"]
+    if not conversation_exists(c["claudeSession"]):
+        return (f"/tatty:brainstorm-thread\n{bs_brief(folder, data, sid)}\n\n{bs_shared(data, sid, q)}"
+                f"The open question this thread settles: \"{q}\"\n\n{text}\n")
+    pre = []
+    p = brainstorm.part(data, sid)
+    if on.get("seenHash") is not None and on["seenHash"] != brainstorm.text_hash(brainstorm.read_text(folder, sid)):
+        pre.append("<brainstorm-now>\nThe part's text has changed since (answers from other threads were worked in, or the "
+                   f"designer edited it). Its summary now: {p['summary'] or '-'}. Read {brainstorm.text_path(folder, sid).as_posix()} "
+                   "if this question depends on it.\n</brainstorm-now>")
+    shared = bs_shared(data, sid, q)
+    if shared and shared != on.get("seenShared"):
+        pre.append(shared.strip())
+    claude_turns = sum(m["role"] == "claude" for m in c["messages"])
+    if claude_turns >= BS_THREAD_TURNS:
+        pre.append("<tatty>This thread has gone on a while. Settle the question now: play back the answer and ask "
+                   "\"Is that right?\", or suggest setting it aside as not helpful.</tatty>")
+    last = next((m for m in reversed(c["messages"]) if m["role"] == "claude"), None)
+    if last and last.get("blockError"):
+        pre.append(f"<tatty>Your last block couldn't be read: {last['blockError']}. Send it again as the skill says.</tatty>")
+    return "\n\n".join(pre + [text]) + "\n"
+
+
+def bs_thread_turn_end(state, c, folder, reply):
+    """A thread's reply: what it found in the code is kept for every thread, and a settled answer goes to the tray."""
+    on = c["brainstorm"]
+    shown = brainstorm.strip_thread(reply) or "Done."
+    block, error = brainstorm.parse_thread(reply)
+    if block is None:
+        return shown, ({"blockError": error} if error else {})
+    keep = {"picks": block["picks"]}
+    try:
+        if block["findings"]:
+            brainstorm.add_findings(folder, block["findings"])
+        if block["status"] == "resolved" and block["answer"]:
+            brainstorm.add_answer(folder, on["section"], on["thread"], block["answer"], block["heading"], "thread", c["id"])
+            keep["resolved"] = True
+    except (brainstorm.BrainstormError, reviewdoc.DocError, OSError) as e:
+        keep["blockError"] = str(e)
+    return shown, keep
+
+
+def brainstorm_thread(state, folder, b):
+    """A thread on one of a part's open questions: the open one on it again, else a new one (at most BS_THREADS open
+    on a part). With text, its first message goes at once. (http code, {chat, reused})"""
+    sid, q = str(b.get("section", "")), " ".join(str(b.get("question") or "").split())
+    data = brainstorm.load(folder)
+    if data is None or brainstorm.part(data, sid) is None:
+        return 404, {"error": "no such section"}
+    if not q:
+        return 400, {"error": "A thread needs its question."}
+    held = [c for c in (read_chat(x) for x in brainstorm.threads(folder).get(sid, [])) if c and not c.get("closed")]
+    mine = next((c for c in held if brainstorm.same_question((c.get("brainstorm") or {}).get("thread", ""), q)), None)
+    reused = mine is not None
+    if not mine:
+        if len(held) >= BS_THREADS:
+            return 409, {"error": f"{BS_THREADS} threads are open on this part already: close one first."}
+        code, view = chat_new(state, {"kind": "brainstorm", "project": folder.as_posix(), "title": q[:80],
+                                      "brainstorm": {"name": folder.name, "section": sid, "thread": q}})
+        if code != 200:
+            return code, view
+        try:
+            brainstorm.add_thread(folder, sid, view["id"])
+        except (OSError, reviewdoc.DocError) as e:
+            return 500, {"error": f"couldn't keep the thread: {e}"}
+        mine = read_chat(view["id"])
+    text = str(b.get("text") or "").strip()
+    if text and not mine["messages"] and mine["id"] not in state.chat_runs:
+        code, answer = chat_say(state, {"id": mine["id"], "text": text})
+        if code >= 400:
+            return code, answer
+    state.emit("brainstorm", name=folder.name, what="change", section=sid)
+    return 200, {"chat": chat_view(state, read_chat(mine["id"])), "reused": reused}
+
+
+def brainstorm_merge(state, folder, b):
+    """Work a part's waiting answers into its text: one model call with no conversation (the text, the summary, the
+    open questions and the answers; nothing else), on a thread of its own. (http code, answer)"""
+    sid = str(b.get("section", ""))
+    data = brainstorm.load(folder)
+    p = brainstorm.part(data, sid) if data else None
+    if p is None:
+        return 404, {"error": "no such section"}
+    if not p["answers"]:
+        return 400, {"error": "There are no answers waiting to be worked in."}
+    if bs_chat_running(state, folder.name, sid):
+        return 423, {"error": "Tatty is writing this part now; work the answers in once it is done."}
+    claude = claude_path()
+    if not claude:
+        return 501, {"error": NO_CLAUDE}
+    model, why = surface_model(state, "brainstormMergeModel")
+    if why:
+        return 409, {"error": why}
+    flags, why = model_choice(state, f"claude:{model}", "")
+    if flags is None:
+        return 409, {"error": why}
+    with state.cond:
+        if (folder.name, sid) in state.bs_merges:
+            return 409, {"error": "These answers are being worked in already."}
+        state.bs_merges[(folder.name, sid)] = {"count": len(p["answers"]), "started": time.time()}
+    threading.Thread(target=bs_merge_work, args=(state, folder, sid, claude, flags), daemon=True).start()
+    state.emit("brainstorm", name=folder.name, what="turn", section=sid)
+    return 202, {"count": len(p["answers"])}
+
+
+def bs_merge_prompt(data, sid, text, answers):
+    p = brainstorm.part(data, sid)
+    rows = [f"<part>\nBrainstorm: {data['title']}\nPart: {bs_part_name(data, sid)} (section id: {sid})",
+            f"Summary: {p['summary'] or '(none yet)'}", "Open questions:"] + [f"- {q}" for q in p["open"]] + ["</part>", ""]
+    rows += ["<text>", text.rstrip() or "(nothing written yet)", "</text>", "", "<answers>"]
+    for i, a in enumerate(answers, 1):
+        rows += [f"{i}. Question: {a['question']}"] + ([f"   Heading: {a['heading']}"] if a.get("heading") else []) + [f"   Answer: {a['answer']}"]
+    return "\n".join(rows + ["</answers>"]) + "\n"
+
+
+def bs_merge_work(state, folder, sid, claude, flags):
+    error, cost, n = "", 0.0, 0
+    try:
+        data = brainstorm.load(folder)
+        p = brainstorm.part(data, sid) if data else None
+        if p is None:
+            raise brainstorm.BrainstormError("the part isn't there any more")
+        answers = list(p["answers"])
+        n = len(answers)
+        text = brainstorm.read_text(folder, sid)
+        seen_hash, seen_open = brainstorm.text_hash(text), list(p["open"])
+        argv = [state.bash, claude] if claude.endswith(".sh") else [claude]
+        argv += ["-p", "--system-prompt", BS_MERGE_SYSTEM, *flags, "--output-format", "json", "--tools", "",
+                 "--setting-sources", "user", "--disable-slash-commands", "--no-session-persistence", "--strict-mcp-config",
+                 "--max-budget-usd", CHAT_BUDGET]
+        proc = subprocess.run(argv, cwd=folder, input=bs_merge_prompt(data, sid, text, answers), capture_output=True,
+                              timeout=BS_MERGE_TIMEOUT, encoding="utf-8", errors="replace", creationflags=NO_WINDOW,
+                              env=claude_child_env(state))
+        try:
+            out = json.loads(proc.stdout)
+        except ValueError:
+            out = None
+        if not isinstance(out, dict) or out.get("is_error"):
+            raise brainstorm.BrainstormError(str((out or {}).get("result") or proc.stderr.strip()[-300:] or "the model gave no answer")[:300])
+        cost = float(out.get("total_cost_usd") or 0)
+        block, new_text, why = brainstorm.parse(str(out.get("result") or ""))
+        if block is None or new_text is None:
+            raise brainstorm.BrainstormError(why or "the answer had no new text")
+        block["section"] = sid
+        said = brainstorm.apply(folder, sid, block, new_text, seen_hash, seen_open)
+        if said["error"]:
+            raise brainstorm.BrainstormError(said["error"])
+        brainstorm.worked_in(folder, sid, {a["id"] for a in answers})
+    except (brainstorm.BrainstormError, reviewdoc.DocError, OSError, subprocess.TimeoutExpired) as e:
+        error = str(e) if not isinstance(e, subprocess.TimeoutExpired) else f"it took longer than {BS_MERGE_TIMEOUT // 60} minutes"
+    with state.cond:
+        state.bs_merges.pop((folder.name, sid), None)
+    state.emit("brainstorm", name=folder.name, what="turn", section=sid, done=True, applied=not error,
+               merged=0 if error else n, error=error, cost=round(cost, 4))
 
 
 def brainstorm_export(state, folder, b):
@@ -15842,6 +16095,8 @@ def chat_new(state, b):
     if kind == "brainstorm":  # a planning session on one part of a brainstorm (see "brainstorm"): no tab of its own
         on = b.get("brainstorm") if isinstance(b.get("brainstorm"), dict) else {}
         c["brainstorm"] = {"name": text_of(on.get("name"), 200), "section": text_of(on.get("section"), 40), "seenHash": None}
+        if on.get("thread"):  # a thread: one open question, talked through beside the part's planning session
+            c["brainstorm"]["thread"] = text_of(on.get("thread"), brainstorm.OPEN_CAP)
         c["title"] = text_of(b.get("title"), 80) or "Brainstorm"
     with state.chat_lock:
         write_chat(c)
@@ -15935,6 +16190,9 @@ def chat_say(state, b):
         if not c.get("branch") or here != c["branch"]:
             return 409, {"error": f"That checkout is on {here or 'a detached HEAD'}, not on {c.get('branch') or 'the request branch'}: put it back on the branch first."}
     bs_prompt = bs_seen = None
+    if c["kind"] == "brainstorm" and not c["brainstorm"].get("thread") and \
+            (c["brainstorm"]["name"], c["brainstorm"]["section"]) in state.bs_merges:
+        return 423, {"error": "Tatty is working answers into this part's text now; send it once that is done."}
     if c["kind"] == "brainstorm":  # the skill and the facts, or what changed since the session last looked
         bs_prompt, bs_seen, why = brainstorm_prompt(state, c, text)
         if bs_prompt is None:
@@ -15951,7 +16209,8 @@ def chat_say(state, b):
             return 409, {"error": "This chat is still answering."}
         state.chat_runs[cid] = {"step": "Starting", "proc": None, "cancelled": False}
         if c["kind"] == "brainstorm":
-            state.chat_runs[cid].update(brainstorm=(c["brainstorm"]["name"], c["brainstorm"]["section"]), seen=bs_seen)
+            state.chat_runs[cid].update(brainstorm=(c["brainstorm"]["name"], c["brainstorm"]["section"])
+                                        + (("thread",) if c["brainstorm"].get("thread") else ()), seen=bs_seen)
     first = not any(m["role"] == "you" for m in c["messages"])
     lead = c["kind"] == "side" and c.get("context") and first
     prompt = f"/tatty:side-chat\n{context_block(c['context'])}\n\n{text}\n" if lead else text + "\n"
@@ -16064,6 +16323,8 @@ def chat_turn_work(state, c, argv, prompt):
                  "seenDismissed": list(bs_part.get("dismissed", [])) if bs_part else [],
                  "seenOpen": list(bs_part.get("open", [])) if bs_part else [],
                  "seenCode": list(bs_data["code"]) if bs_data else []}
+        if bs_on.get("thread") and bs_part:  # what it has been told of the other threads
+            bs_on["seenShared"] = bs_shared(bs_data, bs_on["section"], bs_on["thread"])
 
     def keep(c):
         if bs_on:
@@ -18503,11 +18764,16 @@ class Handler(BaseHTTPRequestHandler):
         if path in ("/api/brainstorms/new", "/api/brainstorms/delete"):
             code, answer = (brainstorm_new if path.endswith("/new") else brainstorm_delete)(st, b)
             return self.send(code, answer)
-        if path in ("/api/brainstorm", "/api/brainstorm/text", "/api/brainstorm/session", "/api/brainstorm/export"):
+        if path in ("/api/brainstorm", "/api/brainstorm/text", "/api/brainstorm/session", "/api/brainstorm/export",
+                    "/api/brainstorm/thread", "/api/brainstorm/merge"):
             folder = brainstorm_dir(str(b.get("name", "")))
             if not folder:
                 return self.send(404, {"error": "no such brainstorm"})
-            if path == "/api/brainstorm":
+            if path == "/api/brainstorm/thread":
+                code, answer = brainstorm_thread(st, folder, b)
+            elif path == "/api/brainstorm/merge":
+                code, answer = brainstorm_merge(st, folder, b)
+            elif path == "/api/brainstorm":
                 code, answer = brainstorm_action(st, folder, b)
             elif path == "/api/brainstorm/text":
                 code, answer = brainstorm_text_save(st, folder, b)

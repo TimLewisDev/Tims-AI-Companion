@@ -2225,13 +2225,34 @@ unchanged greyed.
   new, so nothing in it is marked. The shown reply has both taken out; the message keeps `picks`,
   `applied {what, section, rev}` or `blockError`. The quick picks are buttons over the chat's box (`chatView`'s `send`),
   and `brainstormNote` (called by `chatMessage`) shows what changed, with Undo on the newest rewrite.
-- **Open questions** in a part's summary box can each be acted on: **Talk it through** and **Answer…** (a box under
-  the question) send a message about it to the part's planning session (here when this page holds that session, else
-  on the part's own page, where it is sent once the session is free: `sessionStorage` `tt-bs-send:<name>:<part>`);
-  **✕ Not helpful** sets it aside (`dismiss`, no model): it leaves `open` and goes in the part's `dismissed`, which
+- **Open questions** in a part's summary box can each be acted on: **Talk it through** and **Check the code** open a
+  thread on it (below; on another part's page, that part's page opens with the thread's tab: `sessionStorage`
+  `tt-bs-tab:<name>:<part>`); **Answer…** (a box under the question) puts the person's answer in the part's tray
+  (`answer`, no model); **✕ Not helpful** sets it aside (`dismiss`, no model): it leaves `open` and goes in the part's `dismissed`, which
   the writer keeps out of `open` whatever a session sends, the facts list, and the session's next turn is told of in a
   `<brainstorm-now>`. An answer being written survives the page drawing again. The questions set aside fold under
   their count (struck through), each with **↺ Restore** (`restore`): it is open again, and the next turn is told.
+- **Threads** settle several questions at once. A thread is a `brainstorm` chat with `brainstorm.thread` (its question),
+  listed in `.tt/threads.json`, at most `BS_THREADS` (4) open on a part, each a tab beside the planning session (`×`
+  closes it). Its first prompt is `/tatty:brainstorm-thread`, then `bs_brief` (the part's summary and text up to 12 KB,
+  every other part, source and code folder in a line), then `bs_shared` (what threads found in the code, the answers
+  waiting on the part), then the question: the brief is the same for every thread until the part changes, so threads
+  started together share its cached reading, and none of them reads the planning session's conversation. A later
+  turn is told only what changed (a pointer to the text, not the text; the shared lines when they differ from what it
+  was last sent), and after `BS_THREAD_TURNS` (8) replies it is asked to settle or let go. A thread never writes the
+  text and never locks it (its run is `(name, part, "thread")`, which `bs_chat_running` counts only for the whole
+  brainstorm). Its reply ends with a `tatty-thread` block (`status` talking|resolved, `answer`, `heading`, `findings`,
+  `picks`): `findings` (a claim and a file) go to the brainstorm's `findings` for every later thread and session's
+  facts, and a `resolved` answer goes in the tray.
+- **The tray** ("Ready to work in") holds a part's `answers` (`{id, question, answer, heading, from: you|thread, chat}`,
+  at most 12; a second answer to a question takes the first's place), each with Edit and Drop (`answer-edit`,
+  `answer-drop`). **Work in N answers** (`/api/brainstorm/merge`) runs one model call on the `brainstormMergeModel`
+  setting, with no session, no tools and nothing kept (`--no-session-persistence`): `BS_MERGE_SYSTEM`, and on stdin the
+  part's summary, open questions, text and the answers. It answers with the whole new text and a `tatty-brainstorm`
+  block, applied through `apply` (a text edited meanwhile isn't written over; a clash between answers comes back as an
+  open question), then `worked_in` takes the answers off the tray and their questions off the list. While it runs the
+  part is locked like a planning session's turn (`state.bs_merges`) and its planning session can't be sent to; the
+  session's next turn is told the text changed. Its end is a `brainstorm` event with `merged` and `error`.
 - **Each open question is on the part it is about.** A part's list is what still needs settling before it is agreed
   (Mark agreed asks first when it isn't empty), so a session sends a question about another part in the block's
   `for` (`{section, question}`: the one thing a session may add to another part), and `route_questions` (run on
@@ -2251,7 +2272,8 @@ unchanged greyed.
 - **Events:** `brainstorm {name, what: list|change|text|turn|export|disk, section}`; a watcher sends `disk` for a hand
   edit.
 - **Tests:** the `brainstorm` section of `test-tatty.sh` (the chat stand-in answers with the blocks), and
-  `features-check.py --brainstorm` with `tools/fixtures/claude-brainstorm.sh` as `TATTY_CLAUDE`.
+  `features-check.py --brainstorm` with `tools/fixtures/claude-brainstorm.sh` as `TATTY_CLAUDE` (which also answers as a
+  thread and as the merge).
 
 ## Model settings
 

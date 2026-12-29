@@ -79,6 +79,11 @@ if [ "${1:-}" = -p ]; then case "$*" in *"You summarise"*)
 	printf '%s\n' "$@" >"$(dirname "$0")/summary.args"
 	echo '{"type":"result","is_error":false,"result":"A summary by the model.","total_cost_usd":0.001}'
 	exit 0 ;; esac; fi
+# a brainstorm's merge (a part's agreed answers worked into its text, one call): it answers with merge-out
+if [ "${1:-}" = -p ]; then case "$*" in *"You edit one part of a feature design document"*)
+	printf '%s\n' "$@" >"$(dirname "$0")/merge.args"; cat >"$(dirname "$0")/merge.prompt"
+	cat "$(dirname "$0")/merge-out" 2>/dev/null || echo '{"type":"result","is_error":true,"result":"no merge-out"}'
+	exit 0 ;; esac; fi
 echo "$*" >>"$(dirname "$0")/claude.log"
 [ -f "$(dirname "$0")/claude-fail" ] && { echo "network is down" >&2; exit 1; }
 # the explanation a small model writes of one task's code changes (after the failing case above, so it can fail)
@@ -6382,7 +6387,61 @@ printf '%s\n' '~~~~tatty-text' '## New' '~~~~' '```tatty-brainstorm' '{"section"
 bash "$BSH" apply "$BD" queue "$T/r.txt" --seen 0123456789ab >"$T/c" 2>&1
 [ $? = 1 ] && grep -q 'edited while this answer was being written' "$T/c" && ok "a text edited since the turn began isn't written over" || bad "a text edited since the turn began isn't written over" "$(cat "$T/c")"
 grep -q 'seven' "$BD/sections/queue.md" && ok "and is as it was" || bad "and is as it was"
-rm -f "$T/intake-out"
+# answers waiting to be worked in: typed ones, and threads (one question each) that settle them
+bsa() { bcode /api/brainstorm "{\"name\":\"Craft\",\"section\":\"collecting\",$1}"; }
+[ "$(bsa '"action":"answer","value":"Do crafts wait?","answer":"Yes, in their slot."')" = 200 ] && ok "answers: a typed answer waits" || bad "answers: a typed answer waits" "$(cat "$T/bj")"
+bsa '"action":"answer","value":"do crafts wait","answer":"Yes, in their slot, for a day."' >/dev/null
+[ "$(pick "$T/bj" "[(a['question'], a['answer'], a['from']) for a in d['brainstorm']['parts']['collecting']['answers']]")" = "[('do crafts wait', 'Yes, in their slot, for a day.', 'you')]" ] && ok "answers: a second answer to the same question takes its place" || bad "answers: a second answer takes its place" "$(head -c 500 "$T/bj")"
+[ "$(bsa '"action":"answer-drop","id":"nope"')" = 400 ] && ok "answers: one that isn't waiting can't be dropped" || bad "answers: one that isn't waiting can't be dropped"
+[ "$(bsa '"action":"answer","value":"Empty?","answer":""')" = 400 ] && ok "answers: an answer needs words" || bad "answers: an answer needs words"
+bs_reply "$(printf '%s\n' 'The owner collects. Is that right?' '' '```tatty-thread' '{"status": "resolved", "answer": "Only the owner collects a craft.", "heading": "Who collects", "findings": [{"claim": "Slots belong to one player", "file": "Code/Slots.cs"}], "picks": ["Yes", "No"]}' '```')"
+[ "$(bcode /api/brainstorm/thread '{"name":"Craft","section":"collecting","question":"Who collects?","text":"Let us settle this."}')" = 200 ] && ok "threads: one opens on a question" || bad "threads: one opens on a question" "$(cat "$T/bj")"
+TH=$(pick "$T/bj" "d['chat']['id']")
+chat_done "$TH" 1 && ok "threads: its first message goes at once" || bad "threads: its first message goes at once"
+[ "$(head -n 1 "$T/chat.prompt")" = "/tatty:brainstorm-thread" ] && ok "threads: it goes to the thread skill" || bad "threads: it goes to the thread skill" "$(head -n 3 "$T/chat.prompt")"
+$PY -c "import sys; t = open(sys.argv[1], encoding='utf-8').read(); sys.exit(0 if 0 < t.index('<brainstorm-brief>') < t.index('</brainstorm-brief>') < t.index('<brainstorm-shared>') < t.index('settles: \"Who collects?\"') else 1)" "$T/chat.prompt" &&
+	ok "threads: the brief first, then what other threads agreed, then the question" || bad "threads: brief, shared, question" "$(head -c 1500 "$T/chat.prompt")"
+hasnt "threads: not the planning session's facts" "$T/chat.prompt" "<brainstorm>"
+has "threads: told of the typed answer" "$T/chat.prompt" "do crafts wait -> Yes, in their slot, for a day."
+get "/api/chat?id=$TH" >"$T/c"
+[ "$(pick "$T/c" "(d['messages'][-1].get('resolved'), d['messages'][-1]['picks'], 'tatty-thread' in d['messages'][-1]['text'])")" = "(True, ['Yes', 'No'], False)" ] && ok "threads: its reply is shown without the block" || bad "threads: its reply" "$(head -c 500 "$T/c")"
+bsget
+[ "$(pick "$T/bv" "[(a['question'], a['from'], a['heading']) for a in d['parts']['collecting']['answers']]")" = "[('do crafts wait', 'you', ''), ('Who collects?', 'thread', 'Who collects')]" ] && ok "threads: a settled answer waits with the typed one" || bad "threads: a settled answer waits" "$(pick "$T/bv" "d['parts']['collecting']['answers']")"
+[ "$(pick "$T/bv" "([(t['question'], t['answered']) for t in d['parts']['collecting']['threads']], d['findings'])")" = "([('Who collects?', True)], 1)" ] && ok "threads: listed on its part, and what it found in the code is kept" || bad "threads: listed, findings" "$(pick "$T/bv" "d['parts']['collecting']['threads']")"
+[ "$(pick "$T/bv" "d['parts']['collecting']['busy']")" = False ] && ok "threads: a thread doesn't lock the text" || bad "threads: a thread doesn't lock the text"
+bcode /api/brainstorm/thread '{"name":"Craft","section":"collecting","question":"who collects"}' >/dev/null
+[ "$(pick "$T/bj" "(d['chat']['id'] == '$TH', d['reused'])")" = "(True, True)" ] && ok "threads: the same question opens the same thread" || bad "threads: the same question reopens" "$(head -c 300 "$T/bj")"
+bs_reply "$(printf '%s\n' 'Noted.' '' '```tatty-thread' '{"status": "talking"}' '```')"
+bs_turn "$TH" 2 "and guests?" && hasnt "threads: what it was told isn't sent again" "$T/chat.prompt" "<brainstorm-shared>" || bad "threads: its next turn"
+for q in "Q two?" "Q three?" "Q four?"; do bcode /api/brainstorm/thread "{\"name\":\"Craft\",\"section\":\"collecting\",\"question\":\"$q\"}" >/dev/null; done
+[ "$(bcode /api/brainstorm/thread '{"name":"Craft","section":"collecting","question":"Q five?"}')" = 409 ] && ok "threads: at most four open on a part" || bad "threads: at most four" "$(cat "$T/bj")"
+bsget
+for c in $(pick "$T/bv" "' '.join(t['id'] for t in d['parts']['collecting']['threads'] if t['question'] != 'Who collects?')"); do cpost /api/chat/close "{\"id\":\"$c\"}" >/dev/null; done
+bsget
+[ "$(pick "$T/bv" "len(d['parts']['collecting']['threads'])")" = 1 ] && ok "threads: a closed one leaves the list" || bad "threads: a closed one leaves the list"
+# the merge: every waiting answer worked into the text by one call with no conversation
+bs_merged() { for _ in $(seq 1 50); do get /api/events >"$T/ev"; [ "$(pick "$T/ev" "len([e for e in d if e['type'] == 'brainstorm' and 'merged' in e])")" -ge "$1" ] && return 0; sleep 0.2; done; return 1; }
+$PY -c "import json, sys
+t = '~~~~tatty-text\n## Waiting\nCrafts wait in their slot for a day.\n\n## Who collects\nOnly the owner collects a craft.\n~~~~\n\n\x60\x60\x60tatty-brainstorm\n{\"section\": \"collecting\", \"summary\": \"Crafts wait a day; only the owner collects.\", \"open\": []}\n\x60\x60\x60'
+print(json.dumps({'type': 'result', 'subtype': 'success', 'is_error': False, 'result': t, 'total_cost_usd': 0.02}))" >"$T/merge-out"
+[ "$(bcode /api/brainstorm/merge '{"name":"Craft","section":"collecting"}')" = 202 ] && [ "$(pick "$T/bj" "d['count']")" = 2 ] && ok "merge: two answers go in" || bad "merge: two answers go in" "$(cat "$T/bj")"
+bs_merged 1 && ok "merge: it ends" || bad "merge: it ends"
+grep -q 'Only the owner collects' "$BD/sections/collecting.md" && grep -q '^## Who collects' "$BD/sections/collecting.md" && ok "merge: the text is written" || bad "merge: the text is written" "$(cat "$BD/sections/collecting.md" 2>&1)"
+bsget
+[ "$(pick "$T/bv" "(d['parts']['collecting']['answers'], d['parts']['collecting']['summary'], d['parts']['collecting']['busy'])")" = "([], 'Crafts wait a day; only the owner collects.', False)" ] && ok "merge: the tray is empty and the summary new" || bad "merge: the tray is empty" "$(pick "$T/bv" "d['parts']['collecting']")"
+has "merge: it is given the answers" "$T/merge.prompt" "1. Question: do crafts wait"
+has "merge: and where one goes" "$T/merge.prompt" "Heading: Who collects"
+hasnt "merge: and no conversation" "$T/merge.args" "--resume"
+has "merge: nothing kept of it" "$T/merge.args" "--no-session-persistence"
+[ "$(bcode /api/brainstorm/merge '{"name":"Craft","section":"collecting"}')" = 400 ] && ok "merge: nothing waiting, nothing to do" || bad "merge: nothing waiting"
+bsa '"action":"answer","value":"Guests?","answer":"No guests."' >/dev/null
+echo '{"type":"result","subtype":"success","is_error":false,"result":"Sorry, I can not.","total_cost_usd":0.01}' >"$T/merge-out"
+bcode /api/brainstorm/merge '{"name":"Craft","section":"collecting"}' >/dev/null
+bs_merged 2 && [ "$(pick "$T/ev" "[e['error'] != '' for e in d if e['type'] == 'brainstorm' and 'merged' in e][-1]")" = True ] && ok "merge: an answer with no text is an error" || bad "merge: an answer with no text is an error" "$(tail -c 600 "$T/ev")"
+bsget
+[ "$(pick "$T/bv" "[a['question'] for a in d['parts']['collecting']['answers']]")" = "['Guests?']" ] && ok "merge: and the answers stay waiting" || bad "merge: and the answers stay waiting"
+grep -q 'Only the owner collects' "$BD/sections/collecting.md" && ok "merge: and the text as it was" || bad "merge: and the text as it was"
+rm -f "$T/intake-out" "$T/merge-out"
 fi
 if section compactchat; then
 echo "# the compact chat and its questions"

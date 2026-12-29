@@ -1,5 +1,16 @@
 [
  {
+  "version": "0.102.0",
+  "date": "2026-12-29",
+  "commit": "6a97369",
+  "summary": "a brainstorm answers several questions at once: Talk it through opens a thread on one question in a tab beside the planning session, agreed and typed answers wait in a tray, and Work in writes them all into the text with one model call",
+  "notes": [
+   "Threads start from a short brief of the part, not the planning session's conversation, so they cost little and share a cached start; what one finds in the code is kept for the next. At most four are open on a part, and a thread never locks the text.",
+   "Answer… now puts your answer in the tray instead of sending it to the session. Each answer can be edited or dropped before it is worked in.",
+   "Work in N answers is one call with no session or tools, on the new Brainstorm merge model setting. A clash between answers comes back as an open question."
+  ]
+ },
+ {
   "version": "0.101.0",
   "date": "2026-12-29",
   "commit": "2d97b53",

@@ -19,7 +19,17 @@ brainstorm.json:
                            "rev", "hash", "updated", "by": tatty|you, "changed": [...]}},
      "sources": [{"file", "from": file|document, "name"}],
      "code": ["<folder>", ...],      the codebases a session may read (the current truth of the systems)
+     "findings": [{"claim", "file", "at"}],  what threads learnt from the code, shared with every new thread
      "exports": [{"doc", "updated", "rev", "at"}]}
+
+A part's `answers` are agreed answers to its open questions, waiting to be worked into its text:
+[{"id", "question", "answer", "heading", "from": you|thread, "chat", "at"}]. The person types one (Answer...), or a
+thread settles one (a chat on one question, `.tt/threads.json` lists them per part); `worked_in` takes them off once a
+merge has written them into the text. A thread's reply ends with
+
+    ```tatty-thread
+    {"status": "talking|resolved", "answer": "...", "heading": "...", "findings": [{"claim", "file"}], "picks": [...]}
+    ```
 
 `dismissed` is the open questions the person set aside as not helpful: they leave `open` and stay out of it until
 the person restores one.
@@ -59,6 +69,9 @@ STATUSES = ("proposed", "idea", "drafting", "agreed")
 ID = re.compile(r"^[a-z0-9][a-z0-9-]{0,31}$")
 BLOCK = re.compile(r"```tatty-brainstorm[ \t]*\r?\n(.*?)\r?\n[ \t]*```", re.S)
 TEXT = re.compile(r"(~{4,})tatty-text[ \t]*\r?\n(.*?)\r?\n[ \t]*\1[ \t]*(?=\r?\n|$)", re.S)
+THREAD = re.compile(r"```tatty-thread[ \t]*\r?\n(.*?)\r?\n[ \t]*```", re.S)
+MAX_ANSWERS, ANSWER_CAP, HEADING_CAP = 12, 1200, 80
+MAX_FINDINGS, CLAIM_CAP, FILE_CAP = 60, 200, 200
 MAX_BLOCK = 64 * 1024
 MAX_TEXT = 48 * 1024
 MAX_SECTIONS = 30
@@ -96,8 +109,13 @@ def sessions_path(folder):
     return Path(folder) / ".tt" / "sessions.json"
 
 
+def threads_path(folder):
+    return Path(folder) / ".tt" / "threads.json"
+
+
 def blank_part():
-    return {"summary": "", "open": [], "dismissed": [], "rev": 0, "hash": "", "updated": 0, "by": "", "changed": []}
+    return {"summary": "", "open": [], "dismissed": [], "answers": [], "rev": 0, "hash": "", "updated": 0, "by": "",
+            "changed": []}
 
 
 def same_question(a, b):
@@ -154,7 +172,7 @@ def route_questions(data):
 
 def blank(title):
     return {"version": 1, "title": title, "rev": 0, "created": time.time(), "overview": blank_part(),
-            "order": [], "sections": {}, "sources": [], "exports": [], "code": []}
+            "order": [], "sections": {}, "sources": [], "exports": [], "code": [], "findings": []}
 
 
 def load(folder):
@@ -174,6 +192,9 @@ def load(folder):
     for k in ("sources", "exports"):
         data[k] = [e for e in data.get(k) or [] if isinstance(e, dict)]
     data["code"] = [c for c in data.get("code") or [] if isinstance(c, str) and c.strip()]
+    data["findings"] = [f for f in data.get("findings") or [] if isinstance(f, dict) and f.get("claim")]
+    for p in [data["overview"], *data["sections"].values()]:
+        p["answers"] = [a for a in p.get("answers") or [] if isinstance(a, dict) and a.get("id") and a.get("answer")]
     return data
 
 
@@ -585,6 +606,128 @@ def set_code(folder, folder_path, add):
         data["code"] = [c for c in data["code"] if c != path] + ([path] if add else [])
         data["rev"] += 1
     change(folder, how)
+
+
+# ---------------------------------------------------------------- answers waiting to be worked in, and threads
+
+def add_answer(folder, sid, question, answer, heading="", origin="you", chat=""):
+    """An agreed answer to one of a part's questions, waiting to be worked into its text: its id. A second answer to
+    the same question takes the first one's place."""
+    question, answer = one_line(question, OPEN_CAP), str(answer or "").strip()[:ANSWER_CAP]
+    if not question or not answer:
+        raise BrainstormError("an answer needs its question and some words")
+
+    def how(data):
+        p = part(data, sid)
+        if p is None:
+            raise BrainstormError(f"no section {sid}")
+        rest = [a for a in p["answers"] if not same_question(a["question"], question)]
+        if len(rest) >= MAX_ANSWERS:
+            raise BrainstormError(f"{MAX_ANSWERS} answers are waiting already: work them in first")
+        aid = "a" + hashlib.sha1(f"{question}|{time.time()}".encode()).hexdigest()[:8]
+        p["answers"] = rest + [{"id": aid, "question": question, "answer": answer, "heading": one_line(heading, HEADING_CAP),
+                                "from": "thread" if origin == "thread" else "you", "chat": str(chat or "")[:40], "at": time.time()}]
+        data["rev"] += 1
+        return aid
+    return change(folder, how)
+
+
+def answer_op(folder, sid, op, aid, value=None):
+    """edit (value: the answer's new words) or drop an answer waiting to be worked in."""
+    def how(data):
+        p = part(data, sid)
+        if p is None:
+            raise BrainstormError(f"no section {sid}")
+        a = next((x for x in p["answers"] if x["id"] == aid), None)
+        if a is None:
+            raise BrainstormError("that answer isn't waiting any more")
+        if op == "drop":
+            p["answers"] = [x for x in p["answers"] if x["id"] != aid]
+        elif op == "edit":
+            words = str(value or "").strip()[:ANSWER_CAP]
+            if not words:
+                raise BrainstormError("an answer needs some words (Drop takes it away)")
+            a.update(answer=words, **{"from": "you"})
+        else:
+            raise BrainstormError(f"unknown action {op}")
+        data["rev"] += 1
+    change(folder, how)
+
+
+def worked_in(folder, sid, ids):
+    """A merge has written these answers into the text: they leave the tray, and their questions leave the list."""
+    def how(data):
+        p = part(data, sid)
+        if p is None:
+            return
+        done = [a for a in p["answers"] if a["id"] in ids]
+        p["answers"] = [a for a in p["answers"] if a["id"] not in ids]
+        p["open"] = [q for q in p["open"] if not any(same_question(q, a["question"]) for a in done)]
+        data["rev"] += 1
+    change(folder, how)
+
+
+def add_findings(folder, items):
+    """What a thread learnt from the code, kept for every thread after it (newest last, at most MAX_FINDINGS): how
+    many were new."""
+    clean_items = []
+    for f in items or [] if isinstance(items, list) else []:
+        if isinstance(f, dict) and one_line(f.get("claim"), CLAIM_CAP):
+            clean_items.append({"claim": one_line(f["claim"], CLAIM_CAP), "file": one_line(f.get("file"), FILE_CAP)})
+    if not clean_items:
+        return 0
+
+    def how(data):
+        new = [f for f in clean_items if not any(same_question(f["claim"], g["claim"]) for g in data["findings"])]
+        data["findings"] = (data["findings"] + [{**f, "at": time.time()} for f in new])[-MAX_FINDINGS:]
+        return len(new)
+    return change(folder, how)
+
+
+def parse_thread(reply):
+    """A thread's last tatty-thread block, cleaned: (block or None, error)."""
+    found = THREAD.findall(reply or "")
+    if not found:
+        return None, ""
+    raw = found[-1]
+    if len(raw.encode("utf-8")) > MAX_BLOCK:
+        return None, f"the block is over {MAX_BLOCK // 1024} KB"
+    try:
+        block = json.loads(raw)
+    except ValueError as e:
+        return None, f"the block isn't JSON ({e})"
+    if not isinstance(block, dict):
+        return None, "the block isn't a JSON object"
+    picks = lines(block.get("picks"), MAX_PICKS, PICK_CAP)
+    return {"status": "resolved" if block.get("status") == "resolved" else "talking",
+            "answer": str(block.get("answer") or "").strip()[:ANSWER_CAP], "heading": one_line(block.get("heading"), HEADING_CAP),
+            "findings": block.get("findings") if isinstance(block.get("findings"), list) else [],
+            "picks": picks if len(picks) >= 2 else []}, ""
+
+
+def strip_thread(reply):
+    out = THREAD.sub("", reply or "")
+    return re.sub(r"\n{3,}", "\n\n", out).strip()
+
+
+def threads(folder):
+    """The threads held on each part: {"<id>": ["c-...", ...]}."""
+    try:
+        got = json.loads(lp(threads_path(folder)).read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        got = {}
+    return {k: [c for c in v if isinstance(c, str)] for k, v in got.items() if isinstance(v, list)} if isinstance(got, dict) else {}
+
+
+def add_thread(folder, sid, cid):
+    p = threads_path(folder)
+    lp(p).parent.mkdir(parents=True, exist_ok=True)
+    with reviewdoc.Lock(p):
+        got = threads(folder)
+        got[sid] = ([c for c in got.get(sid, []) if c != cid] + [cid])[-40:]
+        tmp = lp(p.with_name("." + p.name + ".tmp"))
+        tmp.write_text(json.dumps(got, indent=2), encoding="utf-8")
+        os.replace(tmp, lp(p))
 
 
 def record_export(folder, doc, updated):

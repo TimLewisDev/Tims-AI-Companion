@@ -24,6 +24,7 @@ const bsUndone = new Set(); // the replies whose change was undone here (their U
 function brainstormNote(m, chat) {
   const on = chat.brainstorm || {};
   if (m.blockError) return el("div", { class: "bs-note bad small" }, "Couldn't apply this update: " + m.blockError);
+  if (m.resolved) return el("div", { class: "bs-note small" }, el("span", { class: "bs-ok" }, "✓ Agreed: the answer waits in the tray to be worked into the text"));
   if (!m.applied) return "";
   const what = m.applied.what || [];
   const words = [what.includes("text") ? "Text rewritten" : "", what.includes("summary") ? "summary" : "",
@@ -166,9 +167,12 @@ const { renderBrainstorms, renderBrainstorm } = (() => {
   }
   // The summary box: the part's summary, and its open questions. q (optional) makes each question something to act on:
   // q.talk(question) and q.answer(question, text) send it to the part's planning session, q.dismiss(question) sets it aside.
+  const sameQ = (a, b) => { const n = s => String(s).toLowerCase().split(/\s+/).join(" ").replace(/[?. ]+$/, ""); return n(a) === n(b); };
   function sumbox(p, q) {
     const item = text => {
       if (!q) return el("li", {}, el("span", { class: "bs-q" }, text));
+      const thread = (p.threads || []).find(t => sameQ(t.question, text));
+      const answered = (p.answers || []).find(a => sameQ(a.question, text));
       const li = el("li", { class: "bs-qi" });
       // an answer being written survives the page drawing again (a session's reply, another window): q.drafts holds it
       const key = q.name + "|" + p.id + "|" + text;
@@ -187,17 +191,19 @@ const { renderBrainstorms, renderBrainstorm } = (() => {
         return { form, input };
       };
       li.append(el("span", { class: "bs-q" }, text),
+        answered ? el("span", { class: "chip done bs-q-mark", title: answered.answer }, "✓ Answered") : "",
+        thread && !answered ? el("span", { class: "chip bs-q-mark" + (thread.busy ? " live" : ""), title: "A thread is open on it" }, thread.busy ? "● In a thread" : "In a thread") : "",
         el("span", { class: "bs-q-acts" },
-          el("button", { type: "button", class: "linkish bs-q-talk", title: "Dive into it in the planning session", onclick: () => q.talk(text) }, "Talk it through"),
+          el("button", { type: "button", class: "linkish bs-q-talk", title: thread ? "Go to its thread" : "Talk it through in a thread of its own, beside the planning session (several can run at once)", onclick: () => q.talk(text) }, thread ? "Open its thread" : "Talk it through"),
           el("button", { type: "button", class: "linkish bs-q-check", title: "Read the code for what the systems do now, and compare it to this question", onclick: () => q.check(text) }, "Check the code"),
-          el("button", { type: "button", class: "linkish bs-q-answer", title: "Answer it here; the session plays it back and writes it in", onclick: () => {
+          el("button", { type: "button", class: "linkish bs-q-answer", title: "Answer it here: it waits in the tray, and Work in writes all the waiting answers into the text at once", onclick: () => {
             const had = li.querySelector(".bs-qa");
             if (had) { q.drafts.delete(key); had.remove(); return; }
             q.drafts.set(key, "");
             const { form, input } = answerBox();
             li.append(form);
             input.focus();
-          } }, "Answer…"),
+          } }, answered ? "Change answer…" : "Answer…"),
           el("button", { type: "button", class: "linkish bs-q-dismiss", title: "Not helpful: set it aside (Tatty won't ask it again)", onclick: () => { q.drafts.delete(key); q.dismiss(text); } }, "✕ Not helpful")));
       if (q.drafts.has(key)) {
         const { form, input } = answerBox();
@@ -210,7 +216,39 @@ const { renderBrainstorms, renderBrainstorm } = (() => {
       el("div", { class: "bs-lbl" }, "Summary"),
       el("div", { class: "bs-sum" }, p.summary || el("span", { class: "dim" }, "No summary yet: it is written as the session agrees things.")),
       p.open.length ? el("ul", { class: "bs-qs" }, p.open.map(item)) : "",
-      (p.dismissed || []).length ? setAside(p, q) : "");
+      (p.dismissed || []).length ? setAside(p, q) : "",
+      q ? tray(p, q) : "");
+  }
+  // The answers agreed (typed, or settled in a thread) and waiting to be worked into the text: each can be edited or
+  // dropped, and Work in writes them all in with one model call.
+  function tray(p, q) {
+    const list = p.answers || [];
+    if (!list.length) return "";
+    const n = list.length, plural = n === 1 ? "answer" : "answers";
+    const why = p.merging ? "" : p.busy ? "Tatty is writing this part now" : "";
+    const card = a => {
+      const editing = q.editing.has(a.id);
+      const box = editing ? el("textarea", { class: "bs-qa-text", rows: 3, "aria-label": "The answer" }) : null;
+      if (box) box.value = q.drafts.get("edit|" + a.id) ?? a.answer;
+      if (box) box.addEventListener("input", () => q.drafts.set("edit|" + a.id, box.value));
+      return el("li", { class: "bs-tray-card" },
+        el("div", { class: "bs-tray-q small" }, a.question),
+        editing ? box : el("div", { class: "bs-tray-a" }, a.answer),
+        el("div", { class: "bs-tray-acts small" },
+          el("span", { class: "dim" }, a.from === "thread" ? "Settled in a thread" : "Typed by you", a.heading ? ` · under ${a.heading}` : ""),
+          el("span", { class: "spacer" }),
+          editing
+            ? [el("button", { type: "button", class: "primary", onclick: () => { q.editing.delete(a.id); q.drafts.delete("edit|" + a.id); q.editAnswer(a.id, box.value); } }, "Save"),
+               el("button", { type: "button", onclick: () => { q.editing.delete(a.id); q.drafts.delete("edit|" + a.id); q.redraw(); } }, "Cancel")]
+            : [el("button", { type: "button", class: "linkish", disabled: !!p.merging, onclick: () => { q.editing.add(a.id); q.redraw(); } }, "Edit"),
+               el("button", { type: "button", class: "linkish bs-q-dismiss", disabled: !!p.merging, onclick: () => q.dropAnswer(a.id) }, "Drop")]));
+    };
+    return el("div", { class: "bs-tray", id: "bs-tray" },
+      el("div", { class: "bs-tray-head" }, el("strong", {}, `Ready to work in (${n})`), el("span", { class: "spacer" }),
+        p.merging ? el("span", { class: "dim small" }, `● Working ${n} ${plural} into the text…`)
+          : el("button", { type: "button", class: "primary", id: "bs-merge", disabled: !!why, title: why || "One model call writes every answer here into the text, and takes their questions off the list",
+              onclick: () => q.merge() }, `Work in ${n} ${plural}`)),
+      el("ul", { class: "bs-tray-list" }, list.map(card)));
   }
   // The questions set aside as not helpful, folded under a line that counts them: each can be restored (open again).
   function setAside(p, q) {
@@ -482,9 +520,50 @@ const { renderBrainstorms, renderBrainstorm } = (() => {
     const bar = el("div");
     const rail = el("nav", { class: "bs-rail", "aria-label": "The feature's parts" });
     const mid = el("div", { class: "bs-mid" });
+    // the right-hand column: the part's planning session, and a tab for each thread open on one of its questions
     const chatSlot = el("div", { class: "bs-chat" });
+    const threadSlot = el("div", { class: "bs-chat", hidden: true });
+    const tabStrip = el("div", { class: "bs-tabs", role: "tablist", "aria-label": "Planning session and threads", hidden: true });
+    const chatBox = el("div", { class: "bs-chatbox" }, tabStrip, chatSlot, threadSlot);
     const three = el("div", { class: "bs-three" + (section ? " bs-section" : "") });
-    three.append(rail, mid, chatDivider(three), chatSlot);
+    three.append(rail, mid, chatDivider(three), chatBox);
+    const tabKey = `tt-bs-tab:${name}:${section || "overview"}`;
+    let activeTab = sessionStorage.getItem(tabKey) || "main", threadView = null;
+    function paintTabs() {
+      const threads = (B.parts[section || "overview"] || {}).threads || [];
+      if (activeTab !== "main" && !threads.some(t => t.id === activeTab)) { activeTab = "main"; chatSlot.hidden = false; threadSlot.hidden = true; }
+      tabStrip.hidden = !threads.length;
+      const tab = (id, label, extra, title) => el("span", { class: "bs-tab" + (id === activeTab ? " on" : ""), role: "presentation" },
+        el("button", { type: "button", role: "tab", "aria-selected": String(id === activeTab), title: title || label, onclick: () => showTab(id) }, label, extra || ""),
+        id === "main" ? "" : el("button", { type: "button", class: "linkish bs-tab-x", title: "Close this thread (an answer it agreed stays in the tray)", "aria-label": "Close this thread",
+          onclick: async () => { try { await api("/api/chat/close", { id }); } catch (e) { say(String(e.message || e), true); } if (activeTab === id) showTab("main"); reload(); } }, "×"));
+      tabStrip.replaceChildren(tab("main", "Planning session"),
+        ...threads.map(t => tab(t.id, t.question.length > 28 ? t.question.slice(0, 27) + "…" : t.question,
+          t.busy ? el("span", { class: "bs-tab-mark live" }, " ●") : t.answered ? el("span", { class: "bs-tab-mark ok" }, " ✓") : "", t.question)));
+    }
+    function showTab(id) {
+      const threads = (B.parts[section || "overview"] || {}).threads || [];
+      if (id !== "main" && !threads.some(t => t.id === id)) id = "main";
+      activeTab = id;
+      if (id === "main") sessionStorage.removeItem(tabKey); else sessionStorage.setItem(tabKey, id);
+      chatSlot.hidden = id !== "main";
+      threadSlot.hidden = id === "main";
+      if (id !== "main" && (!threadView || threadView.id !== id)) {
+        const t = threads.find(x => x.id === id);
+        const picks = el("div", { class: "bs-picks" });
+        threadView = chatView(id, { bare: true, placeholder: "Answer in your own words…  (Enter sends, Shift+Enter for a new line)",
+          empty: "This thread settles one question. It looks at the code first, plays back the answer, and once you agree, the answer waits in the tray to be worked into the text with the others.",
+          onDraw: chat => {
+            const form = threadView && threadView.node.querySelector(".chat-form");
+            if (form && picks.parentNode !== threadView.node) threadView.node.insertBefore(picks, form);
+            const last = chat.messages[chat.messages.length - 1];
+            picks.replaceChildren(...(last && last.role === "claude" && !chat.busy ? (last.picks || []) : []).map(x =>
+              el("button", { type: "button", class: "bs-pick", onclick: () => threadView.send(x) }, x)));
+          } });
+        threadSlot.replaceChildren(el("div", { class: "bs-chat-head" }, el("strong", { class: "bs-thread-q" }, t.question)), threadView.node);
+      }
+      paintTabs();
+    }
     box.replaceChildren(el("div", { class: "bs-page" }, bar, note, three));
     let pad = null, padKey = "";
     // An empty Overview with a session not yet begun: say how to begin, here where the eye is, not only in the chat's Start.
@@ -587,21 +666,29 @@ const { renderBrainstorms, renderBrainstorm } = (() => {
 
     // an open question's actions: talk it through or answer it in the part's planning session (here, when this page
     // holds it; else on the part's own page, where it is sent once the session opens), or set it aside
-    const qaDrafts = bsAnswerDrafts, qaFocus = { key: "" }, qaAside = new Set(); // answers being written and lists unfolded, kept as the page draws again
+    const qaDrafts = bsAnswerDrafts, qaFocus = { key: "" }, qaAside = new Set(), qaEditing = new Set(); // answers being written, lists unfolded and tray cards being edited, kept as the page draws again
+    // a thread on one question: here, its tab beside the planning session; on another part, that part's page with it open
+    async function openThread(sid, question, text) {
+      let r;
+      try { r = await api("/api/brainstorm/thread", { name, section: sid, question, text }); } catch (e) { say(String(e.message || e), true); return; }
+      say("");
+      if ((section || "overview") === sid) { await reload(); showTab(r.chat.id); return; }
+      sessionStorage.setItem(`tt-bs-tab:${name}:${sid}`, r.chat.id);
+      location.hash = brainstormHref(name, sid);
+    }
     function questions(sid) {
-      const ask = text => {
-        if ((section || "overview") === sid && chatSlot.queue) { chatSlot.queue(text); say(""); return; }
-        sessionStorage.setItem(`tt-bs-send:${name}:${sid}`, text);
-        location.hash = brainstormHref(name, sid);
-      };
+      const run = async f => { try { await f(); say(""); } catch (e) { say(String(e.message || e), true); } reload(); };
       return {
-        name, drafts: qaDrafts, focus: qaFocus,
-        talk: q => ask(`Let's talk through the open question: "${q}"`),
+        name, drafts: qaDrafts, focus: qaFocus, editing: qaEditing, redraw: () => reload(),
+        talk: q => openThread(sid, q, "Let's settle this question."),
         check: q => {
           if (!B.code.length) { say("Add a code folder first, so the session has the systems to read.", true); openSidePanel("Sources", msg => sourcesPanel(B, msg)); return; }
-          ask(`Check this open question against the code: "${q}". Search the code folders for what the systems do now, say what you found and where, then ask what I want to do about it.`);
+          openThread(sid, q, "Check this question against the code first: what do the systems do now, and where? Then ask me what I want to do about it.");
         },
-        answer: (q, a) => ask(`About the open question "${q}": ${a}`),
+        answer: (q, a) => run(() => api("/api/brainstorm", { name, action: "answer", section: sid, value: q, answer: a, client: bsMe })),
+        merge: () => run(() => api("/api/brainstorm/merge", { name, section: sid })),
+        editAnswer: (id, value) => run(() => api("/api/brainstorm", { name, action: "answer-edit", section: sid, id, value, client: bsMe })),
+        dropAnswer: id => run(() => api("/api/brainstorm", { name, action: "answer-drop", section: sid, id, client: bsMe })),
         dismiss: async q => {
           try { await act(B, "dismiss", sid, q); reload(); } catch (e) { say(String(e.message || e), true); }
         },
@@ -655,6 +742,7 @@ const { renderBrainstorms, renderBrainstorm } = (() => {
       if (!renaming(mid)) paintMid();
       if (chatSlot.repaintPicks) chatSlot.repaintPicks();
       paintStart();
+      paintTabs();
     }
     me.reload = reload;
     paintBar();
@@ -662,12 +750,15 @@ const { renderBrainstorms, renderBrainstorm } = (() => {
     paintMid();
     chatSlot.drawn = paintStart;
     mountChat(chatSlot, () => B, section || "overview");
+    showTab(activeTab);
 
     let timer = 0;
     const onEvent = e => {
       const ev = e.detail;
       if (current !== me) { document.removeEventListener("tt-event", onEvent); return; }
       if (ev.type !== "brainstorm" || ev.name !== name) return;
+      if (ev.done && ev.merged !== undefined && (ev.section === (section || "overview") || !section))
+        say(ev.error ? "Couldn't work the answers in: " + ev.error : `Worked ${ev.merged} ${ev.merged === 1 ? "answer" : "answers"} into the text.`, !!ev.error);
       clearTimeout(timer);
       timer = setTimeout(reload, 250);
     };
