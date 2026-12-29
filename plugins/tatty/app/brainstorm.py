@@ -18,6 +18,7 @@ brainstorm.json:
      "sections": {"<id>": {"title", "status": proposed|idea|drafting|agreed, "summary", "open": [...],
                            "rev", "hash", "updated", "by": tatty|you, "changed": [...]}},
      "sources": [{"file", "from": file|document, "name"}],
+     "code": ["<folder>", ...],      the codebases a session may read (the current truth of the systems)
      "exports": [{"doc", "updated", "rev", "at"}]}
 
 `dismissed` is the open questions the person set aside as not helpful: they leave `open` and stay out of it until
@@ -153,7 +154,7 @@ def route_questions(data):
 
 def blank(title):
     return {"version": 1, "title": title, "rev": 0, "created": time.time(), "overview": blank_part(),
-            "order": [], "sections": {}, "sources": [], "exports": []}
+            "order": [], "sections": {}, "sources": [], "exports": [], "code": []}
 
 
 def load(folder):
@@ -172,6 +173,7 @@ def load(folder):
     data["order"] += [k for k in data["sections"] if k not in data["order"]]
     for k in ("sources", "exports"):
         data[k] = [e for e in data.get(k) or [] if isinstance(e, dict)]
+    data["code"] = [c for c in data.get("code") or [] if isinstance(c, str) and c.strip()]
     return data
 
 
@@ -573,6 +575,16 @@ def add_source(folder, name, data_bytes, origin):
         data["rev"] += 1
     change(folder, how)
     return target
+
+
+def set_code(folder, folder_path, add):
+    """List a codebase folder a session may read, or take it off the list (the caller has checked it is a folder)."""
+    path = Path(str(folder_path)).as_posix().rstrip("/")
+
+    def how(data):
+        data["code"] = [c for c in data["code"] if c != path] + ([path] if add else [])
+        data["rev"] += 1
+    change(folder, how)
 
 
 def record_export(folder, doc, updated):

@@ -6196,6 +6196,12 @@ get /api/brainstorms >"$T/bj"
 bcode /api/brainstorms/new '{"name":"Scrap"}' >/dev/null
 [ "$(bcode /api/brainstorms/delete '{"name":"Scrap"}')" = 200 ] && [ "$(code -H "X-TT-Token: $K" "$U/api/brainstorm?name=Scrap")" = 404 ] && [ -f "$(dirname "$BD")/.deleted/Scrap/brainstorm.json" ] && ok "delete: out of the way, into .deleted" || bad "delete: out of the way, into .deleted" "$(cat "$T/bj")"
 [ "$(bcode /api/brainstorms/delete '{"name":"Scrap"}')" = 404 ] && ok "delete: one that is gone is a 404" || bad "delete: one that is gone is a 404"
+CODEDIR=$(cd "$T" && { pwd -W 2>/dev/null || pwd; })
+[ "$(bcode /api/brainstorm "{\"name\":\"Craft\",\"action\":\"add-code\",\"value\":\"$T/none-here\"}")" = 400 ] && ok "code: a folder that isn't there is refused" || bad "code: a folder that isn't there is refused"
+[ "$(bcode /api/brainstorm "{\"name\":\"Craft\",\"action\":\"add-code\",\"value\":\"$CODEDIR\"}")" = 200 ] && ok "code: a folder is added" || bad "code: a folder is added" "$(cat "$T/bj")"
+bsget
+[ "$(pick "$T/bv" "len(d['code'])")" = 1 ] && ok "code: the brainstorm lists it" || bad "code: the brainstorm lists it" "$(head -c 300 "$T/bv")"
+[ "$(bcode /api/brainstorm "{\"name\":\"Craft\",\"action\":\"remove-code\",\"value\":\"$CODEDIR\"}")" = 200 ] && bsget && [ "$(pick "$T/bv" "len(d['code'])")" = 0 ] && ok "code: and takes it off" || bad "code: and takes it off"
 # the whole feature's planning session
 [ "$(bcode /api/brainstorm/session '{"name":"Craft","section":"overview"}')" = 200 ] && ok "the whole feature's session" || bad "the whole feature's session" "$(cat "$T/bj")"
 B0=$(pick "$T/bj" "d['chat']['id']")

@@ -74,6 +74,30 @@ You may Read, Glob and Grep inside the brainstorm's folder: the sources, and
 the sources before the first question of a session that has any, and say what you
 took from them in a line. Don't survey: a few looks.
 
+## The code is the current truth
+
+The facts list **Code** folders: the systems as they are now. You may Read, Glob
+and Grep them (never change anything). The designer is deciding what to change, so
+what already exists is not theirs to answer:
+
+- **Before you ask a question about how something works now** (what exists, what a
+  value is, how a system behaves today, what data there is), look in the code
+  first. Search for it: a few Greps and Reads, not a survey.
+- If the code answers it, **don't ask it**. Say what the code does in a line, with
+  the file name (`Path/File.cs`), and ask only the decision that follows (keep it,
+  change it, extend it).
+- If the code partly answers it or contradicts what the designer said, say so
+  plainly and ask which is meant.
+- Only what is a design choice, or what the code can't tell (why, who for, what is
+  wanted), is the designer's to answer.
+- When an open question already on the list is answered by the code, say so, and
+  take it out of `open`.
+- "Check this open question against the code" is the designer asking exactly this
+  for that question: search, report what the systems do now and where, then ask
+  what they want to do about it.
+- If the facts list no code, say so once when a question needs it, and ask the
+  designer to add a code folder with the Sources button on the page.
+
 ## How a session goes
 
 1. **Start where it stands.** In a new session, say in two or three short lines

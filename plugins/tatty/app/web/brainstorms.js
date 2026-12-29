@@ -159,7 +159,7 @@ const { renderBrainstorms, renderBrainstorm } = (() => {
       el("span", { class: "spacer" }),
       el("button", { type: "button", id: "bs-add", onclick: () => openSidePanel("New section", msg => addForm(B, msg)) }, "+ Section"),
       el("button", { type: "button", id: "bs-sources", title: B.sources.map(s => s.name).join("\n"), onclick: () => openSidePanel("Sources", msg => sourcesPanel(B, msg)) },
-        `Sources (${B.sources.length})`),
+        `Sources (${B.sources.length}) · Code (${B.code.length})`),
       B.exported === "stale" ? el("span", { class: "chip bs-stale", title: "Changed since the last export" }, "Exported · out of date")
         : B.exported === "fresh" ? el("a", { class: "chip done", href: documentHref(B.exports[B.exports.length - 1].doc) }, "Exported · up to date") : "",
       el("button", { type: "button", class: "primary", id: "bs-export", onclick: onExport }, "Export feature design"));
@@ -189,6 +189,7 @@ const { renderBrainstorms, renderBrainstorm } = (() => {
       li.append(el("span", { class: "bs-q" }, text),
         el("span", { class: "bs-q-acts" },
           el("button", { type: "button", class: "linkish bs-q-talk", title: "Dive into it in the planning session", onclick: () => q.talk(text) }, "Talk it through"),
+          el("button", { type: "button", class: "linkish bs-q-check", title: "Read the code for what the systems do now, and compare it to this question", onclick: () => q.check(text) }, "Check the code"),
           el("button", { type: "button", class: "linkish bs-q-answer", title: "Answer it here; the session plays it back and writes it in", onclick: () => {
             const had = li.querySelector(".bs-qa");
             if (had) { q.drafts.delete(key); had.remove(); return; }
@@ -277,11 +278,29 @@ const { renderBrainstorms, renderBrainstorm } = (() => {
         current && current.reload();
       } catch (e) { msg.textContent = String(e.message || e); }
     } }, "Add a document…");
+    const addCode = el("button", { type: "button", id: "bs-add-code", onclick: async () => {
+      try {
+        const p = await pickFolder("Choose the codebase to read", (B.code || [])[0] || "");
+        if (!p) return;
+        await api("/api/brainstorm", { name: B.name, action: "add-code", value: p, client: bsMe });
+        closeSidePanel();
+        current && current.reload();
+      } catch (e) { msg.textContent = String(e.message || e); }
+    } }, "Add a code folder…");
     return el("div", { class: "card new-feature" }, el("strong", {}, "What it started from"),
       B.sources.length ? el("ul", { class: "small" }, B.sources.map(s => el("li", {}, s.name, el("span", { class: "dim" }, ` (${s.from === "document" ? "from Documents" : "a file"})`))))
         : el("p", { class: "dim small" }, "None: it started from the conversation."),
       el("div", { class: "row" }, add),
-      el("p", { class: "dim small" }, "Copies kept in the brainstorm's sources folder. A session reads them when it starts."));
+      el("p", { class: "dim small" }, "Copies kept in the brainstorm's sources folder. A session reads them when it starts."),
+      el("strong", {}, "Code the session may read"),
+      B.code.length ? el("ul", { class: "small" }, B.code.map(c => el("li", {}, el("span", { title: c }, c.split("/").slice(-2).join("/") || c), " ",
+        el("button", { type: "button", class: "linkish", onclick: async () => {
+          try { await api("/api/brainstorm", { name: B.name, action: "remove-code", value: c, client: bsMe }); closeSidePanel(); current && current.reload(); }
+          catch (e) { msg.textContent = String(e.message || e); }
+        } }, "remove"))))
+        : el("p", { class: "dim small" }, "None yet: the session can't see the systems, so it may ask what the code already answers."),
+      el("div", { class: "row" }, addCode),
+      el("p", { class: "dim small" }, "Read only. The session looks here for what exists now before it asks, and \"Check the code\" on an open question compares it to the systems."));
   }
   function partForm(B, p, msg) {
     const title = el("input", { "aria-label": "The section's title", id: "bs-rename" });
@@ -578,6 +597,10 @@ const { renderBrainstorms, renderBrainstorm } = (() => {
       return {
         name, drafts: qaDrafts, focus: qaFocus,
         talk: q => ask(`Let's talk through the open question: "${q}"`),
+        check: q => {
+          if (!B.code.length) { say("Add a code folder first, so the session has the systems to read.", true); openSidePanel("Sources", msg => sourcesPanel(B, msg)); return; }
+          ask(`Check this open question against the code: "${q}". Search the code folders for what the systems do now, say what you found and where, then ask what I want to do about it.`);
+        },
         answer: (q, a) => ask(`About the open question "${q}": ${a}`),
         dismiss: async q => {
           try { await act(B, "dismiss", sid, q); reload(); } catch (e) { say(String(e.message || e), true); }

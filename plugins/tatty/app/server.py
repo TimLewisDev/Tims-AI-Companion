@@ -11872,7 +11872,7 @@ def brainstorm_view(state, folder):
                       "busy": bs_chat_running(state, folder.name, sid) is not None}
     last = data["exports"][-1] if data["exports"] else None
     return {"name": folder.name, "title": data["title"], "rev": data["rev"], "order": data["order"], "parts": parts,
-            "sources": data["sources"], "exports": data["exports"],
+            "sources": data["sources"], "exports": data["exports"], "code": data["code"],
             "exported": "" if not last else "stale" if last.get("rev", 0) < data["rev"] else "fresh",
             "claude": claude_path() is not None, "documents": [d["name"] for d in documents_list(state)["documents"]]}
 
@@ -11945,6 +11945,11 @@ def brainstorm_action(state, folder, b):
             if not src.is_file() or src.suffix.lower() not in BS_SOURCE_TYPES or src.stat().st_size > BS_SOURCE_MAX:
                 return 400, {"error": "Pick a markdown or text document (at most 512 KB)."}
             brainstorm.add_source(folder, src.name, src.read_bytes(), "file")
+        elif action in ("add-code", "remove-code"):
+            path = Path(str(b.get("value") or ""))
+            if action == "add-code" and not path.is_dir():
+                return 400, {"error": "Pick a folder (the codebase to read)."}
+            brainstorm.set_code(folder, path, action == "add-code")
         elif action in ("accept", "reject", "remove", "rename", "status", "reorder", "undo", "dismiss", "restore"):
             if action in ("undo", "remove", "reject") and bs_chat_running(state, folder.name, sid):
                 return 423, {"error": "Tatty is answering in this section's session; wait for it, or press Stop."}
@@ -12027,6 +12032,8 @@ def brainstorm_facts(folder, data, sid, lost=False):
     rows += [f"  {s} · {data['sections'][s]['title']} · {data['sections'][s]['status']} · {data['sections'][s]['summary'] or '-'}"
              for s in data["order"]] or ["  (none yet)"]
     rows += ["", "Sources (the documents it started from):"] + ([f"  {s['file']}" for s in data["sources"]] or ["  (none)"])
+    rows += ["", "Code (the current systems: Read, Glob and Grep these to learn what already exists):"] + (
+        [f"  {c}" for c in data["code"]] or ["  (none set: say so if a question needs the code)"])
     p = brainstorm.part(data, sid)
     text = brainstorm.read_text(folder, sid)
     rows += ["", f"This part's summary: {p['summary'] or '(none yet)'}"] + [f"  open: {q}" for q in p["open"]]
@@ -12072,6 +12079,9 @@ def brainstorm_prompt(state, c, text):
         if arrived:
             pre.append("<brainstorm-now>\nOther sessions found these open questions for this part; they are on its list now:\n"
                        + "\n".join(f"- {q}" for q in arrived) + "\n</brainstorm-now>")
+    if on.get("seenCode") is not None and data["code"] != on["seenCode"]:
+        pre.append("<brainstorm-now>\nThe codebases you may read are now:\n" + ("\n".join(f"- {x}" for x in data["code"]) or "(none)")
+                   + "\n</brainstorm-now>")
     last = next((m for m in reversed(c["messages"]) if m["role"] == "claude"), None)
     if last and last.get("blockError"):
         pre.append(f"<tatty>Your last update couldn't be applied: {last['blockError']}. Send it again, as the skill "
@@ -15886,6 +15896,11 @@ def chat_argv(state, claude, c, model_flags=None):
         argv += ["--add-dir", mrs_file(c["mr"], "files").as_posix()]
     if c.get("kind") in ("mr", "mrwork") and c.get("mr") and MRS_KEY.match(str(c["mr"])) and mrs_file(c["mr"], "jobs").is_dir():  # its pipeline jobs' logs
         argv += ["--add-dir", mrs_file(c["mr"], "jobs").as_posix()]
+    if c.get("kind") == "brainstorm":  # the codebases the designer listed: the tools only read, so this is the current truth of the systems
+        bs_folder = brainstorm_dir((c.get("brainstorm") or {}).get("name", ""))
+        for code in (brainstorm.load(bs_folder) or {}).get("code", []) if bs_folder else []:
+            if Path(code).is_dir():
+                argv += ["--add-dir", Path(code).as_posix()]
     # Tatty is always given, and so is core, which it depends on: with --setting-sources user a plugin that is
     # installed but not switched on in the user's settings isn't loaded, and Tatty without core is dropped
     # ("dependency unsatisfied"), so /tatty:brainstorm and /tatty:side-chat would not exist.
@@ -16047,7 +16062,8 @@ def chat_turn_work(state, c, argv, prompt):
         bs_part = brainstorm.part(bs_data, bs_on["section"]) if bs_data else None
         bs_on = {**bs_on, "seenHash": brainstorm.text_hash(brainstorm.read_text(folder, bs_on["section"])) if folder else None,
                  "seenDismissed": list(bs_part.get("dismissed", [])) if bs_part else [],
-                 "seenOpen": list(bs_part.get("open", [])) if bs_part else []}
+                 "seenOpen": list(bs_part.get("open", [])) if bs_part else [],
+                 "seenCode": list(bs_data["code"]) if bs_data else []}
 
     def keep(c):
         if bs_on:

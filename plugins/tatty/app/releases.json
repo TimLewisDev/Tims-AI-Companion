@@ -1,5 +1,16 @@
 [
  {
+  "version": "0.101.0",
+  "date": "2026-12-29",
+  "commit": "2d97b53",
+  "summary": "a brainstorm can be given the codebases to read, so its planning session looks at what the systems do now before it asks, and every open question has a Check the code button that compares it to the current systems",
+  "notes": [
+   "Sources now has a Code list: Add a code folder… and remove. The folders are kept in the brainstorm and given to each session read-only.",
+   "The brainstorm skill says to search the code before asking how something works now, to state what it found with the file name, and to take out of the open questions any that the code answers.",
+   "Check the code asks the session to search the code for that question, say what the systems do and where, and ask what you want to do about it. With no code folder set it opens the Sources panel instead."
+  ]
+ },
+ {
   "version": "0.100.4",
   "date": "2026-12-29",
   "commit": "2cdb7bc",
