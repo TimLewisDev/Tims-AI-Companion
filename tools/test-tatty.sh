@@ -6193,6 +6193,9 @@ BD="$(get /api/brainstorms | $PY -c "import json, sys; print(json.load(sys.stdin
 get /api/brainstorms >"$T/bj"
 [ "$(pick "$T/bj" "[(b['name'], b['statuses'], b['exported']) for b in d['brainstorms']]")" = "[('Craft', [], '')]" ] && ok "listed: no sections, not exported" || bad "listed" "$(head -c 300 "$T/bj")"
 [ "$(code -H "X-TT-Token: $K" "$U/api/brainstorm?name=Nope")" = 404 ] && ok "an unknown brainstorm" || bad "an unknown brainstorm"
+bcode /api/brainstorms/new '{"name":"Scrap"}' >/dev/null
+[ "$(bcode /api/brainstorms/delete '{"name":"Scrap"}')" = 200 ] && [ "$(code -H "X-TT-Token: $K" "$U/api/brainstorm?name=Scrap")" = 404 ] && [ -f "$(dirname "$BD")/.deleted/Scrap/brainstorm.json" ] && ok "delete: out of the way, into .deleted" || bad "delete: out of the way, into .deleted" "$(cat "$T/bj")"
+[ "$(bcode /api/brainstorms/delete '{"name":"Scrap"}')" = 404 ] && ok "delete: one that is gone is a 404" || bad "delete: one that is gone is a 404"
 # the whole feature's planning session
 [ "$(bcode /api/brainstorm/session '{"name":"Craft","section":"overview"}')" = 200 ] && ok "the whole feature's session" || bad "the whole feature's session" "$(cat "$T/bj")"
 B0=$(pick "$T/bj" "d['chat']['id']")

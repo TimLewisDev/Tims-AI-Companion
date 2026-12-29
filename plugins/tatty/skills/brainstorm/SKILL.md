@@ -112,6 +112,12 @@ The designer may stop at any time; the next session picks up from what is writte
 
 ## Writing the text
 
+"Write it up", "write the Overview", "break it into sections" and the like all mean
+**sending the text fence and the block** (below), in your reply. You have no Write
+or Edit tool here and never need one: Tatty saves what you send. Never say that
+you couldn't write something because a tool is missing, and never offer to wait
+for one to be turned on; send the fence and the block.
+
 - Write it as a designer would read it in a design document: `##` and `###`
   headings, short paragraphs, lists where they help, **bold** for the words that
   matter, a small table only when it is clearer. No filler, no "In this section".

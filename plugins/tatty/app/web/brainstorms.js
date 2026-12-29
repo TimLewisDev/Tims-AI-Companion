@@ -75,6 +75,15 @@ const { renderBrainstorms, renderBrainstorm } = (() => {
       .map(([st, n]) => el("span", { class: "chip bs-st-" + st }, `${n} ${st}`));
     const exported = b => b.exported === "stale" ? el("span", { class: "chip bs-stale" }, "Exported · out of date")
       : b.exported === "fresh" ? el("span", { class: "chip done" }, "Exported · up to date") : el("span", { class: "chip todo" }, "Not exported");
+    // right-clicking a brainstorm in the list (split.js's setContextMenu): the ways to use it
+    const menu = (b, node) => setContextMenu(node, () => ({ heading: b.title, label: "Ways to use this brainstorm", items: [
+      { label: "Open", ok: true, title: "Go to the brainstorm", run: () => { location.hash = brainstormHref(b.name); } },
+      { label: "Copy folder path", ok: true, title: d.folder + "/" + b.name, run: () => navigator.clipboard.writeText(d.folder + "/" + b.name) },
+      { label: "Delete brainstorm…", ok: !b.busy, why: "Tatty is answering in it", title: "Moves it out of the list into the brainstorms folder's .deleted; an exported document stays in Documents",
+        run: async () => {
+          if (!confirm(`Delete the brainstorm "${b.title}"? It leaves the list; its folder is kept in .deleted, and an exported document stays in Documents.`)) return;
+          try { await api("/api/brainstorms/delete", { name: b.name }); renderBrainstorms(box); } catch (e) { alert(String(e.message || e)); }
+        } }] }));
     let list;
     if (!d.brainstorms.length) {
       list = el("div", { class: "card empty-state" }, el("p", {}, "No brainstorms yet. ", el("strong", {}, "New brainstorm…"),
@@ -83,16 +92,16 @@ const { renderBrainstorms, renderBrainstorm } = (() => {
     } else if (view === "rows") {
       list = el("div", { class: "bs-rows" }, el("div", { class: "bs-row bs-row-head" }, el("span", {}, "Brainstorm"), el("span", {}, "What it is"),
         el("span", {}, "Sections"), el("span", {}, "Export"), el("span", { class: "bs-when" }, "Changed")),
-        ...d.brainstorms.map(b => el("a", { class: "bs-row", href: brainstormHref(b.name) },
+        ...d.brainstorms.map(b => menu(b, el("a", { class: "bs-row", href: brainstormHref(b.name) },
           el("strong", {}, b.title), el("span", { class: "bs-first" }, b.first || "—"),
           el("span", { class: "bs-dots" }, b.statuses.length ? [...b.statuses.map(bsDot), el("span", { class: "dim small" }, " " + b.statuses.length)] : el("span", { class: "dim" }, "none yet")),
-          exported(b), el("span", { class: "bs-when dim" }, b.busy ? "● answering" : ago(b.updated)))));
+          exported(b), el("span", { class: "bs-when dim" }, b.busy ? "● answering" : ago(b.updated))))));
     } else {
-      list = el("div", { class: "fgrid" }, ...d.brainstorms.map(b => el("a", { class: "fcard board-card bs-lcard", href: brainstormHref(b.name) },
+      list = el("div", { class: "fgrid" }, ...d.brainstorms.map(b => menu(b, el("a", { class: "fcard board-card bs-lcard", href: brainstormHref(b.name) },
         el("div", { class: "fcard-top" }, el("strong", {}, b.title), b.busy ? chip("● Answering", "live") : ""),
         el("div", { class: "bs-first" }, b.first || "Not started yet."),
         el("div", {}, b.statuses.length ? counts(b) : el("span", { class: "dim small" }, "No sections yet")),
-        el("div", { class: "fcard-foot dim small" }, exported(b), " · changed ", ago(b.updated)))));
+        el("div", { class: "fcard-foot dim small" }, exported(b), " · changed ", ago(b.updated))))));
     }
     box.replaceChildren(warn, head, list);
   }

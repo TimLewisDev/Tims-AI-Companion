@@ -11790,6 +11790,7 @@ def watch_documents(state):
 #   GET  /api/brainstorm?name=                -> the brainstorm (brainstorm_view)
 #   GET  /api/brainstorm/text?name=&section=  -> {text, updated, exists} (the notepad's read)
 #   POST /api/brainstorms/new {name, files: [paths], documents: [names]}       -> 200 {name} | 400 | 409
+#   POST /api/brainstorms/delete {name}        -> 200 {deleted} | 404 | 423 (out of the way, into brainstorms/.deleted)
 #   POST /api/brainstorm {name, action: add|accept|reject|remove|rename|status|reorder|undo|dismiss|restore, section, value}
 #        (dismiss: value is an open question the person set aside as not helpful; it stays out of the list)
 #   POST /api/brainstorm/text {name, section, text, expected, client}         -> 200 {updated} | 409 | 423
@@ -11909,6 +11910,28 @@ def brainstorm_new(state, b):
         return 500, {"error": f"couldn't make it: {e}"}
     state.emit("brainstorm", name=name, what="list")
     return 200, {"name": name}
+
+
+def brainstorm_delete(state, b):
+    """Out of the way, never gone: the folder moves to brainstorms/.deleted (a document already exported stays in
+    Documents). A brainstorm Tatty is answering in is refused: (http code, answer)."""
+    folder = brainstorm_dir(str(b.get("name", "")))
+    if not folder:
+        return 404, {"error": "no such brainstorm"}
+    if bs_chat_running(state, folder.name):
+        return 423, {"error": "Tatty is answering in this brainstorm; wait for it, or press Stop."}
+    trash = folder.parent / ".deleted"
+    dest, n = trash / folder.name, 1
+    try:
+        trash.mkdir(exist_ok=True)
+        while lp(dest).exists():
+            n += 1
+            dest = trash / f"{folder.name} ({n})"
+        os.replace(lp(folder), lp(dest))
+    except OSError as e:
+        return 500, {"error": f"couldn't delete it: {e}"}
+    state.emit("brainstorm", name=folder.name, what="list")
+    return 200, {"deleted": folder.name}
 
 
 def brainstorm_action(state, folder, b):
@@ -18459,8 +18482,8 @@ class Handler(BaseHTTPRequestHandler):
             else:
                 code, answer = review_change(st, folder, b)
             return self.send(code, answer)
-        if path == "/api/brainstorms/new":
-            code, answer = brainstorm_new(st, b)
+        if path in ("/api/brainstorms/new", "/api/brainstorms/delete"):
+            code, answer = (brainstorm_new if path.endswith("/new") else brainstorm_delete)(st, b)
             return self.send(code, answer)
         if path in ("/api/brainstorm", "/api/brainstorm/text", "/api/brainstorm/session", "/api/brainstorm/export"):
             folder = brainstorm_dir(str(b.get("name", "")))
