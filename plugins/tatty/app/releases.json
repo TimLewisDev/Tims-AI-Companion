@@ -1,5 +1,15 @@
 [
  {
+  "version": "0.100.4",
+  "date": "2026-12-29",
+  "commit": "2cdb7bc",
+  "summary": "a brainstorm's planning session, and the other headless chats, now load Tatty's skills: /tatty:brainstorm was missing, so sessions never sent their update block and said they couldn't write because Write was off",
+  "notes": [
+   "Chats start with --setting-sources user, which doesn't load an installed plugin that isn't switched on in the user's settings, and Tatty is dropped when its dependency core is missing. Every chat is now given Tatty and core with --plugin-dir.",
+   "Start a New session on a brainstorm part after updating: an old one keeps its failed answers in its history."
+  ]
+ },
+ {
   "version": "0.100.3",
   "date": "2026-12-29",
   "commit": "a8dddce",

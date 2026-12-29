@@ -15886,11 +15886,13 @@ def chat_argv(state, claude, c, model_flags=None):
         argv += ["--add-dir", mrs_file(c["mr"], "files").as_posix()]
     if c.get("kind") in ("mr", "mrwork") and c.get("mr") and MRS_KEY.match(str(c["mr"])) and mrs_file(c["mr"], "jobs").is_dir():  # its pipeline jobs' logs
         argv += ["--add-dir", mrs_file(c["mr"], "jobs").as_posix()]
-    if not installed():
-        argv += ["--plugin-dir", PLUGIN.as_posix()]  # for /tatty:side-chat
+    # Tatty is always given, and so is core, which it depends on: with --setting-sources user a plugin that is
+    # installed but not switched on in the user's settings isn't loaded, and Tatty without core is dropped
+    # ("dependency unsatisfied"), so /tatty:brainstorm and /tatty:side-chat would not exist.
+    argv += ["--plugin-dir", PLUGIN.as_posix()]
     for name in CHAT_PLUGINS:
         p = toolbox_plugin(name)
-        if p and from_checkout(p):
+        if p and (name == "core" or from_checkout(p)):
             argv += ["--plugin-dir", str(p)]
     return argv
 
