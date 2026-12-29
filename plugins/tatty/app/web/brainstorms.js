@@ -345,6 +345,8 @@ const { renderBrainstorms, renderBrainstorm } = (() => {
         : "Tatty asks what this section is for, plays back what it understood, and writes it up once you say yes.",
       onDraw: chat => {
         lastChat = chat;
+        slot.chatState = chat; // (the page's start prompt follows whether the session has begun)
+        if (slot.drawn) slot.drawn();
         const typed = view && view.node.querySelector(".chat-box");
         if (typed && !typed.value) localStorage.removeItem(draftKey); // (sent, or emptied: nothing to keep)
         const pend = sessionStorage.getItem(pendKey);
@@ -375,6 +377,7 @@ const { renderBrainstorms, renderBrainstorm } = (() => {
     // drawn again when the page reads the brainstorm again: a pick may name a section that has only just been proposed
     slot.repaintPicks = () => { if (lastChat && view.node.isConnected) vopts.onDraw(lastChat); };
     // send text in this session: now, or when the answer it is giving is in
+    slot.start = () => { if (view && lastChat && !lastChat.busy && !lastChat.messages.length) view.send(starter); };
     slot.queue = text => { sessionStorage.setItem(pendKey, text); if (lastChat && view.node.isConnected) vopts.onDraw(lastChat); };
     const head = el("div", { class: "bs-chat-head" }, el("strong", {}, sid === "overview" ? "The whole feature" : "Planning session"),
       el("span", { class: "spacer" }),
@@ -456,6 +459,21 @@ const { renderBrainstorms, renderBrainstorm } = (() => {
     three.append(rail, mid, chatDivider(three), chatSlot);
     box.replaceChildren(el("div", { class: "bs-page" }, bar, note, three));
     let pad = null, padKey = "";
+    // An empty Overview with a session not yet begun: say how to begin, here where the eye is, not only in the chat's Start.
+    const startBox = el("div", { class: "bs-startbox" });
+    function paintStart() {
+      const ov = B.parts.overview, chat = chatSlot.chatState;
+      const showing = (section || sessionStorage.getItem("tt-bs-pick:" + name) || "overview") === "overview";
+      if (!showing || !ov || ov.text.trim() || !chat || chat.busy || chat.messages.length) { startBox.replaceChildren(); return; }
+      startBox.replaceChildren(B.sources.length
+        ? el("div", { class: "card bs-start" }, el("strong", {}, "Ready to start"),
+            el("p", { class: "small" }, `Tatty reads ${B.sources.length === 1 ? "the source" : "the " + B.sources.length + " sources"} first, says what it understood, and asks about the rest.`),
+            el("div", { class: "row" }, el("button", { type: "button", class: "primary", id: "bs-start-sources", onclick: () => chatSlot.start && chatSlot.start() }, "Start reading the sources"),
+              el("button", { type: "button", id: "bs-start-add", onclick: () => openSidePanel("Sources", msg => sourcesPanel(B, msg)) }, "Add another source…")))
+        : el("div", { class: "card bs-start" }, el("strong", {}, "Nothing here yet"),
+            el("p", { class: "small" }, "Add a document for Tatty to read first, or start by telling it about the feature in the chat."),
+            el("div", { class: "row" }, el("button", { type: "button", class: "primary", id: "bs-start-add", onclick: () => openSidePanel("Sources", msg => sourcesPanel(B, msg)) }, "Add a source…"))));
+    }
 
     const paintBar = () => bar.replaceChildren(section ? sectionBar() : featureBar(B, () => exportIt(B, say)));
     function sectionBar() {
@@ -517,7 +535,8 @@ const { renderBrainstorms, renderBrainstorm } = (() => {
       const body = p.text.trim() ? mdNode(p.text) : el("div", { class: "bs-empty" }, el("strong", {}, "Nothing written yet."),
         pick === "overview" ? " Talk the feature through in the chat on the right." : " Open its planning session to write it.");
       if (p.changed && p.changed.length) markChanged(body, p.changed);
-      mid.replaceChildren(el("div", { class: "bs-preview" },
+      paintStart();
+      mid.replaceChildren(el("div", { class: "bs-preview" }, startBox,
         titleNode("h2", "bs-title", B, p, [bsStatusChip(p.status)]),
         el("div", { class: "bs-acts" },
           p.status === "proposed"
@@ -589,7 +608,8 @@ const { renderBrainstorms, renderBrainstorm } = (() => {
         save: (text, expected) => api("/api/brainstorm/text", { name, section, text, expected, client: bsMe }),
         reload: () => api(url),
         marks: text => (B.parts[section].changed || []).map((c, i) => { const at = text.indexOf(c); return at >= 0 ? { from: at, to: at + c.length, id: "chg" + i } : null; }).filter(Boolean) });
-      mid.replaceChildren(el("div", { class: "bs-textpage" }, head, sumbox(p, questions(section)), pad.element));
+      paintStart();
+      mid.replaceChildren(el("div", { class: "bs-textpage" }, startBox, head, sumbox(p, questions(section)), pad.element));
     }
 
     async function reload() {
@@ -602,11 +622,13 @@ const { renderBrainstorms, renderBrainstorm } = (() => {
       paintRail();
       if (!renaming(mid)) paintMid();
       if (chatSlot.repaintPicks) chatSlot.repaintPicks();
+      paintStart();
     }
     me.reload = reload;
     paintBar();
     paintRail();
     paintMid();
+    chatSlot.drawn = paintStart;
     mountChat(chatSlot, () => B, section || "overview");
 
     let timer = 0;

@@ -1,5 +1,15 @@
 [
  {
+  "version": "0.100.2",
+  "date": "2026-12-29",
+  "commit": "3be4047",
+  "summary": "a brainstorm with an empty Overview shows how to begin at the top of the main panel: Start reading the sources when it has sources, or Add a source when it has none; and a planning session's plain answer with no update to apply no longer shows \"Couldn't apply this update\"",
+  "notes": [
+   "The prompt goes once the session has begun. Its button sends the same message as the chat's Start.",
+   "A reply with no tatty-brainstorm block and no text to write is a plain answer: nothing is applied and no error is shown. A reply with a text fence but no block still says so."
+  ]
+ },
+ {
   "version": "0.100.1",
   "date": "2026-12-18",
   "commit": "3917964",

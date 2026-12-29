@@ -12066,6 +12066,8 @@ def brainstorm_turn_end(state, c, reply, seen):
         return shown, {"blockError": "the brainstorm isn't there any more"}
     block, text, error = brainstorm.parse(reply)
     if block is None:
+        if not error and text is None:  # a plain answer (a play-back after reading the sources): nothing to apply, nothing lost
+            return shown, {}
         return shown, {"blockError": error or "the answer had no tatty-brainstorm block"}
     try:
         said = brainstorm.apply(folder, on["section"], block, text, (seen or {}).get("hash"), (seen or {}).get("open"))
