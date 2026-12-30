@@ -858,7 +858,12 @@ folders and Claude Code's own install records; see
   `dv-lite.js`, `dv-decisions.js` for Challenges and Tech Proposals,
   `dv-explore.js` for the Ticket, Familiarisation and Focus Log, `dv-review.js`
   for the Review Suggestions and the question lists, `dv-debug.js` for the Debug
-  Log and Report; all on the kit in `dv-kit.js`, styled by `dv.css`). Each one
+  Log and Report; all on the kit in `dv-kit.js`, styled by `dv.css`). A Ticket
+  with tickets linked to it afterwards (Link ticket…) is a tab a ticket: the one the
+  feature was started from, then each linked one (`k_ticket` splits the file on the
+  `tatty:linked-jira` / `tatty:linked-task` markers into `linked`; a Ticket holding
+  only linked ones gives the first as its own, with `noMain`), and landing on a
+  ticket's key opens its tab. Each one
   opens on a screen saying what the document is, where it stands and what needs
   the reader, and folds the rest. The head's **Show** switch picks Gist, Read or
   Everything (Everything adds what is written for the agents), remembered per
@@ -1667,7 +1672,10 @@ rules it keeps are in the toolbox contract's "Jira" section; how it is built:
   had been started from it. The ticket may be one on the board or any key Jira has (its detail is
   read); it goes into `started.tsv` with `late` in `begun.json` (a card: `late` in the board's `begun`),
   moves to In Progress by `jira_move_work`, and its text is added to the feature's Ticket between
-  `<!-- tatty:linked-jira KEY -->` markers. `merge_board_move` already moves every ticket
+  `<!-- tatty:linked-jira KEY -->` markers (a card's between `<!-- tatty:linked-task ID -->` markers;
+  a feature with no Ticket yet gets one holding just that). Unlink takes the text out again, and
+  Cancel workflow takes out every linked one; a Ticket left empty is removed, so a feature that held
+  nothing else is kept rather than put away as a Ticket-only one. `merge_board_move` already moves every ticket
   `started.tsv` holds for the feature, so In Review follows when the request opens. Several tickets
   can be linked, one card; each is unlinked on its own (Jira's status stays), the one a feature was
   started from only by Cancel workflow. The feature's page (`linkticket.js`) shows them as chips with

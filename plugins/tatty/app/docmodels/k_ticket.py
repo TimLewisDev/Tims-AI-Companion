@@ -61,8 +61,47 @@ def card(id_, title, body):
 LOCAL = re.compile(r"(?i)\b[A-Z]:[/\\][^\s`)\"'|>,]+")
 
 
+# A ticket or card linked to the feature afterwards (server.py's linked_block): between markers, under a
+# "## Linked Jira ticket KEY" heading, its own headings one level down
+LINKED = re.compile(r"<!-- tatty:linked-(jira|task) (\S+) -->\n(.*?)<!-- /tatty:linked-\1 \2 -->\n?", re.S)
+LINKED_KIND = {"jira": "Jira issue", "task": "Tasks card"}
+
+
+def linked_text(body):
+    """A linked block's text as the ticket it was: its own heading dropped, its headings one level up again."""
+    lines = body.split("\n")
+    first = next((i for i, l in enumerate(lines) if l.strip()), None)
+    if first is not None and re.match(r"^## Linked ", lines[first]):
+        lines = lines[first + 1:]
+    return "\n".join(re.sub(r"^#(#+ )", r"\1", l) for l in lines)
+
+
 def extract(path, feat, kind):
+    """The feature's Ticket: the ticket it was started from, with the tickets linked to it afterwards in `linked`
+    (each a ticket model of its own, with `linkedAs` naming its kind, jira or task). A Ticket holding only
+    linked tickets gives the first as the main one, with noMain."""
     text = LOCAL.sub("<local folder>", mdlib.read(path))
+    linked = []
+    for lk, key, body in LINKED.findall(text):
+        t = one_ticket(linked_text(body))
+        t["key"] = t["key"] or key
+        t["linkedAs"] = lk
+        if t["origin"] == "Ticket":
+            t["origin"] = LINKED_KIND[lk]
+        linked.append(t)
+    main_text = LINKED.sub("", text)
+    if linked and not main_text.strip():
+        m = dict(linked[0], noMain=True)
+        rest = linked[1:]
+    else:
+        m = one_ticket(main_text)
+        rest = linked
+    m["linked"] = rest
+    m.update(mdlib.stats(text))  # the reading time covers every ticket
+    return m
+
+
+def one_ticket(text):
     lines = text.split("\n")
     h1s = [i for i, l in enumerate(lines) if l.startswith("# ")]
     first = lines[h1s[0]][2:].strip() if h1s else ""

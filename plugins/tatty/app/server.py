@@ -10302,19 +10302,59 @@ def jira_start(state, body):
 
 
 LINKED_BEGIN, LINKED_END = "<!-- tatty:linked-jira {key} -->", "<!-- /tatty:linked-jira {key} -->"
+LINKED_TASK_BEGIN, LINKED_TASK_END = "<!-- tatty:linked-task {key} -->", "<!-- /tatty:linked-task {key} -->"
+
+
+def linked_block(md, key, heading, begin, end):
+    """A ticket or card linked afterwards, as a block of the feature's Ticket document: its text (md), its headings
+    one level down under one heading of its own, between markers so Unlink can take it out again (and the Ticket
+    viewer can show it as a ticket of its own)."""
+    body = ["#" + ln if ln.startswith("#") else ln for ln in md.split("\n")]
+    return "\n".join([begin.format(key=key), "", f"## {heading} {key}", ""] + body + ["", end.format(key=key), ""])
 
 
 def linked_ticket_block(issue, detail):
-    """A ticket linked afterwards, as a block of the feature's Ticket document: the ticket as ticket_md writes it,
-    its headings one level down, between markers so Unlink can take it out again."""
-    key = issue["key"]
-    body = ["#" + ln if ln.startswith("#") else ln for ln in ticket_md(issue, detail).split("\n")]
-    return "\n".join([LINKED_BEGIN.format(key=key), "", f"## Linked Jira ticket {key}", ""] + body
-                     + ["", LINKED_END.format(key=key), ""])
+    return linked_block(ticket_md(issue, detail), issue["key"], "Linked Jira ticket", LINKED_BEGIN, LINKED_END)
 
 
 def feature_ticket_doc(folder):
     return lp(folder / f"{folder.name} - Ticket.md")
+
+
+def add_linked_block(doc, key, begin, block):
+    """Add a linked block to the end of a feature's Ticket document, once; a feature with no Ticket yet (one made
+    from nothing) gets one holding just the block. Raises OSError."""
+    text = doc.read_text(encoding="utf-8") if doc.exists() else ""
+    if begin.format(key=key) in text:
+        return
+    doc.write_text((text.rstrip("\n") + "\n\n" if text.strip() else "") + block, encoding="utf-8")
+
+
+# every linked block, of either kind (begin and end are patterns here, the key a pattern too)
+LINKED_ANY_BEGIN, LINKED_ANY_END = r"<!-- tatty:linked-(jira|task) ({key}) -->", r"<!-- /tatty:linked-\1 \2 -->"
+
+
+def cut_linked_block(doc, key, begin, end):
+    """Take a linked block out of a feature's Ticket document again (begin and end as linked_block has them, or
+    LINKED_ANY_BEGIN/END with key a pattern, for every block). A Ticket left with nothing in it (it held only linked
+    blocks) is removed. Quiet when the file can't be written: the link is gone either way."""
+    if begin == LINKED_ANY_BEGIN:
+        rx = begin.format(key=key) + r".*?" + end + r"\n?"
+    else:
+        rx = re.escape(begin.format(key=key)) + r".*?" + re.escape(end.format(key=key)) + r"\n?"
+    try:
+        if not doc.exists():
+            return
+        text = doc.read_text(encoding="utf-8")
+        cut = re.sub(rx, "", text, flags=re.S)
+        if cut == text:
+            return
+        if cut.strip():
+            doc.write_text(cut.rstrip("\n") + "\n", encoding="utf-8")
+        else:
+            doc.unlink()
+    except OSError:
+        pass
 
 
 def jira_link(state, body):
@@ -10348,11 +10388,8 @@ def jira_link(state, body):
     if not issue:
         issue = {"key": key, "summary": detail.get("summary", ""), "status": detail.get("status", ""), "type": detail.get("type", ""),
                  "url": f"https://{creds.site}/browse/{key}"}
-    doc = feature_ticket_doc(folder)
     try:
-        text = doc.read_text(encoding="utf-8") if doc.exists() else ""
-        if text and LINKED_BEGIN.format(key=key) not in text:
-            doc.write_text(text.rstrip("\n") + "\n\n" + linked_ticket_block(issue, detail), encoding="utf-8")
+        add_linked_block(feature_ticket_doc(folder), key, LINKED_BEGIN, linked_ticket_block(issue, detail))
     except OSError as e:
         return 500, {"error": f"couldn't write the feature's Ticket: {e}"}
     jira_mark_started(key, folder.name, issue.get("status", ""), late=True)
@@ -10379,16 +10416,7 @@ def jira_unlink(state, body):
         jira_write_started(rows)
         begun.pop(key, None)
         write_json(jira_dir() / "begun.json", begun)
-    doc = feature_ticket_doc(folder)
-    try:
-        if doc.exists():
-            text = doc.read_text(encoding="utf-8")
-            cut = re.sub(re.escape(LINKED_BEGIN.format(key=key)) + r".*?" + re.escape(LINKED_END.format(key=key)) + r"\n?",
-                         "", text, flags=re.S)
-            if cut != text:
-                doc.write_text(cut.rstrip("\n") + "\n", encoding="utf-8")
-    except OSError:
-        pass  # the link is gone either way
+    cut_linked_block(feature_ticket_doc(folder), key, LINKED_BEGIN, LINKED_END)
     state.emit("jira", job=f"link:{key}", busy=False, ok=True, key=key, feature=folder.name)
     return 200, {"ok": True, "feature": folder.name, "key": key}
 
@@ -14388,6 +14416,11 @@ def task_link(state, folder, body, client):
             return 400, {"error": f"{tid} is a stack: start it from its board, or link one of its cards."}
         if task_groups(b, by)[1].get(tid):
             return 409, {"error": f"{tid} is in a stack: start the stack, or take {tid} out of it first."}
+        try:
+            add_linked_block(feature_ticket_doc(feature), tid, LINKED_TASK_BEGIN, linked_block(
+                task_ticket_md(folder.name, task_detail(folder, t)), tid, "Linked Tasks card", LINKED_TASK_BEGIN, LINKED_TASK_END))
+        except OSError as e:
+            return 500, {"error": f"couldn't write the feature's Ticket: {e}"}
         b["started"][tid] = feature.name
         b["begun"][tid] = {"from": task_place(b, t["status"]), "late": "1"}
         task_rewrite(folder, t, {"Feature": feature.name})
@@ -14410,7 +14443,11 @@ def task_unlink(state, folder, body, client):
         return 404, {"error": f"{tid} isn't linked to that feature."}
     if not task_board(folder)["begun"].get(tid, {}).get("late"):
         return 409, {"error": f"{tid} is what this feature was started from: use Cancel workflow to undo that."}
-    return 200, {"ok": True, "feature": name, "id": tid, "movedTo": task_unstart(state, folder, tid, client)}
+    moved = task_unstart(state, folder, tid, client)
+    feature = feature_dir(name)
+    if feature:
+        cut_linked_block(feature_ticket_doc(feature), tid, LINKED_TASK_BEGIN, LINKED_TASK_END)
+    return 200, {"ok": True, "feature": name, "id": tid, "movedTo": moved}
 
 
 def task_for_feature(name):
@@ -14758,6 +14795,8 @@ def workflow_cancel(state, name, client=""):
         answer["movedTo"] = task_unstart(state, tfolder, tid, client)
     if tickets:
         answer["ticket"] = tickets[0]
+    # every link is undone, so what was linked afterwards leaves the Ticket too (a Ticket that held only that goes)
+    cut_linked_block(feature_ticket_doc(folder), r"\S+", LINKED_ANY_BEGIN, LINKED_ANY_END)
     left = [p.name for p in folder.iterdir()]
     if iteration_of(folder) is not None:  # an iteration stays one (only its card's start is undone): Remove takes it back
         answer["kept"] = len(left)

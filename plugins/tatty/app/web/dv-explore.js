@@ -34,7 +34,31 @@
   // ================================================================ Ticket
   const ORIGIN_CLASS = { "Design document": "now", "Tasks card": "todo", "Stack of cards": "warn", "Bug stack": "bad", "Jira issue": "now", "Typed into Tatty": "todo" };
 
+  // The feature's tickets: the one it was started from, then each linked to it afterwards (Link ticket…), a tab
+  // each. Landing on a ticket's key ("ABC-7" or "#ABC-7") opens its tab.
+  const ticketTab = (t, i) => t.key || (i ? "linked-" + i : "main");
+  const acceptanceOf = t => t.cards && t.cards.length ? t.cards.reduce((n, c) => n + c.acceptance.length, 0) : t.acceptance.length;
+
   function ticket(m, ctx) {
+    const all = [m, ...(m.linked || [])];
+    if (all.length === 1) return ticketBody(m, ctx, null);
+    const ids = all.map(ticketTab);
+    const land = (ctx.at || "").replace(/^#/, "").toUpperCase();
+    if (land && ids.includes(land)) ctx.ui.tab = land;
+    const cur = ids.includes(ctx.ui.tab) ? ctx.ui.tab : ids[0];
+    const pick = id => { ctx.ui.tab = id; ctx.redraw(); };
+    const root = el("div", { class: "dv fxv fx-tickets" });
+    root.append(K.tabs(all.map((t, i) => [ids[i], i === 0 && !m.noMain ? `${t.key || "The ticket"} · started from` : t.key || `Linked ${i}`, acceptanceOf(t)]), cur, pick));
+    const i = ids.indexOf(cur);
+    const body = ticketBody(all[i], ctx, { main: i === 0 && !m.noMain, others: all.length - 1, next: () => pick(ids[1]) });
+    body.dataset.id = cur; // what landing on the ticket's key finds
+    root.append(body);
+    return root;
+  }
+
+  // One ticket. many: null when the feature has only the one, else { main (this is the one it was started from),
+  // others (how many more), next() (opens the first linked one) }.
+  function ticketBody(m, ctx, many) {
     const stack = m.cards && m.cards.length > 0;
     const acc = stack ? m.cards.reduce((n, c) => n + c.acceptance.length, 0) : m.acceptance.length;
     const meta = Object.fromEntries(m.meta);
@@ -42,13 +66,15 @@
       : at(ctx, "read") ? m.ask : sentences(m.ask, 2);
     const where = [m.provenance, meta.task ? `${meta.task}.` : "", meta.stack ? `${meta.stack}.` : "", meta["typed in"] ? `Typed into the box on Tatty's ${meta["typed in"]}.` : "",
       [meta.status && `Status when copied: ${meta.status}`, meta.priority && `priority ${meta.priority}`, meta.labels && `labels ${meta.labels}`].filter(Boolean).join(" · ")].filter(Boolean);
+    const linked = many && !many.main;
     const root = el("div", { class: "dv fxv" });
     root.append(K.gist({
-      kicker: `Ticket · ${m.origin}${m.copied ? " · copied " + m.copied : ""}`,
+      kicker: `Ticket · ${linked ? "linked " + m.origin : m.origin}${m.copied ? " · copied " + m.copied : ""}`,
       title: m.title, lead,
-      state: [m.origin, ORIGIN_CLASS[m.origin] || "todo", "a frozen copy of where the feature came from"],
+      state: [m.origin, ORIGIN_CLASS[m.origin] || "todo", linked ? "linked to the feature afterwards, a frozen copy" : "a frozen copy of where the feature came from"],
       facts: [stack ? [m.cards.length, "cards in the stack", "warn"] : null, [acc, stack ? "acceptance criteria across the cards" : "acceptance criteria", acc ? "" : "warn"],
-        !stack && m.parts.length ? [m.parts.length, "parts to its description"] : null],
+        !stack && m.parts.length ? [m.parts.length, "parts to its description"] : null,
+        many && many.main ? [many.others, many.others === 1 ? "ticket linked afterwards" : "tickets linked afterwards", "now", many.next] : null],
       know: { title: "Where it came from", items: where },
       warn: !stack && !acc ? ["It names no acceptance criteria: the planning will have to propose them."] : [],
     }, ctx));

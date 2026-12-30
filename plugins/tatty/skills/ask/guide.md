@@ -146,7 +146,8 @@ A feature is named by an ID; its title is a subheading. It is made by **New
 feature…**, by **Start workflow** on a Tasks card or a Jira ticket, by **Create
 and open** in the Engineering home's task box, or by **Take to a feature** in
 Documents. Making it starts no session. A Jira ticket or Tasks card can also be
-joined to a feature that exists with **Link ticket…** on its page.
+joined to a feature that exists with **Link ticket…** on its page: its text goes
+into the feature's Ticket, which then shows a tab for each ticket.
 
 ### Its page
 - A **rail** on the left: **Overview**, **Documents**, **Whiteboard**, **Notepad**,

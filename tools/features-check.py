@@ -394,7 +394,7 @@ def check_viewers(p):
     landed = {}
     cases = (("Demo", "Demo - Task Breakdown.md", "T02"), ("Demo", "Demo - Tech Plan.md", "R2"), ("Draft", "Draft - Tech Plan.md", "R1"),
              ("Draft", "Draft - Challenges.md", "CH1"), ("Views", "Views - Future Iterations.md", "FI2"), ("Lite", "Lite - Lite Brief.md", "acceptance"),
-             ("Demo", "Demo - Tech Plan.md", "Z9"))
+             ("Views", "Views - Ticket.md", "ABC-7"), ("Demo", "Demo - Tech Plan.md", "Z9"))
     where = """({ flashed: window.__flashes.slice(), missing: (document.querySelector('%(F)s .doc-head .at-missing') || {}).textContent || '',
                   tab: ((document.querySelector('%(F)s .dv-tabs .on') || {}).textContent || '').replace(/\\d+$/, ''),
                   clear: (() => { const n = document.querySelector('%(F)s .target-flash'), h = document.querySelector('%(F)s .doc-head');
@@ -408,6 +408,10 @@ def check_viewers(p):
                 problems.append(f"an unknown name: {got}")
         elif at not in got["flashed"] or got["missing"] or got["clear"] is False:
             problems.append(f"{feature} · {file} at {at}: {got}")
+        elif file.endswith(" - Ticket.md"):  # a linked ticket's key opens its tab (its label, without the count)
+            tab = got["onTab"] = p.js("(b => b ? b.firstChild.textContent : '')(document.querySelector('%s .dv-tabs .on'))" % F)
+            if tab != at:
+                problems.append(f"{feature} · {file} at {at}: on the tab {tab!r}")
     # the same page, another item: no redraw, just the landing
     show("Demo", "Demo - Task Breakdown.md", "T02")
     wait(p, "window.__flashes.length > 0")

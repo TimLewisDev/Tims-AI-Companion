@@ -1,5 +1,16 @@
 [
 {
+  "version": "0.118.0",
+  "date": "2026-12-30",
+  "commit": "a1eb71e",
+  "summary": "a feature's Ticket shows a tab for each ticket linked to it, and a linked Tasks card's text goes into the Ticket too",
+  "notes": [
+   "A feature with tickets linked to it (Link ticket…) shows them as tabs on its Ticket: the one the feature was started from first, then each linked one, each with its own ask and acceptance criteria. A link to a ticket's key opens its tab.",
+   "Linking a Tasks card now copies its text into the feature's Ticket, as a Jira ticket's is, so the workflow reads it too. A feature with no Ticket yet gets one.",
+   "Unlink and Cancel workflow take a linked ticket's text out of the Ticket again, and Cancel keeps a feature that held nothing but linked tickets."
+  ]
+ },
+{
   "version": "0.117.0",
   "date": "2026-12-30",
   "commit": "4a1c39f",
