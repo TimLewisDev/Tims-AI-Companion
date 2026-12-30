@@ -357,6 +357,12 @@ def shared():
     check("a size that isn't a number changes nothing", S._save_settings({"perchScale": "big"})["perchScale"] == 75)
     check("nor does true", S._save_settings({"perchScale": True})["perchScale"] == 75)
     S._save_settings({"perchScale": 100})
+    check("the labels' size starts at 100%", S.load_settings()["perchLabelScale"] == 100)
+    check("it is saved", S._save_settings({"perchLabelScale": 150})["perchLabelScale"] == 150)
+    check("kept to 250% at most", S._save_settings({"perchLabelScale": 900})["perchLabelScale"] == 250)
+    check("and 50% at least", S._save_settings({"perchLabelScale": 10})["perchLabelScale"] == 50)
+    check("true changes nothing", S._save_settings({"perchLabelScale": True})["perchLabelScale"] == 50)
+    S._save_settings({"perchLabelScale": 100})
     behind = S.companion_behind
     check("a tray app of this version isn't behind", not behind("", "0.99.0", "0.99.0"))
     check("an older one is", behind("", "0.98.0", "0.99.0") and behind("", "0.9.0", "0.10.0"))

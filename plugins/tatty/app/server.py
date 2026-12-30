@@ -466,10 +466,13 @@ SETTINGS_DEFAULTS = {"autoUpdate": True,
                      "themeBase": "none",
                      # how big the taskbar perch's Tattys are, in percent of their own size: every project's tray app reads
                      # it from this file (PerchWindow's zoom), so it is the same on every perch
-                     "perchScale": 100}
+                     "perchScale": 100,
+                     # how big the labels beside those Tattys are (the feature's ID), in percent, likewise
+                     "perchLabelScale": 100}
 
 
 PERCH_SCALE = (75, 250)  # the Settings page's slider for perchScale, in percent
+PERCH_LABEL_SCALE = (50, 250)  # and for perchLabelScale
 
 
 def load_settings():
@@ -555,8 +558,9 @@ def _save_settings(changes, internal=False):
     changes = dict(changes)
     if not internal:
         changes.pop("modelsMigrated", None)
-    if isinstance(changes.get("perchScale"), bool):  # (true is an int to Python, not a size)
-        changes.pop("perchScale")
+    for key in ("perchScale", "perchLabelScale"):
+        if isinstance(changes.get(key), bool):  # (true is an int to Python, not a size)
+            changes.pop(key)
     enabled = changes.pop("providerEnabled", None)
     if enabled is not None:
         if (not isinstance(enabled, dict) or len(enabled) != 1 or next(iter(enabled)) not in PROVIDERS
@@ -574,6 +578,7 @@ def _save_settings(changes, internal=False):
         now["chatSummary"] = "tatty"
     now["mrsPoll"] = max(0, min(1440, now["mrsPoll"])) if not isinstance(now["mrsPoll"], bool) else 5
     now["perchScale"] = max(PERCH_SCALE[0], min(PERCH_SCALE[1], now["perchScale"]))
+    now["perchLabelScale"] = max(PERCH_LABEL_SCALE[0], min(PERCH_LABEL_SCALE[1], now["perchLabelScale"]))
     if now["theme"] not in ("", "light", "dark"):
         now["theme"] = ""
     if now["themeBase"] not in ("none", "", "light", "dark"):

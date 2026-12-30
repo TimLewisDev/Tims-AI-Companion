@@ -63,7 +63,7 @@ namespace TtCompanion
     // Tattys is the desktop's as before.
     internal sealed class PerchWindow : Window
     {
-        private const double LedgeH = 4, ChipH = 15, Gap = 3, Pill = 18, Pad = 3;
+        private const double LedgeH = 4, Gap = 3, Pill = 18, Pad = 3;
         private const double FullScale = 0.42, SmallScale = 0.27;
 
         public event Action<string>? Clicked;
@@ -378,13 +378,37 @@ namespace TtCompanion
         private double Scale => size == PerchSize.Small ? SmallScale : FullScale;
         // Full size: wide enough for the widest chip (up to MaxSlot; a longer one ends in "…"), so chips never overlap.
         private const double MaxSlot = 84;
-        private double chipRoom;
-        private double SlotWidth => size == PerchSize.Full ? Math.Clamp(chipRoom, Math.Max(104 * Scale, 52), MaxSlot) : 104 * Scale + 2;
-        private double FigTop => size == PerchSize.Full ? ChipH : 0;
+        private double chipRoom, chipH = 15;
+
+        // The labels' size, from the Settings page's slider (perchLabelScale): 1 is their own size. Where they go
+        // follows the edge: above each Tatty on the bottom, below on the top, and on a side beside him, on the room side.
+        public double LabelZoom
+        {
+            get => labelZoom;
+            set
+            {
+                value = Math.Clamp(value, 0.5, 3);
+                if (Math.Abs(labelZoom - value) < 0.001) return;
+                labelZoom = value;
+                Layout();
+            }
+        }
+
+        private double labelZoom = 1;
+        private double MaxLabel => MaxSlot * labelZoom;
+        private double FigW => 104 * Scale + 2;
+        private bool Beside => Vertical && size == PerchSize.Full;
+        private double ChipW => Math.Clamp(chipRoom, 20, MaxLabel);
+        private double SlotWidth => Beside ? FigW + 3 + ChipW
+            : size == PerchSize.Full ? Math.Clamp(chipRoom, Math.Max(104 * Scale, 52), MaxLabel) : FigW;
+        // the label's height when it sits above or below him (it shares his row on a side)
+        private double LabelRow => size == PerchSize.Full && !Vertical ? chipH : 0;
+        private double FigTop => edge == PerchEdge.Bottom ? LabelRow : 0;
+        private double SlotH => LabelRow + Feet * Scale;
         // His feet: the ground between them is 100 down his drawing (TattyFigure.xaml's Robot), and they
         // stand on the ledge; what is below them (room to sit into) goes behind the taskbar.
         private const double Feet = TattyFigure.TopInset + 100;
-        private double StageHeight => FigTop + Feet * Scale + LedgeH;
+        private double StageHeight => SlotH + LedgeH;
         // Hidden: ducked so that only his antenna (or hat) and the top of his head show over the taskbar's edge
         // (on a side, he slides in behind the ledge instead, and only part of him shows).
         private double DuckBy => size == PerchSize.Hidden ? (Vertical ? 104 * Scale * 0.6 : (Feet - (TattyFigure.TopInset + 42)) * Scale) : 0;
@@ -399,11 +423,15 @@ namespace TtCompanion
         private void Layout()
         {
             chipRoom = 0;
+            chipH = 15 * labelZoom;
             foreach (var s in slots)
             {
+                s.ChipText.FontSize = 9 * labelZoom;
+                s.Chip.Padding = new Thickness(3 * labelZoom, 0, 3 * labelZoom, 0);
                 s.ChipText.MaxWidth = double.PositiveInfinity;
                 s.Chip.Measure(new Size(double.PositiveInfinity, double.PositiveInfinity));
                 chipRoom = Math.Max(chipRoom, s.Chip.DesiredSize.Width + 2);
+                chipH = Math.Max(chipH, s.Chip.DesiredSize.Height);
             }
             double sc = Scale, slotH = StageHeight - LedgeH, n = slots.Count;
             double w, h, ox, x0, y0, stepX, stepY;
@@ -456,15 +484,19 @@ namespace TtCompanion
                 s.Wrap.Height = Vertical || edge == PerchEdge.Top ? slotH : h;
                 Canvas.SetLeft(s.Wrap, x);
                 Canvas.SetTop(s.Wrap, y);
-                Canvas.SetLeft(s.Mover, (SlotWidth - 104 * sc) / 2);
+                // (beside him on a side: the label on the room side, him against the wall)
+                Canvas.SetLeft(s.Mover, Beside ? (edge == PerchEdge.Left ? 0 : SlotWidth - FigW) + (FigW - 104 * sc) / 2 : (SlotWidth - 104 * sc) / 2);
                 Canvas.SetTop(s.Mover, FigTop);
                 Canvas.SetLeft(s.Badge, 82 * sc - 7);
                 Canvas.SetTop(s.Badge, (TattyFigure.TopInset + 22) * sc - 7);
                 s.Chip.Visibility = size == PerchSize.Full ? Visibility.Visible : Visibility.Collapsed;
-                s.ChipText.MaxWidth = SlotWidth - 6; // (its padding)
+                double room = Beside ? ChipW : SlotWidth;
+                s.ChipText.MaxWidth = Math.Max(4, room - 6 * labelZoom); // (its padding)
                 s.Chip.Measure(new Size(double.PositiveInfinity, double.PositiveInfinity));
-                Canvas.SetLeft(s.Chip, Math.Max(0, (SlotWidth - s.Chip.DesiredSize.Width) / 2));
-                Canvas.SetTop(s.Chip, 0);
+                double cw = s.Chip.DesiredSize.Width;
+                Canvas.SetLeft(s.Chip, Beside ? (edge == PerchEdge.Left ? FigW + 3 : ChipW - cw) : Math.Max(0, (SlotWidth - cw) / 2));
+                Canvas.SetTop(s.Chip, Beside ? Math.Max(0, (TattyFigure.TopInset + 45) * sc - s.Chip.DesiredSize.Height / 2)
+                    : edge == PerchEdge.Top ? Feet * sc : 0);
                 s.Duck.BeginAnimation(TranslateTransform.XProperty, null);
                 s.Duck.BeginAnimation(TranslateTransform.YProperty, null);
                 s.Duck.X = risen ? 0 : duckTo.X;

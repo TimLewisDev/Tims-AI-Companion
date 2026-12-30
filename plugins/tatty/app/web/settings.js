@@ -376,23 +376,27 @@ function themeSettings(s) {
 // perch: each tray app reads perchScale from Tatty's settings.json and follows it within a couple of seconds, so it is
 // saved while the slider moves (a moment after it stops), not only when it is let go.
 function perchSettings(s) {
-  const value = el("output", { id: "set-perchScale-value", for: "set-perchScale" }, s.perchScale + "%");
-  const slider = el("input", { id: "set-perchScale", type: "range", min: "75", max: "250", step: "5", value: String(s.perchScale),
-    "aria-label": "Size of the taskbar perch, in percent" });
-  let soon = null, sent = s.perchScale;
-  const save = async () => {
-    const want = Math.max(75, Math.min(250, Math.round(Number(slider.value) || 100)));
-    if (want === sent) return;
-    sent = want;
-    try { settingsNow = await api("/api/settings", { perchScale: want }); } catch (e) { alert(String(e)); }
+  // one slider: its setting, its range, saved while it moves (a moment after it stops)
+  const scale = (key, label, aria, min, max, resetLabel) => {
+    const value = el("output", { id: `set-${key}-value`, for: `set-${key}` }, s[key] + "%");
+    const slider = el("input", { id: `set-${key}`, type: "range", min: String(min), max: String(max), step: "5", value: String(s[key]), "aria-label": aria });
+    let soon = null, sent = s[key];
+    const save = async () => {
+      const want = Math.max(min, Math.min(max, Math.round(Number(slider.value) || 100)));
+      if (want === sent) return;
+      sent = want;
+      try { settingsNow = await api("/api/settings", { [key]: want }); } catch (e) { alert(String(e)); }
+    };
+    slider.addEventListener("input", () => { value.textContent = slider.value + "%"; clearTimeout(soon); soon = setTimeout(save, 250); });
+    slider.addEventListener("change", () => { clearTimeout(soon); save(); });
+    const reset = el("button", { type: "button", id: `set-${key}-reset`, onclick: () => { slider.value = "100"; value.textContent = "100%"; save(); } }, resetLabel);
+    return el("div", { class: "field-row" }, el("strong", {}, label), el("span", { class: "perch-scale" }, slider, value, reset));
   };
-  slider.addEventListener("input", () => { value.textContent = slider.value + "%"; clearTimeout(soon); soon = setTimeout(save, 250); });
-  slider.addEventListener("change", () => { clearTimeout(soon); save(); });
-  const reset = el("button", { type: "button", id: "set-perchScale-reset", onclick: () => { slider.value = "100"; value.textContent = "100%"; save(); } }, "Normal size");
   return el("section", { id: "perch-settings" },
     el("h3", {}, "Taskbar perch"),
-    el("p", { class: "dim small" }, "The little Tattys standing on the taskbar, one for each feature running. This size is for every project's perch. Whether they are Full, Small or Hidden is in Tatty's own menu (right-click him or the tray icon: Taskbar perch)."),
-    el("div", { class: "field-row" }, el("strong", {}, "Size"), el("span", { class: "perch-scale" }, slider, value, reset)));
+    el("p", { class: "dim small" }, "The little Tattys standing on the taskbar, one for each feature running. These sizes are for every project's perch. Whether they are Full, Small or Hidden, and which edge of the screen it stands on, is in Tatty's own menu (right-click him or the tray icon: Taskbar perch) or by dragging the perch; the labels follow it: above the Tattys on the bottom, below on the top, beside them on a side."),
+    scale("perchScale", "Size", "Size of the taskbar perch, in percent", 75, 250, "Normal size"),
+    scale("perchLabelScale", "Labels", "Size of the labels beside the Tattys on the perch, in percent", 50, 250, "Normal size"));
 }
 
 // Chats (chat.js): who writes the summary of what a side chat is about, and the

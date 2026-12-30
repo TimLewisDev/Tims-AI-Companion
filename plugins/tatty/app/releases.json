@@ -1,5 +1,15 @@
 [
 {
+  "version": "0.116.0",
+  "date": "2026-12-30",
+  "commit": "005b6cb",
+  "summary": "the labels beside the perch's Tattys can be scaled in Settings, and they move with the edge the perch is on",
+  "notes": [
+   "Settings ▸ Taskbar perch has a Labels slider (50 to 250%) for the feature IDs beside each Tatty, the same on every project's perch.",
+   "The label follows the edge: above each Tatty on the bottom, below on the top, and beside him on a side, on the side facing the room."
+  ]
+ },
+{
   "version": "0.115.0",
   "date": "2026-12-30",
   "commit": "e4ce22b",

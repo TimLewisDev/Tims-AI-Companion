@@ -958,13 +958,14 @@ namespace TtCompanion
                 if (at != settingsAt)
                 {
                     settingsAt = at;
-                    int pct = 100;
+                    int pct = 100, labels = 100;
                     if (at != DateTime.MinValue)
                     {
                         using var doc = JsonDocument.Parse(File.ReadAllText(shared));
                         if (doc.RootElement.TryGetProperty("perchScale", out var v) && v.ValueKind == JsonValueKind.Number) pct = v.GetInt32();
+                        if (doc.RootElement.TryGetProperty("perchLabelScale", out var lv) && lv.ValueKind == JsonValueKind.Number) labels = lv.GetInt32();
                     }
-                    if (perch != null) perch.Zoom = Math.Clamp(pct, 75, 250) / 100.0;
+                    if (perch != null) { perch.Zoom = Math.Clamp(pct, 75, 250) / 100.0; perch.LabelZoom = Math.Clamp(labels, 50, 250) / 100.0; }
                 }
             }
             catch (Exception) { } // half-written, or being written: the next look gets it
