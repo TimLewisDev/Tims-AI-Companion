@@ -1,5 +1,14 @@
 [
 {
+  "version": "0.120.0",
+  "date": "2026-12-30",
+  "commit": "519e44e",
+  "summary": "Tatty opens as the full panel, maximised, when the app starts",
+  "notes": [
+   "A fresh start of the app now opens the full panel maximised instead of the compact bubble. Collapsing it still works, and a page reload does not put it back."
+  ]
+ },
+{
   "version": "0.119.0",
   "date": "2026-12-30",
   "commit": "3c6c4a9",

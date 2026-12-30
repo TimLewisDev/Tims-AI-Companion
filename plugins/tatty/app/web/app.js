@@ -1010,6 +1010,14 @@ if (companion) {
     // a Tatty on the taskbar perch was clicked: the host has made the window big; go to his feature
     else if (typeof m.data === "string" && m.data.startsWith("go:#")) { location.hash = m.data.slice(3); expand(true); }
   });
+  // A fresh start of the app opens the full panel, maximised, not the compact bubble.
+  // Once per app run (session storage outlives a page reload but not the window), so a
+  // person who collapses it is not put back by a reload.
+  if (host) {
+    let booted = false;
+    try { booted = sessionStorage.getItem("tt-booted") === "1"; sessionStorage.setItem("tt-booted", "1"); } catch { /* treated as a fresh start */ }
+    if (!booted && !document.body.classList.contains("expanded")) { expand(true); tell("expand"); tell("maximise"); }
+  }
 }
 
 // ------------------------------------------------------------- start
