@@ -28,9 +28,10 @@ namespace TtCompanion
         public bool Live, Pinned;
     }
 
-    // The taskbar perch: a little Tatty for each of the project's running (or pinned) features,
-    // standing along the top edge of the taskbar beside the tray, on a ledge in the project's colour
-    // with its number at the end. Each wears his feature's look and does what his feature's sessions
+    // The taskbar perch: the project's own Tatty (the slot named "", under the project's name) and a
+    // little Tatty for each of the project's running (or pinned) features beside him, standing along
+    // the top edge of the taskbar beside the tray, on a ledge in the project's colour with its number
+    // at the end. So a project has its perch whether or not any feature is on it. Each wears his feature's look and does what his feature's sessions
     // are doing (App.xaml.cs). A click opens the feature, a right-click has his menu (Pop out, Pin,
     // New look); one with a question pops out full size above the perch (App.xaml.cs), and his
     // place on the perch shows faintly until he is back.
@@ -57,7 +58,7 @@ namespace TtCompanion
             public readonly TranslateTransform Duck = new TranslateTransform();
             public readonly TattyFigure Fig = new TattyFigure();
             public readonly Border Chip = new Border { CornerRadius = new CornerRadius(4), Padding = new Thickness(3, 0, 3, 0) };
-            public readonly TextBlock ChipText = new TextBlock { FontFamily = new FontFamily("Segoe UI"), FontSize = 9, FontWeight = FontWeights.Bold, Foreground = Brushes.White };
+            public readonly TextBlock ChipText = new TextBlock { FontFamily = new FontFamily("Segoe UI"), FontSize = 9, FontWeight = FontWeights.Bold, Foreground = Brushes.White, TextTrimming = TextTrimming.CharacterEllipsis };
             public readonly Border Badge = new Border { Width = 14, Height = 14, CornerRadius = new CornerRadius(7), Background = new SolidColorBrush(Color.FromRgb(0xC6, 0x28, 0x28)), BorderBrush = Brushes.White, BorderThickness = new Thickness(1.5), Visibility = Visibility.Collapsed };
             public readonly TextBlock BadgeText = new TextBlock { FontFamily = new FontFamily("Segoe UI"), FontSize = 9, FontWeight = FontWeights.Bold, Foreground = Brushes.White, HorizontalAlignment = HorizontalAlignment.Center, VerticalAlignment = VerticalAlignment.Center };
             public string Art = "";
@@ -96,7 +97,7 @@ namespace TtCompanion
             ledge.SetResourceReference(Shape.FillProperty, "TtAccent");
             pill.SetResourceReference(Border.BackgroundProperty, "TtAccent");
             pill.Child = pillText;
-            pill.ToolTip = "This project's Tattys: one for each feature running or pinned";
+            pill.ToolTip = "This project's Tatty, and one for each feature running or pinned";
             stage.Children.Add(ledge);
             stage.Children.Add(pill);
             SourceInitialized += (_, _) => Native.MakeToolWindow(this, noActivate: true);
@@ -227,11 +228,18 @@ namespace TtCompanion
 
         private void Tell(Slot s)
         {
-            s.ChipText.Text = s.Name;
+            s.ChipText.Text = s.Name.Length > 0 ? ChipOf(s.Name) : s.F.Title; // (the project's own Tatty: the project's name)
             s.Badge.Visibility = s.Asks > 0 ? Visibility.Visible : Visibility.Collapsed;
             s.BadgeText.Text = s.Asks > 1 ? (s.Asks > 9 ? "9+" : s.Asks.ToString()) : "!";
-            s.Wrap.Opacity = s.Out ? 0.3 : s.F.Live || s.Asks > 0 ? 1 : 0.8;
+            s.Wrap.Opacity = s.Out ? 0.3 : s.Name.Length == 0 || s.F.Live || s.Asks > 0 ? 1 : 0.8;
             s.Wrap.ToolTip = Words(s);
+        }
+
+        // A feature's ID for its chip: a folder named "<ID> - <title>" shows the ID (the title is in the tooltip).
+        private static string ChipOf(string name)
+        {
+            int cut = name.IndexOf(" - ", StringComparison.Ordinal);
+            return cut > 0 ? name.Substring(0, cut) : name;
         }
 
         private static readonly Dictionary<string, string> Doings = new()
@@ -244,6 +252,14 @@ namespace TtCompanion
         private static string Words(Slot s)
         {
             var f = s.F;
+            if (s.Name.Length == 0) // the project's own Tatty
+            {
+                var own = new List<string> { $"{f.Title}: this project's Tatty" };
+                own.Add(Doings.TryGetValue(s.Doing, out var o) ? o : "Features join him here while they run, or when pinned");
+                if (s.Asks > 0) own.Add(s.Asks == 1 ? "A question waits for you" : $"{s.Asks} questions wait for you");
+                own.Add("Click to open Tatty · right-click for his menu");
+                return string.Join("\n", own);
+            }
             string doing = Doings.TryGetValue(s.Doing, out var d) ? d : f.Live ? "Between turns" : f.Pinned ? "Pinned: no session running" : "Resting: no session running";
             var lines = new List<string> { f.Title.Length > 0 ? $"{f.Name} · {f.Title}" : f.Name };
             lines.Add(f.Stage.Length > 0 ? $"{f.Stage} · {doing}" : doing);
@@ -256,7 +272,10 @@ namespace TtCompanion
         // ------------------------------------------------------------ layout
 
         private double Scale => size == PerchSize.Small ? SmallScale : FullScale;
-        private double SlotWidth => size == PerchSize.Full ? Math.Max(104 * Scale, 52) : 104 * Scale + 2;
+        // Full size: wide enough for the widest chip (up to MaxSlot; a longer one ends in "…"), so chips never overlap.
+        private const double MaxSlot = 84;
+        private double chipRoom;
+        private double SlotWidth => size == PerchSize.Full ? Math.Clamp(chipRoom, Math.Max(104 * Scale, 52), MaxSlot) : 104 * Scale + 2;
         private double FigTop => size == PerchSize.Full ? ChipH : 0;
         // His feet: the ground between them is 100 down his drawing (TattyFigure.xaml's Robot), and they
         // stand on the ledge; what is below them (room to sit into) goes behind the taskbar.
@@ -267,6 +286,13 @@ namespace TtCompanion
 
         private void Layout()
         {
+            chipRoom = 0;
+            foreach (var s in slots)
+            {
+                s.ChipText.MaxWidth = double.PositiveInfinity;
+                s.Chip.Measure(new Size(double.PositiveInfinity, double.PositiveInfinity));
+                chipRoom = Math.Max(chipRoom, s.Chip.DesiredSize.Width + 2);
+            }
             double sc = Scale, w = Pad + Pill + Gap + slots.Count * (SlotWidth + Gap) + Pad, h = StageHeight;
             Width = w * zoom;
             Height = h * zoom;
@@ -284,7 +310,9 @@ namespace TtCompanion
             double x = Pad + Pill + Gap;
             foreach (var s in slots)
             {
-                s.Fig.LayoutTransform = new ScaleTransform(sc, sc);
+                // scaled as he is drawn, from his top left: as a LayoutTransform inside a Canvas, a figure added
+                // once the perch was up kept his full-size layout box and was drawn centred in it, below the ledge
+                s.Fig.RenderTransform = new ScaleTransform(sc, sc);
                 s.Wrap.Width = SlotWidth;
                 s.Wrap.Height = h;
                 Canvas.SetLeft(s.Wrap, x);
@@ -294,6 +322,7 @@ namespace TtCompanion
                 Canvas.SetLeft(s.Badge, 82 * sc - 7);
                 Canvas.SetTop(s.Badge, (TattyFigure.TopInset + 22) * sc - 7);
                 s.Chip.Visibility = size == PerchSize.Full ? Visibility.Visible : Visibility.Collapsed;
+                s.ChipText.MaxWidth = SlotWidth - 6; // (its padding)
                 s.Chip.Measure(new Size(double.PositiveInfinity, double.PositiveInfinity));
                 Canvas.SetLeft(s.Chip, Math.Max(0, (SlotWidth - s.Chip.DesiredSize.Width) / 2));
                 Canvas.SetTop(s.Chip, 0);

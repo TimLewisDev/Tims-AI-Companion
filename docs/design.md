@@ -340,8 +340,9 @@ the noise.
 
 A project runs several features at once, so one Tatty for the whole project can't say which one is busy,
 stuck or asking. The **perch** gives each feature with work going on a little Tatty of its own, standing
-along the top edge of the taskbar beside the tray, and it takes the place of the project's own Tatty while
-anyone is on it. The mock-ups it was chosen from are in `docs/avatar-dock/` (P1, "Taskbar perch").
+along the top edge of the taskbar beside the tray, beside the project's own Tatty, who stands first on it
+under the project's name. The perch takes the place of the full-size desktop Tatty whenever it is on, so a
+project has its perch whether or not a feature is running or pinned. The mock-ups it was chosen from are in `docs/avatar-dock/` (P1, "Taskbar perch").
 
 - **Who is on it** (`perch.py`'s `members`, `server.py`'s "the taskbar perch"): a feature while one of its
   sessions is starting or running, while a question from one of them waits, for **30 minutes** after its
@@ -368,6 +369,16 @@ anyone is on it. The mock-ups it was chosen from are in `docs/avatar-dock/` (P1,
   the window with `perch-look` `{feature, art}`; the window asks for them all again with `perch-looks`
   when it has a feature with no drawing. Perches of several open projects line up leftwards from the tray,
   project 1 nearest it, through a small file each in `%LOCALAPPDATA%\Tatty\perch` (`PerchLineup`).
+- **The project's own Tatty** is the perch's first place (named `""`, as `calling` names him; `PerchSlots`),
+  with the project's name above him and the look chosen in the shop (the `avatar`
+  message reaches his place too). He does what the sessions and questions no feature on the perch owns are
+  doing. A click on him is a click on the desktop Tatty (`ToggleBubble`), a right-click has his menu, and news
+  of the project's own brings the full-size Tatty out above his place, which shows faintly until he is tucked.
+- **Labels and scale.** A feature's chip shows its ID (a folder named `<ID> - <title>` shows the ID; the title
+  is in the tooltip), and in Full size every slot is as wide as the widest chip, up to 84 (a longer one ends in
+  "…"), so chips never overlap. Each figure is scaled with a `RenderTransform` from its top left: as a
+  `LayoutTransform` inside the slot's `Canvas`, a figure added once the perch was up kept its full-size layout
+  box and was drawn centred in it, below the ledge.
 - **What each one does.** `Doing()` runs over that feature's sessions only (the session tags `/api/perch`
   gives it), so one feature's Tatty writes while another's waits on a command and a third sleeps. A
   question waiting puts a "!" badge on its Tatty (the count when more than one).

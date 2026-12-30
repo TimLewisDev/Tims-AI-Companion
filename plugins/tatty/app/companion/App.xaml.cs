@@ -64,10 +64,11 @@ namespace TtCompanion
         private bool demoPulse; // the pulses, asked for from his menu rather than by a question
         private bool alertWaiting; // something called for the person that they have not opened yet
 
-        // The taskbar perch (PerchWindow): a little Tatty for each running or pinned feature, which
-        // stands in for the project's own Tatty while it has anyone on it. One with a question (or a
-        // milestone) pops out full size above it: `calling` names that feature ("" when it is the
-        // project's own Tatty who is calling: news no feature on the perch owns; null when nobody is).
+        // The taskbar perch (PerchWindow): the project's own Tatty, first, under the project's name, and a
+        // little Tatty for each running or pinned feature beside him; it stands in for the full-size Tatty,
+        // so the perch is there whether or not any feature is. One with a question (or a milestone) pops out
+        // full size above it: `calling` names that feature ("" when it is the project's own Tatty who is
+        // calling: news no feature on the perch owns; null when nobody is). "" is his place on the perch too.
         // A person can pop any of them out by hand too, and put him back.
         private PerchWindow? perch;
         private readonly List<PerchFeature> perched = new();
@@ -126,8 +127,9 @@ namespace TtCompanion
             if (HasAvatar)
             {
                 perch = new PerchWindow(project + (Dev ? ".dev" : "")) { Size = PerchSizeOf(settings.Perch) };
-                perch.Clicked += OpenFeature;
-                perch.RightClicked += ShowFeatureMenu;
+                // the project's own Tatty on the perch is clicked as he is on the desktop, and has his own menu
+                perch.Clicked += name => { if (name.Length == 0) ToggleBubble(); else OpenFeature(name); };
+                perch.RightClicked += name => { if (name.Length == 0) ShowMenu(); else ShowFeatureMenu(name); };
             }
             // The button that is always there, whether or not anything is on screen.
             proxy = new TaskbarProxy(WindowIcon());
@@ -687,7 +689,9 @@ namespace TtCompanion
             // bubble stands over the perch.
             var who = Caller();
             if (who == tatty && !tatty.IsVisible) tatty.Show();
-            if (who == tatty && !tattyPlaced) PlaceTatty();
+            // the project's own Tatty, out for news of the project's, stands above his place on the perch
+            if (who == tatty && !tattyPlaced) { if (PerchOn && perch!.SlotRect("") != null) StandAbove("", tatty); else PlaceTatty(); }
+            if (who == tatty && PerchOn) perch!.SetOut("", true);
             if (who != tatty && tatty.IsVisible && PerchOn && perch!.HasSlots) Tuck(tatty);
             if (who != null) effects.PlaceOn(who);
             if (!bubble.IsVisible) bubble.Show();
@@ -770,6 +774,7 @@ namespace TtCompanion
             who.Hide();
             effects.Clear();
             tattyPlaced = false;
+            if (who == tatty) perch?.SetOut("", false);
         }
 
         // Another window came to the front. Tatty and the compact bubble are meant
@@ -825,7 +830,10 @@ namespace TtCompanion
                 // himself is drawn in its colour too.
                 case "mode": SetAccent(arg); break;
                 // What he looks like: the avatar chosen in the shop, in what he wears (AvatarArt.cs).
-                case "avatar": tatty.SetAvatar(arg); break;
+                case "avatar":
+                    tatty.SetAvatar(arg);
+                    if (!string.IsNullOrEmpty(arg)) { perchArt[""] = arg; perch?.SetArt("", arg); } // (his place on the perch too)
+                    break;
                 // A feature's look on the perch ({feature, art}), baked by the page (wallet.js's sendPerch).
                 case "perch-look": PerchLook(arg); break;
             }
@@ -999,8 +1007,9 @@ namespace TtCompanion
                 if (perch.IsVisible) perch.Hide();
                 return;
             }
-            perch.Update(perched);
-            foreach (var f in perched) if (perchArt.TryGetValue(f.Name, out var art)) perch.SetArt(f.Name, art);
+            var slots = PerchSlots();
+            perch.Update(slots);
+            foreach (var f in slots) if (perchArt.TryGetValue(f.Name, out var art)) perch.SetArt(f.Name, art);
             foreach (var gone in popped.Keys.Where(n => !perched.Any(f => f.Name == n)).ToList()) PutBack(gone);
             TellPerch();
             // a feature with no drawing yet: the page bakes them all again (now and then, in case it hasn't loaded)
@@ -1016,10 +1025,23 @@ namespace TtCompanion
             else if (!perch.HasSlots && settings.StayVisible && !perchPutAway && !tatty.IsVisible) { tatty.Show(); PlaceTatty(); }
         }
 
-        // What each Tatty on the perch (and each popped out) is doing: his feature's sessions only.
+        // Who stands on the perch: the project's own Tatty first ("", under the project's name), then the features.
+        private List<PerchFeature> PerchSlots()
+        {
+            var all = new List<PerchFeature> { new PerchFeature { Name = "", Title = projectName.Length > 0 ? projectName : "Tatty" } };
+            all.AddRange(perched);
+            return all;
+        }
+
+        // What each Tatty on the perch (and each popped out) is doing: his feature's sessions only, and for the
+        // project's own Tatty the sessions and questions no feature on the perch owns.
         private void TellPerch()
         {
             if (perch == null || !PerchOn) return;
+            bool Theirs(string tag) => perched.Any(f => f.Tags.Contains(tag));
+            int ownAsks = openAsks.Count(id => PerchOfAsk(id) == null);
+            var ownOops = oopsOf.Where(kv => !Theirs(kv.Key)).Select(kv => kv.Value).DefaultIfEmpty(DateTime.MinValue).Max();
+            perch.SetDoing("", Doing(tag => !Theirs(tag), ownAsks, ownOops), ownAsks);
             foreach (var f in perched)
             {
                 int asks = openAsks.Count(id => PerchOfAsk(id) == f.Name);

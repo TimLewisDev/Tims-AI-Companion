@@ -1,5 +1,16 @@
 [
  {
+  "version": "0.104.0",
+  "date": "2026-12-30",
+  "commit": "303eb0f",
+  "summary": "the taskbar perch always has the project's own Tatty on it, so a project shows its perch with no feature pinned or running, and every feature on the perch is drawn again: only one was, the rest were cut off below the ledge",
+  "notes": [
+   "The project's own Tatty stands first on the perch under the project's name, and features join him while they run or when pinned. A click opens Tatty, a right-click has his menu, and news of the project's own brings the full-size Tatty out above his place.",
+   "A feature added once the perch was up kept its full-size layout and was drawn centred in it, below the ledge, so you saw one Tatty and couldn't click the others. Each figure is now scaled from its top left.",
+   "A feature's label shows its ID (a folder named \"<ID> - <title>\" shows the ID; the title is in the tooltip), and in Full size the slots widen to fit the widest label, so labels no longer overlap."
+  ]
+ },
+ {
   "version": "0.103.0",
   "date": "2026-12-30",
   "commit": "ac9e0fc",
