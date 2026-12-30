@@ -9,6 +9,7 @@
 .pool-row { display: flex; align-items: center; gap: 10px; flex-wrap: wrap; }
 .pool-set { margin-left: auto; display: flex; align-items: center; gap: 10px; flex-wrap: wrap; }
 .pool-num { width: 64px; }
+.pool-base { width: 160px; }
 .pool-meter { height: 10px; border-radius: 5px; background: var(--line); overflow: hidden; }
 .pool-meter-used { height: 100%; background: var(--accent); }
 .pool-nums { display: flex; gap: 16px; flex-wrap: wrap; }

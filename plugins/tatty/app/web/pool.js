@@ -188,15 +188,19 @@ async function renderWorktrees(box) {
     refresh.addEventListener("click", () => act("/api/pool/refresh", {}, r => (r.slots || []).map(s => `${s.slot}: ${s.result}`).join("; ")));
     const size = el("input", { type: "number", min: "1", value: String(cfg.size), class: "pool-num", "aria-label": "slots the pool starts with" });
     const max = el("input", { type: "number", min: "1", value: String(cfg.max), class: "pool-num", "aria-label": "most slots the pool may have" });
+    const listId = "pool-branches";
+    const base = el("input", { type: "text", value: cfg.base || "", list: listId, placeholder: (d.base || "").replace(/^origin\//, "") || "the remote's default", class: "pool-base", "aria-label": "branch the slots follow and new features start from" });
+    const baseList = el("datalist", { id: listId }, ...(d.branches || []).map(b => el("option", { value: b })));
     const save = el("button", { class: "small", disabled: busy }, "Save");
-    save.addEventListener("click", () => act("/api/pool/config", { size: parseInt(size.value, 10), max: parseInt(max.value, 10) }, () => "Settings saved."));
+    save.addEventListener("click", () => act("/api/pool/config", { size: parseInt(size.value, 10), max: parseInt(max.value, 10), base: base.value.trim() }, () => "Settings saved."));
     const validate = el("button", { disabled: busy || !slots.length, title: "Look at every slot for a checkout that stopped half way, a lock left behind or missing files (changes nothing)" }, "Validate");
     validate.addEventListener("click", () => act("/api/pool/validate", {}, r => `${r.checked} slot${r.checked === 1 ? "" : "s"} checked: ${r.ok} ok, ${r.warn} to look at, ${r.broken} broken.`));
     const rows = slots.map(s => slotRow(d, s, busy || !!s.job));
     return el("section", { class: "pool-card" },
       el("h3", {}, "Slots ", el("span", { class: "dim" }, `${d.free} of ${slots.length} free`)),
       el("div", { class: "pool-row" }, add, refresh, validate, d.checkedAt ? el("span", { class: "dim small" }, "checked " + ago(d.checkedAt)) : "",
-        el("span", { class: "pool-set" }, el("label", {}, "Start with ", size), el("label", {}, "most ", max), save)),
+        el("span", { class: "pool-set" }, el("label", {}, "Start with ", size), el("label", {}, "most ", max),
+          el("label", { title: "The branch slots follow and new features start from. Empty means the remote's default branch." }, "base ", base, baseList), save)),
       slots.length >= cfg.max ? el("p", { class: "dim small" }, `The pool is at its most (${cfg.max}): raise the most to add another.`) : "",
       slots.length === 0 ? el("p", { class: "dim" }, "The pool has no slots: Add a slot.") :
         el("table", { class: "pool-table" },

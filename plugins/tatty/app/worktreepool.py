@@ -212,6 +212,12 @@ class Pool:
                 return b
         raise PoolError("Can't tell which branch the slots should follow: set base (config base=<branch>).")
 
+    def branches(self):
+        """The remote's branch names, for choosing the base from."""
+        code, out = git(self.repo, "for-each-ref", "--format=%(refname:short)", "refs/remotes/origin", check=False)
+        names = [l.strip()[len("origin/"):] for l in out.splitlines() if l.strip().startswith("origin/")] if code == 0 else []
+        return sorted(n for n in names if n and n != "HEAD")
+
     def base_ref(self, base=""):
         """What to branch from: origin/<base> when the remote has it, else the local branch."""
         # a base the caller named is taken as local first (their own branch, maybe not pushed); the pool's own follows the remote
@@ -368,7 +374,9 @@ class Pool:
         path = self.slot_path(name)
         step(f"Switching {name} to {branch}: checking out the files, which takes a few minutes on a big project…")
         try:
-            git(path, "switch", "-c", branch, "--no-track", ref, note=step)
+            # -f: the slot was checked clean just above, so nothing is lost; without it a slot far behind the base can refuse
+            # (a changed .gitattributes makes every old CRLF file look modified, and files a half-done switch left look untracked)
+            git(path, "switch", "-f", "-c", branch, "--no-track", ref, note=step)
         except PoolError as e:
             step(f"The switch failed: putting {name} back as it was…")
             self._undo_switch(name, branch)
@@ -658,7 +666,13 @@ class Pool:
                     raise PoolError(f"{key} must be a whole number of 1 or more.", 2)
                 cfg[key] = int(val)
             else:
-                cfg[key] = val
+                val = val.strip()
+                if key == "base" and val:  # a base the project doesn't have would break every claim and refresh later
+                    cfg[key] = ""
+                    self.base_ref(val)
+                    cfg[key] = val
+                else:
+                    cfg[key] = val
         if cfg["size"] > cfg["max"]:
             raise PoolError("size can't be more than max.", 2)
         self.save_config(cfg)

@@ -15147,6 +15147,7 @@ def pool_view():
     except worktreepool.PoolError as e:
         ref, out["warning"] = "", str(e)
     out["base"] = ref
+    out["branches"] = pool.branches()
     claims = pool.state()["claims"]
     held = {}
     for key, rec in branch_records().items():
@@ -19442,6 +19443,8 @@ class Handler(BaseHTTPRequestHandler):
                 if not top:
                     return self.send(404, {"error": "This project isn't in a git repository."})
                 pairs = [f"{k}={b[k]}" for k in ("size", "max") if isinstance(b.get(k), int) and not isinstance(b.get(k), bool)]
+                if isinstance(b.get("base"), str):
+                    pairs.append("base=" + b["base"])
                 try:
                     return self.send(200, {"ok": True, "config": worktreepool.Pool(top).set_config(pairs)})
                 except worktreepool.PoolError as e:

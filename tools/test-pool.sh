@@ -63,6 +63,10 @@ check "add past max is refused" 1 bash "$POOL" add
 check "a claimed slot isn't removed" 1 bash "$POOL" remove slot-2
 check "a free slot is removed" 0 bash "$POOL" remove slot-1
 check "size above max is refused" 2 bash "$POOL" config size=9
+check "a base that isn't a branch is refused" 1 bash "$POOL" config base=no-such-branch
+check "a base that is a branch is kept" 0 bash "$POOL" config base=main
+has "and shows in the config" '"base": "main"'
+check "an empty base goes back to the default" 0 bash "$POOL" config base=
 
 # a push to origin shows up as behind, and refresh brings free slots up to date
 mkrepo p no

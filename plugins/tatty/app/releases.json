@@ -1,5 +1,15 @@
 [
 {
+  "version": "0.112.0",
+  "date": "2026-12-30",
+  "commit": "097d41a",
+  "summary": "starting a feature no longer fails when a worktree slot is far behind, and the base branch is chosen on the Worktrees page",
+  "notes": [
+   "Taking a slot that was long out of date could stop with \"Your local changes would be overwritten by checkout\" and a list of hundreds of files (a changed .gitattributes makes old CRLF files look modified, and files a half-done switch left look untracked). Tatty checks the slot is clean before it switches, so the switch now overwrites instead of refusing and nothing is lost.",
+   "The Worktrees page has a new base box (with the remote's branches to pick from): the branch slots follow and new features start from. Projects differ, so it is set per project; empty means the remote's default branch. A name the project doesn't have is refused."
+  ]
+ },
+{
   "version": "0.111.0",
   "date": "2026-12-30",
   "commit": "f7eb8c3",
