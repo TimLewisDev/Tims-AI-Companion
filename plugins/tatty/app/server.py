@@ -8293,7 +8293,7 @@ def _start_session(state, folder, body):
     # The branch is made in the repo's own checkout unless the person opted in to a worktree of its own (body "isolate": true);
     # "base" is what a new worktree branch starts from.
     isolate = body["isolate"] if isinstance(body.get("isolate"), bool) else None
-    PROGRESS.fn = lambda text: state.emit("start", feature=folder.name, section=key, text=text)  # the Start button shows each step
+    PROGRESS.fn = lambda text: state.emit("start", feature=folder.name, section=section, text=text)  # the Start button shows each step
     try:
         ok_branch, branch = (True, {}) if review else ensure_branch(folder, project, workdir, feature_is_new(docs_of(folder), notes_of(folder)),
                                                                      isolate, str(body.get("base") or "").strip(),

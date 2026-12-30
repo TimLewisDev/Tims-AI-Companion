@@ -1,5 +1,14 @@
 [
 {
+  "version": "0.113.0",
+  "date": "2026-12-30",
+  "commit": "61647c5",
+  "summary": "starting a workflow no longer stops with \"name 'key' is not defined\"",
+  "notes": [
+   "Version 0.111.0 added the step line under the Start button, and the line that sends each step to the page used a name that does not exist there, so any start that made a branch failed with \"name 'key' is not defined\". It now names the section the session is for."
+  ]
+ },
+{
   "version": "0.112.0",
   "date": "2026-12-30",
   "commit": "097d41a",
