@@ -105,12 +105,18 @@ class PoolError(Exception):
 
 def git(where, *args, timeout=900, check=True):
     """Output of a git command run in `where`; PoolError on a failure unless check is False (then (code, out))."""
-    try:
-        p = subprocess.run(["git", "-C", str(where), *args], capture_output=True, stdin=subprocess.DEVNULL,
-                           timeout=timeout, creationflags=NO_WINDOW)
-    except (OSError, subprocess.TimeoutExpired) as e:
-        raise PoolError(f"git {' '.join(args[:2])}: {e}")
-    out = (p.stdout + p.stderr).decode("utf-8", "replace").strip()
+    for tries in range(4):
+        try:
+            p = subprocess.run(["git", "-C", str(where), *args], capture_output=True, stdin=subprocess.DEVNULL,
+                               timeout=timeout, creationflags=NO_WINDOW)
+        except (OSError, subprocess.TimeoutExpired) as e:
+            raise PoolError(f"git {' '.join(args[:2])}: {e}")
+        out = (p.stdout + p.stderr).decode("utf-8", "replace").strip()
+        # on Windows the last step of a checkout, renaming the new index into place, fails now and then when a scanner or
+        # another process has the file open for a moment: nothing is wrong with the slot, so the same command is tried again
+        if p.returncode == 0 or tries == 3 or not re.search(r"(?i)(could not|unable to) write new index file", out):
+            break
+        time.sleep(2 + 3 * tries)
     if not check:
         return p.returncode, out
     if p.returncode != 0:

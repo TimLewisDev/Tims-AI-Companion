@@ -1,5 +1,14 @@
 [
 {
+  "version": "0.110.0",
+  "date": "2026-12-30",
+  "commit": "395dd0a",
+  "summary": "a worktree slot's git command is tried again when Windows briefly keeps git from writing its index",
+  "notes": [
+   "Updating, releasing or taking a slot could fail with \"Could not write new index file\": the last step of a checkout renames the new index into place, and on Windows that fails now and then when another program has the file open for a moment. Nothing is wrong with the slot, so Tatty now tries the same command again (up to three more times, waiting a little longer each time) before it reports the failure."
+  ]
+ },
+{
   "version": "0.109.0",
   "date": "2026-12-30",
   "commit": "f623df8",
