@@ -16,8 +16,9 @@ namespace TtCompanion
 {
     // How big the Tattys on the perch are: Full (a little Tatty each, with his feature's ID above
     // him), Small (just the Tattys, smaller) or Hidden (ducked behind the taskbar's edge with only
-    // the tops of their heads showing, rising while the pointer is over them).
-    internal enum PerchSize { Full, Small, Hidden }
+    // the tops of their heads showing, rising while the pointer is over them) or HiddenActive (the same, but
+    // a Tatty that is busy or has a question for you stays up while he is).
+    internal enum PerchSize { Full, Small, Hidden, HiddenActive }
 
     // The screen edge the perch is anchored to. Dragging keeps it on one of them and slides it along.
     internal enum PerchEdge { Bottom, Top, Left, Right }
@@ -126,7 +127,7 @@ namespace TtCompanion
             place.Tick += (_, _) => Place();
             duck.Tick += (_, _) => { duck.Stop(); Rise(false); };
             MouseEnter += (_, _) => { duck.Stop(); Rise(true); };
-            MouseLeave += (_, _) => { if (size == PerchSize.Hidden) duck.Start(); };
+            MouseLeave += (_, _) => { if (Ducks) duck.Start(); };
             IsVisibleChanged += (_, _) => { if (IsVisible) { place.Start(); Place(); } else { place.Stop(); PerchLineup.Leave(this.id); } };
             Closed += (_, _) => PerchLineup.Leave(this.id);
             PreviewMouseLeftButtonDown += (_, _) => { pressed = true; dragging = false; justDragged = false; pressAt = Native.Pointer(); };
@@ -281,10 +282,12 @@ namespace TtCompanion
         {
             var s = slots.FirstOrDefault(x => x.Name == feature);
             if (s == null) return;
+            bool was = Up(s);
             s.Doing = state;
             s.Fig.SetActivity(state);
             if (s.Asks != asks) { s.Asks = asks; Tell(s); }
             else s.Wrap.ToolTip = Words(s);
+            if (size == PerchSize.HiddenActive && was != Up(s)) Raise(animate: true);
         }
 
         // Popped out (App.xaml.cs stands him full size above the perch): his place shows faintly.
@@ -411,7 +414,8 @@ namespace TtCompanion
         private double StageHeight => SlotH + LedgeH;
         // Hidden: ducked so that only his antenna (or hat) and the top of his head show over the taskbar's edge
         // (on a side, he slides in behind the ledge instead, and only part of him shows).
-        private double DuckBy => size == PerchSize.Hidden ? (Vertical ? 104 * Scale * 0.6 : (Feet - (TattyFigure.TopInset + 42)) * Scale) : 0;
+        private bool Ducks => size == PerchSize.Hidden || size == PerchSize.HiddenActive;
+        private double DuckBy => Ducks ? (Vertical ? 104 * Scale * 0.6 : (Feet - (TattyFigure.TopInset + 42)) * Scale) : 0;
         private Vector DuckVec => edge switch
         {
             PerchEdge.Bottom => new Vector(0, DuckBy),
@@ -469,7 +473,7 @@ namespace TtCompanion
             ledge.Height = ledgeH;
             Canvas.SetLeft(pill, pillLeft);
             // Hidden: they duck behind the ledge (the taskbar's edge), so it is drawn in front of them
-            Panel.SetZIndex(ledge, size == PerchSize.Hidden ? 10 : 0);
+            Panel.SetZIndex(ledge, Ducks ? 10 : 0);
             Panel.SetZIndex(pill, 11);
             Canvas.SetTop(pill, pillTop);
             double x = x0, y = y0;
@@ -499,25 +503,34 @@ namespace TtCompanion
                     : edge == PerchEdge.Top ? Feet * sc : 0);
                 s.Duck.BeginAnimation(TranslateTransform.XProperty, null);
                 s.Duck.BeginAnimation(TranslateTransform.YProperty, null);
-                s.Duck.X = risen ? 0 : duckTo.X;
-                s.Duck.Y = risen ? 0 : duckTo.Y;
+                var at = Up(s) ? new Vector(0, 0) : duckTo;
+                s.Duck.X = at.X;
+                s.Duck.Y = at.Y;
                 x += stepX; y += stepY;
             }
             Place();
         }
 
         // Hidden: up they come while the pointer is over them, and back down a moment after it leaves.
+        // HiddenActive: a Tatty that is busy, or has a question waiting, stays up as well.
         private void Rise(bool up)
         {
-            if (size != PerchSize.Hidden) up = true;
-            risen = up && size == PerchSize.Hidden;
-            var to = up ? new Vector(0, 0) : DuckVec;
+            risen = up && Ducks;
+            Raise(animate: true);
+        }
+
+        // Whether this Tatty stands up out of his hiding place just now.
+        private bool Up(Slot s) => !Ducks || risen || (size == PerchSize.HiddenActive && (s.Asks > 0 || (s.Doing != "idle" && s.Doing.Length > 0)));
+
+        private void Raise(bool animate)
+        {
             foreach (var s in slots)
             {
-                if (Motion.On)
+                var to = Up(s) ? new Vector(0, 0) : DuckVec;
+                if (animate && Motion.On)
                 {
                     var ease = new QuadraticEase();
-                    var span = TimeSpan.FromMilliseconds(up ? 180 : 260);
+                    var span = TimeSpan.FromMilliseconds(Up(s) ? 180 : 260);
                     s.Duck.BeginAnimation(TranslateTransform.XProperty, new DoubleAnimation(to.X, span) { EasingFunction = ease });
                     s.Duck.BeginAnimation(TranslateTransform.YProperty, new DoubleAnimation(to.Y, span) { EasingFunction = ease });
                 }

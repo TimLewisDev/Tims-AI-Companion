@@ -266,7 +266,7 @@ Tatty and accessories, bought with coins. Each project has its own wallet.
   the taskbar beside the project's own. It does what that feature's sessions are
   doing, wears a "!" when it asks, and pops out with a question. Right-click one
   for **Pop out**, **Pin**, **New look**; Tatty's menu sets **Taskbar perch**
-  (Full size, Small, Hidden until pointed at, Off).
+  (Full size, Small, Hidden until pointed at, Hidden until active, Off).
 - **Tatty's menu** (right-click him or the tray icon): Animations, Sound,
   Effects, Keep Tatty on the desktop, Preview, Projects….
 - **The compact bubble**: what is calling for you, and a **Chat / Questions**

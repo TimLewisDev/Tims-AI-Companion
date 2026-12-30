@@ -1003,7 +1003,7 @@ namespace TtCompanion
             if (tattyPlaced && tatty.IsVisible && PerchOn && perch!.SlotRect("") != null) StandAbove("", tatty);
         }
 
-        private static PerchSize PerchSizeOf(string id) => id switch { "small" => PerchSize.Small, "hidden" => PerchSize.Hidden, _ => PerchSize.Full };
+        private static PerchSize PerchSizeOf(string id) => id switch { "small" => PerchSize.Small, "hidden" => PerchSize.Hidden, "hiddenactive" => PerchSize.HiddenActive, _ => PerchSize.Full };
 
         // Questions the person sent back to the perch for later (a popped-out Tatty put back while
         // they waited): they keep their badge, and the next question pops out instead.
@@ -1285,7 +1285,7 @@ namespace TtCompanion
         private Forms.ToolStripMenuItem PerchMenu(bool refresh)
         {
             var m = new Forms.ToolStripMenuItem("Taskbar perch");
-            foreach (var (id, words) in new[] { ("full", "Full size"), ("small", "Small"), ("hidden", "Hidden until pointed at"), ("off", "Off: one Tatty for the project") })
+            foreach (var (id, words) in new[] { ("full", "Full size"), ("small", "Small"), ("hidden", "Hidden until pointed at"), ("hiddenactive", "Hidden until active"), ("off", "Off: one Tatty for the project") })
             {
                 var item = new Forms.ToolStripMenuItem(words) { Checked = settings.Perch == id };
                 item.Click += (_, _) => SetPerch(id);

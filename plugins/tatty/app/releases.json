@@ -1,5 +1,14 @@
 [
 {
+  "version": "0.117.0",
+  "date": "2026-12-30",
+  "commit": "4a1c39f",
+  "summary": "the taskbar perch has a Hidden until active size: idle Tattys stay ducked, busy ones stand up",
+  "notes": [
+   "Taskbar perch ▸ Hidden until active keeps idle Tattys ducked behind the edge, and a Tatty that is working or has a question for you stands up on the perch until he is idle again. Pointing at the perch still raises them all."
+  ]
+ },
+{
   "version": "0.116.0",
   "date": "2026-12-30",
   "commit": "005b6cb",

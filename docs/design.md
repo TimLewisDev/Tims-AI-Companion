@@ -412,7 +412,8 @@ project has its perch whether or not a feature is running or pinned. The mock-up
   panel (the host posts `go:#feature/<name>`).
 - **Its size** is in Tatty's menu (**Taskbar perch**, saved as `Perch` in `avatar.json`): **Full size**
   (the default: each with his feature's ID above him), **Small**, **Hidden until pointed at** (ducked
-  behind the ledge with only the tops of their heads showing, rising while the pointer is over them), or
+  behind the ledge with only the tops of their heads showing, rising while the pointer is over them), **Hidden until active** (the same, but a Tatty that is busy or has a
+  question waiting stays up while the idle ones stay ducked), or
   **Off** for the one Tatty as before. Rising and ducking move only while `Motion.On`. How big the perch is drawn
   is the Settings page's **Taskbar perch** slider (75% to 250%, `perchScale` in Tatty's `settings.json`), one setting
   for every project: each tray app looks at that file every couple of seconds and scales its perch (`Zoom`). Tatty's

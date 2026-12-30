@@ -50,7 +50,8 @@ namespace TtCompanion
         public bool StayVisible { get; set; }
 
         // The taskbar perch (PerchWindow): a little Tatty for each running feature, in place of the
-        // project's own one. "full", "small" or "hidden" (ducked behind the taskbar until pointed at), or
+        // project's own one. "full", "small" or "hidden" (ducked behind the taskbar until pointed at), "hiddenactive" (the same, but a Tatty that is busy or has
+        // a question stays up), or
         // "off" for the one Tatty as before.
         public string Perch { get; set; } = "full";
 
