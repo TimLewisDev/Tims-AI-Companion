@@ -127,6 +127,16 @@ namespace TtCompanion
             if (HasAvatar)
             {
                 perch = new PerchWindow(project + (Dev ? ".dev" : "")) { Size = PerchSizeOf(settings.Perch) };
+                perch.SetSpot(PerchEdgeOf(settings.PerchEdge), settings.PerchAlong, settings.PerchScreen);
+                // dragged somewhere: remembered, and every project's perch follows (TakeChoices)
+                perch.Dropped += (e, along, screen) =>
+                {
+                    settings.PerchEdge = e.ToString().ToLowerInvariant();
+                    settings.PerchAlong = along;
+                    settings.PerchScreen = screen;
+                    settings.Save();
+                    StandPoppedAgain();
+                };
                 // the project's own Tatty on the perch is clicked as he is on the desktop, and has his own menu
                 perch.Clicked += name => { if (name.Length == 0) ToggleBubble(); else OpenFeature(name); };
                 perch.RightClicked += name => { if (name.Length == 0) ShowMenu(); else ShowFeatureMenu(name); };
@@ -445,7 +455,7 @@ namespace TtCompanion
                     {
                         // one at a time, the oldest first: the rest wait with a badge on the perch
                         CallFor(Pending.Select(id => PerchOfAsk(id) ?? "").First());
-                        if (!question) { PopUp(activate: false); Caller()?.Alert(); }
+                        if (!question) { PopUp(activate: false); var c = Caller(); if (c != null) c.Alert(); else if (!string.IsNullOrEmpty(calling)) perch!.Alert(calling); }
                     }
                     else if (openAsks.Count == 0 && finished != null) CallFor(PerchOf("", finishedBy) ?? "");
                 }
@@ -499,7 +509,14 @@ namespace TtCompanion
         // quiet leaves the flourish out when the question's chime has just played.
         private void Celebrate(bool big, bool quiet = false)
         {
-            var who = Caller() ?? tatty;
+            var out_ = Caller();
+            if (out_ == null && PerchOn && !string.IsNullOrEmpty(calling) && perch!.Celebrate(calling, big))
+            {
+                // he stays on the perch and celebrates there
+                if (!quiet) sounds.Play(big ? Sounds.Cue.Complete : Sounds.Cue.Milestone);
+                return;
+            }
+            var who = out_ ?? tatty;
             who.Celebrate(big);
             effects.PlaceOn(who);
             effects.Confetti(big);
@@ -511,7 +528,8 @@ namespace TtCompanion
         // how many are still open.
         private void Asked()
         {
-            (Caller() ?? tatty).Alert();
+            var who = Caller();
+            if (who != null || !(PerchOn && !string.IsNullOrEmpty(calling) && perch!.Alert(calling))) (who ?? tatty).Alert();
             sounds.Play(Sounds.Cue.Question);
         }
 
@@ -882,7 +900,15 @@ namespace TtCompanion
                 var p = Native.Rect(perch);
                 var pa = Native.WorkAreaOf(perch);
                 var bs = Native.Rect(bubble);
-                Native.MoveTo(bubble, Math.Clamp(p.Right - bs.Width, pa.Left, Math.Max(pa.Left, pa.Right - bs.Width)), Math.Max(pa.Top, p.Top - bs.Height - 6));
+                // on the room side of it: above a bottom perch, below a top one, beside a side one
+                int bx = Math.Clamp(p.Right - bs.Width, pa.Left, Math.Max(pa.Left, pa.Right - bs.Width)), by = Math.Max(pa.Top, p.Top - bs.Height - 6);
+                if (perch.Edge == PerchEdge.Top) by = Math.Min(p.Bottom + 6, Math.Max(pa.Top, pa.Bottom - bs.Height));
+                else if (perch.Edge == PerchEdge.Left || perch.Edge == PerchEdge.Right)
+                {
+                    bx = perch.Edge == PerchEdge.Left ? p.Right + 6 : p.Left - bs.Width - 6;
+                    by = Math.Clamp(p.Bottom - bs.Height, pa.Top, Math.Max(pa.Top, pa.Bottom - bs.Height));
+                }
+                Native.MoveTo(bubble, Math.Clamp(bx, pa.Left, Math.Max(pa.Left, pa.Right - bs.Width)), by);
                 return;
             }
             if (!HasAvatar || anchor == null)
@@ -952,6 +978,12 @@ namespace TtCompanion
             settings.Lively = now.Lively;
             Motion.Chosen = now.Lively;
             settings.StayVisible = now.StayVisible;
+            if (settings.PerchEdge != now.PerchEdge || settings.PerchAlong != now.PerchAlong || settings.PerchScreen != now.PerchScreen)
+            {
+                settings.PerchEdge = now.PerchEdge; settings.PerchAlong = now.PerchAlong; settings.PerchScreen = now.PerchScreen;
+                perch?.SetSpot(PerchEdgeOf(now.PerchEdge), now.PerchAlong, now.PerchScreen);
+                StandPoppedAgain();
+            }
             if (settings.Perch == now.Perch) return;
             settings.Perch = now.Perch;
             if (perch == null) return;
@@ -959,6 +991,15 @@ namespace TtCompanion
             ShowPerch();
             if (now.Perch == "off" && (bubble.IsShown || settings.StayVisible) && !tatty.IsVisible) { tatty.Show(); PlaceTatty(); }
             if (now.Perch != "off") _ = RefreshPerch();
+        }
+
+        private static PerchEdge PerchEdgeOf(string id) => id switch { "top" => PerchEdge.Top, "left" => PerchEdge.Left, "right" => PerchEdge.Right, _ => PerchEdge.Bottom };
+
+        // The perch moved: whoever is popped out stands by his place again.
+        private void StandPoppedAgain()
+        {
+            foreach (var (name, w) in popped) if (w.IsVisible) StandAbove(name, w);
+            if (tattyPlaced && tatty.IsVisible && PerchOn && perch!.SlotRect("") != null) StandAbove("", tatty);
         }
 
         private static PerchSize PerchSizeOf(string id) => id switch { "small" => PerchSize.Small, "hidden" => PerchSize.Hidden, _ => PerchSize.Full };
@@ -1093,14 +1134,15 @@ namespace TtCompanion
         // Whether a Tatty is out for the news, so the tuck's clock runs even with no bubble to tuck.
         private bool AutoPopped => !string.IsNullOrEmpty(calling) && !poppedByHand.Contains(calling);
 
-        // The news is this feature's ("" : the project's own Tatty's): he pops out, and whoever was out
-        // for the last news goes back.
+        // The news is this feature's ("" : the project's own Tatty's): he is the one who acts it out, from
+        // his place on the perch.
         private void CallFor(string name)
         {
             if (calling == name) return;
             if (!string.IsNullOrEmpty(calling) && !poppedByHand.Contains(calling)) PutBack(calling);
             calling = name;
-            if (name.Length > 0) PopOut(name);
+            // He does not come out by himself: he stays on the perch and acts the news out there
+            // (Asked, Celebrate, his badge and "needs" look). Popping out is the person's: right-click.
         }
 
         // His Tatty, full size, standing above his place on the perch (where it shows faintly meanwhile).
@@ -1145,6 +1187,13 @@ namespace TtCompanion
             var wa = Native.WorkAreaOf(perch!);
             int x = r.Left + r.Width / 2 - t.Width / 2;
             int y = r.Top - t.Height + (int)(TattyWindow.BottomInset * Native.Scale(w));
+            // on another edge he stands on the room side of the perch: below it, or beside it
+            switch (perch!.Edge)
+            {
+                case PerchEdge.Top: y = r.Bottom; break;
+                case PerchEdge.Left: x = r.Right; y = r.Top + r.Height / 2 - t.Height / 2; break;
+                case PerchEdge.Right: x = r.Left - t.Width; y = r.Top + r.Height / 2 - t.Height / 2; break;
+            }
             Native.MoveTo(w, Math.Clamp(x, wa.Left, Math.Max(wa.Left, wa.Right - t.Width)), Math.Max(wa.Top, y));
         }
 
@@ -1242,7 +1291,27 @@ namespace TtCompanion
                 if (refresh) freshen += () => item.Checked = settings.Perch == id;
                 m.DropDownItems.Add(item);
             }
+            // where it stands: drag it to move it along an edge or to another; these snap it to one
+            m.DropDownItems.Add(new Forms.ToolStripSeparator());
+            var moveTo = new Forms.ToolStripMenuItem("Move to");
+            foreach (var (id, words) in new[] { ("bottom", "Bottom edge"), ("top", "Top edge"), ("left", "Left edge"), ("right", "Right edge") })
+            {
+                var item = new Forms.ToolStripMenuItem(words) { Checked = settings.PerchEdge == id };
+                item.Click += (_, _) => SetPerchSpot(id, -1, "");
+                if (refresh) freshen += () => item.Checked = settings.PerchEdge == id;
+                moveTo.DropDownItems.Add(item);
+            }
+            m.DropDownItems.Add(moveTo);
+            m.DropDownItems.Add("Back beside the tray", null, (_, _) => SetPerchSpot("bottom", -1, ""));
             return m;
+        }
+
+        private void SetPerchSpot(string edge, double along, string screen)
+        {
+            settings.PerchEdge = edge; settings.PerchAlong = along; settings.PerchScreen = screen;
+            settings.Save();
+            perch?.SetSpot(PerchEdgeOf(edge), along, screen);
+            StandPoppedAgain();
         }
 
         private void SetPerch(string id)

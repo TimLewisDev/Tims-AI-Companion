@@ -54,6 +54,13 @@ namespace TtCompanion
         // "off" for the one Tatty as before.
         public string Perch { get; set; } = "full";
 
+        // Where the perch stands (dragged there): the screen edge it is anchored to ("bottom", "top", "left" or
+        // "right"), how far along that edge its far end is (0..1 of the work area's width, or of its height on a
+        // side; -1: the default, beside the tray), and the monitor ("" : the taskbar's).
+        public string PerchEdge { get; set; } = "bottom";
+        public double PerchAlong { get; set; } = -1;
+        public string PerchScreen { get; set; } = "";
+
         internal static string Where => Path.Combine(
             Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "Tatty", "avatar.json");
 

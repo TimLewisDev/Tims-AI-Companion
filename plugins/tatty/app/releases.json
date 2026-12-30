@@ -1,5 +1,15 @@
 [
 {
+  "version": "0.115.0",
+  "date": "2026-12-30",
+  "commit": "e4ce22b",
+  "summary": "the taskbar perch can be dragged to any edge of the screen, and a Tatty on it no longer pops out by itself when it needs you",
+  "notes": [
+   "Drag the perch and it anchors to whichever edge of the screen is nearest (bottom, top, left or right) and slides along it; on the sides the Tattys stand in a column. The place is remembered and every project's perch follows. Taskbar perch ▸ Move to snaps it to an edge, and Back beside the tray puts it where it was.",
+   "A Tatty with a question or a milestone now stays on the perch and acts it out there (the hop, the jump, the red badge) instead of coming out full size. Right-click ▸ Pop out brings him out when you want him, and Put back on the perch returns him. The project's own Tatty still comes out for news of the project's."
+  ]
+ },
+{
   "version": "0.114.0",
   "date": "2026-12-30",
   "commit": "900c4d7",

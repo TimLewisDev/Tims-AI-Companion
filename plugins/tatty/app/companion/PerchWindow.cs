@@ -19,6 +19,9 @@ namespace TtCompanion
     // the tops of their heads showing, rising while the pointer is over them).
     internal enum PerchSize { Full, Small, Hidden }
 
+    // The screen edge the perch is anchored to. Dragging keeps it on one of them and slides it along.
+    internal enum PerchEdge { Bottom, Top, Left, Right }
+
     // A feature (or other work: a document review, a brainstorm…) on the perch, as /api/perch tells it
     // (server.py's "the taskbar perch"). Mode: the one it was started in (engineering, design, production,
     // qa), whose colour he wears; Kind: "feature" or what else it is; Open: the page it opens on (a hash
@@ -65,6 +68,8 @@ namespace TtCompanion
 
         public event Action<string>? Clicked;
         public event Action<string>? RightClicked;
+        // The perch was dragged somewhere: its edge, how far along it (0..1) and the monitor's name.
+        public event Action<PerchEdge, double, string>? Dropped;
 
         private sealed class Slot
         {
@@ -124,6 +129,68 @@ namespace TtCompanion
             MouseLeave += (_, _) => { if (size == PerchSize.Hidden) duck.Start(); };
             IsVisibleChanged += (_, _) => { if (IsVisible) { place.Start(); Place(); } else { place.Stop(); PerchLineup.Leave(this.id); } };
             Closed += (_, _) => PerchLineup.Leave(this.id);
+            PreviewMouseLeftButtonDown += (_, _) => { pressed = true; dragging = false; justDragged = false; pressAt = Native.Pointer(); };
+            PreviewMouseMove += (_, e) => DragMove(e);
+            PreviewMouseLeftButtonUp += (_, e) =>
+            {
+                pressed = false;
+                if (!dragging) return;
+                dragging = false;
+                justDragged = true;
+                ReleaseMouseCapture();
+                e.Handled = true;
+                Dropped?.Invoke(edge, along, screenName);
+            };
+        }
+
+        // ------------------------------------------------------------ where it stands
+
+        private PerchEdge edge = PerchEdge.Bottom;
+        private double along = -1;
+        private string screenName = "";
+        private bool pressed, dragging, justDragged;
+        private System.Drawing.Point pressAt;
+        private bool Vertical => edge == PerchEdge.Left || edge == PerchEdge.Right;
+
+        public PerchEdge Edge => edge;
+
+        // Stand on an edge, this far along it (0..1; -1: the default, beside the tray) on this monitor.
+        public void SetSpot(PerchEdge e, double a, string screen)
+        {
+            if (dragging) return;
+            bool turn = e != edge;
+            if (!turn && Math.Abs(a - along) < 0.0005 && screen == screenName) return;
+            edge = e; along = a; screenName = screen;
+            if (turn) Layout(); else Place();
+        }
+
+        // A press that moves far enough is a drag: the perch follows the pointer along whichever edge of the
+        // monitor it is nearest, and is anchored to that one.
+        private void DragMove(MouseEventArgs e)
+        {
+            if (!pressed || e.LeftButton != MouseButtonState.Pressed) return;
+            var p = Native.Pointer();
+            if (!dragging)
+            {
+                if (Math.Abs(p.X - pressAt.X) < 8 && Math.Abs(p.Y - pressAt.Y) < 8) return;
+                dragging = true;
+                CaptureMouse();
+            }
+            var (wa, name) = Native.WorkAreaAt(p);
+            int dl = p.X - wa.Left, dr = wa.Right - p.X, dt = p.Y - wa.Top, db = wa.Bottom - p.Y;
+            int near = Math.Min(Math.Min(dl, dr), Math.Min(dt, db));
+            var to = near == db ? PerchEdge.Bottom : near == dt ? PerchEdge.Top : near == dl ? PerchEdge.Left : PerchEdge.Right;
+            bool vertical = to == PerchEdge.Left || to == PerchEdge.Right;
+            double k = Native.Scale(this);
+            // after a turn the window is the other way round: size it for the new edge before working out where its end goes
+            screenName = name;
+            if (to != edge) { edge = to; Layout(); }
+            int w = (int)Math.Ceiling(Width * k), h = (int)Math.Ceiling(Height * k);
+            int offset = PerchLineup.OffsetFor(id, number, (int)(8 * k));
+            int end = vertical ? p.Y + h / 2 + offset : p.X + w / 2 + offset;
+            int from = vertical ? wa.Top : wa.Left, span = vertical ? wa.Height : wa.Width;
+            along = Math.Clamp((end - from) / (double)Math.Max(1, span), 0.0, 1.0);
+            Place();
         }
 
         public bool HasSlots => slots.Count > 0;
@@ -192,7 +259,7 @@ namespace TtCompanion
             s.Wrap.Children.Add(s.Mover);
             s.Wrap.Children.Add(s.Chip);
             ToolTipService.SetInitialShowDelay(s.Wrap, 250);
-            s.Wrap.MouseLeftButtonUp += (_, e) => { e.Handled = true; Clicked?.Invoke(s.Name); };
+            s.Wrap.MouseLeftButtonUp += (_, e) => { e.Handled = true; if (justDragged) { justDragged = false; return; } Clicked?.Invoke(s.Name); };
             s.Wrap.MouseRightButtonUp += (_, e) => { e.Handled = true; s.Fig.Poke(); RightClicked?.Invoke(s.Name); };
             stage.Children.Add(s.Wrap);
             return s;
@@ -229,6 +296,23 @@ namespace TtCompanion
             Tell(s);
         }
 
+        // News for a Tatty that stays on the perch: he acts it out where he stands.
+        public bool Alert(string feature)
+        {
+            var s = slots.FirstOrDefault(x => x.Name == feature);
+            if (s == null || s.Out) return false;
+            s.Fig.Alert();
+            return true;
+        }
+
+        public bool Celebrate(string feature, bool big)
+        {
+            var s = slots.FirstOrDefault(x => x.Name == feature);
+            if (s == null || s.Out) return false;
+            s.Fig.Celebrate(big);
+            return true;
+        }
+
         public void Poke(string feature) => slots.FirstOrDefault(x => x.Name == feature)?.Fig.Poke();
         public void Stir() { foreach (var s in slots) s.Fig.Stir(); }
 
@@ -238,9 +322,10 @@ namespace TtCompanion
             var s = slots.FirstOrDefault(x => x.Name == feature);
             if (s == null || !IsVisible) return null;
             var r = Native.Rect(this);
-            double k = Native.Scale(this);
-            int x = r.Left + (int)(Canvas.GetLeft(s.Wrap) * k * zoom);
-            return new System.Drawing.Rectangle(x, r.Top, (int)(SlotWidth * k * zoom), r.Height);
+            double k = Native.Scale(this) * zoom;
+            int x = r.Left + (int)(Canvas.GetLeft(s.Wrap) * k);
+            if (!Vertical && edge == PerchEdge.Bottom) return new System.Drawing.Rectangle(x, r.Top, (int)(SlotWidth * k), r.Height);
+            return new System.Drawing.Rectangle(x, r.Top + (int)(Canvas.GetTop(s.Wrap) * k), (int)(SlotWidth * k), (int)(s.Wrap.Height * k));
         }
 
         private void Tell(Slot s)
@@ -300,8 +385,16 @@ namespace TtCompanion
         // stand on the ledge; what is below them (room to sit into) goes behind the taskbar.
         private const double Feet = TattyFigure.TopInset + 100;
         private double StageHeight => FigTop + Feet * Scale + LedgeH;
-        // Hidden: ducked so that only his antenna (or hat) and the top of his head show over the taskbar's edge.
-        private double DuckBy => size == PerchSize.Hidden ? (Feet - (TattyFigure.TopInset + 42)) * Scale : 0;
+        // Hidden: ducked so that only his antenna (or hat) and the top of his head show over the taskbar's edge
+        // (on a side, he slides in behind the ledge instead, and only part of him shows).
+        private double DuckBy => size == PerchSize.Hidden ? (Vertical ? 104 * Scale * 0.6 : (Feet - (TattyFigure.TopInset + 42)) * Scale) : 0;
+        private Vector DuckVec => edge switch
+        {
+            PerchEdge.Bottom => new Vector(0, DuckBy),
+            PerchEdge.Top => new Vector(0, -DuckBy),
+            PerchEdge.Left => new Vector(-DuckBy, 0),
+            _ => new Vector(DuckBy, 0),
+        };
 
         private void Layout()
         {
@@ -312,30 +405,57 @@ namespace TtCompanion
                 s.Chip.Measure(new Size(double.PositiveInfinity, double.PositiveInfinity));
                 chipRoom = Math.Max(chipRoom, s.Chip.DesiredSize.Width + 2);
             }
-            double sc = Scale, w = Pad + Pill + Gap + slots.Count * (SlotWidth + Gap) + Pad, h = StageHeight;
+            double sc = Scale, slotH = StageHeight - LedgeH, n = slots.Count;
+            double w, h, ox, x0, y0, stepX, stepY;
+            double pillLeft, pillTop, ledgeLeft, ledgeTop, ledgeW, ledgeH;
+            if (Vertical)
+            {
+                // a column against the wall: the ledge is the wall's side of it, the pill on top
+                w = Pad + SlotWidth + Pad + LedgeH;
+                h = Pad + 14 + Gap + n * (slotH + Gap) + Pad;
+                ox = edge == PerchEdge.Left ? LedgeH + Pad : Pad;
+                x0 = ox; y0 = Pad + 14 + Gap;
+                stepX = 0; stepY = slotH + Gap;
+                pillLeft = ox + (SlotWidth - Pill) / 2; pillTop = Pad;
+                ledgeLeft = edge == PerchEdge.Left ? 0 : w - LedgeH + 1; ledgeTop = Pad;
+                ledgeW = LedgeH - 1; ledgeH = h - Pad * 2;
+            }
+            else
+            {
+                w = Pad + Pill + Gap + n * (SlotWidth + Gap) + Pad;
+                h = StageHeight;
+                bool top = edge == PerchEdge.Top;
+                x0 = Pad + Pill + Gap; y0 = top ? LedgeH : 0;
+                stepX = SlotWidth + Gap; stepY = 0;
+                pillLeft = Pad; pillTop = top ? LedgeH + 2 : h - LedgeH - 14 - 2;
+                ledgeLeft = Pad; ledgeTop = top ? 1 : h - LedgeH;
+                ledgeW = w - Pad * 2; ledgeH = LedgeH - 1;
+            }
             Width = w * zoom;
             Height = h * zoom;
             stage.Width = w;
             stage.Height = h;
-            Canvas.SetLeft(ledge, Pad);
-            Canvas.SetTop(ledge, h - LedgeH);
-            ledge.Width = w - Pad * 2;
-            ledge.Height = LedgeH - 1;
-            Canvas.SetLeft(pill, Pad);
+            Canvas.SetLeft(ledge, ledgeLeft);
+            Canvas.SetTop(ledge, ledgeTop);
+            ledge.Width = ledgeW;
+            ledge.Height = ledgeH;
+            Canvas.SetLeft(pill, pillLeft);
             // Hidden: they duck behind the ledge (the taskbar's edge), so it is drawn in front of them
             Panel.SetZIndex(ledge, size == PerchSize.Hidden ? 10 : 0);
             Panel.SetZIndex(pill, 11);
-            Canvas.SetTop(pill, h - LedgeH - 14 - 2);
-            double x = Pad + Pill + Gap;
+            Canvas.SetTop(pill, pillTop);
+            double x = x0, y = y0;
+            var duckTo = DuckVec;
             foreach (var s in slots)
             {
                 // scaled as he is drawn, from his top left: as a LayoutTransform inside a Canvas, a figure added
                 // once the perch was up kept his full-size layout box and was drawn centred in it, below the ledge
                 s.Fig.RenderTransform = new ScaleTransform(sc, sc);
                 s.Wrap.Width = SlotWidth;
-                s.Wrap.Height = h;
+                // (standing on the bottom edge the slot runs down through the ledge, as it always has)
+                s.Wrap.Height = Vertical || edge == PerchEdge.Top ? slotH : h;
                 Canvas.SetLeft(s.Wrap, x);
-                Canvas.SetTop(s.Wrap, 0);
+                Canvas.SetTop(s.Wrap, y);
                 Canvas.SetLeft(s.Mover, (SlotWidth - 104 * sc) / 2);
                 Canvas.SetTop(s.Mover, FigTop);
                 Canvas.SetLeft(s.Badge, 82 * sc - 7);
@@ -345,8 +465,11 @@ namespace TtCompanion
                 s.Chip.Measure(new Size(double.PositiveInfinity, double.PositiveInfinity));
                 Canvas.SetLeft(s.Chip, Math.Max(0, (SlotWidth - s.Chip.DesiredSize.Width) / 2));
                 Canvas.SetTop(s.Chip, 0);
-                s.Duck.Y = risen ? 0 : DuckBy;
-                x += SlotWidth + Gap;
+                s.Duck.BeginAnimation(TranslateTransform.XProperty, null);
+                s.Duck.BeginAnimation(TranslateTransform.YProperty, null);
+                s.Duck.X = risen ? 0 : duckTo.X;
+                s.Duck.Y = risen ? 0 : duckTo.Y;
+                x += stepX; y += stepY;
             }
             Place();
         }
@@ -356,25 +479,49 @@ namespace TtCompanion
         {
             if (size != PerchSize.Hidden) up = true;
             risen = up && size == PerchSize.Hidden;
-            double to = up ? 0 : DuckBy;
+            var to = up ? new Vector(0, 0) : DuckVec;
             foreach (var s in slots)
             {
-                if (Motion.On) s.Duck.BeginAnimation(TranslateTransform.YProperty, new DoubleAnimation(to, TimeSpan.FromMilliseconds(up ? 180 : 260)) { EasingFunction = new QuadraticEase() });
-                else { s.Duck.BeginAnimation(TranslateTransform.YProperty, null); s.Duck.Y = to; }
+                if (Motion.On)
+                {
+                    var ease = new QuadraticEase();
+                    var span = TimeSpan.FromMilliseconds(up ? 180 : 260);
+                    s.Duck.BeginAnimation(TranslateTransform.XProperty, new DoubleAnimation(to.X, span) { EasingFunction = ease });
+                    s.Duck.BeginAnimation(TranslateTransform.YProperty, new DoubleAnimation(to.Y, span) { EasingFunction = ease });
+                }
+                else
+                {
+                    s.Duck.BeginAnimation(TranslateTransform.XProperty, null);
+                    s.Duck.BeginAnimation(TranslateTransform.YProperty, null);
+                    s.Duck.X = to.X; s.Duck.Y = to.Y;
+                }
             }
         }
 
-        // On the taskbar's top edge, its right end beside the tray (or at the work area's bottom right
-        // when the taskbar is elsewhere), left of the perches of the projects numbered before this one.
+        // Where it stands: by default on the taskbar's top edge, its right end beside the tray (or at the work
+        // area's bottom right when the taskbar is elsewhere); dragged, anchored to the edge chosen and this far
+        // along it. Either way left of (or, up a side, above) the perches of the projects numbered before this one.
         public void Place()
         {
             if (!IsVisible) return;
             var (work, bottom, trayLeft) = Native.Taskbar();
             double k = Native.Scale(this);
             int w = (int)Math.Ceiling(Width * k), h = (int)Math.Ceiling(Height * k);
-            PerchLineup.Say(id, number, w);
-            int right = (bottom ? trayLeft - 6 : work.Right - 16) - PerchLineup.OffsetFor(id, number, (int)(8 * k));
-            Native.SetBounds(this, Math.Max(work.Left, right - w), work.Bottom - h, w, h);
+            PerchLineup.Say(id, number, Vertical ? h : w);
+            int offset = PerchLineup.OffsetFor(id, number, (int)(8 * k));
+            var wa = Native.WorkAreaNamed(screenName) ?? work;
+            if (Vertical)
+            {
+                int end = (along < 0 ? wa.Bottom - 16 : wa.Top + (int)(along * wa.Height)) - offset;
+                int y = Math.Clamp(end - h, wa.Top, Math.Max(wa.Top, wa.Bottom - h));
+                Native.SetBounds(this, edge == PerchEdge.Left ? wa.Left : wa.Right - w, y, w, h);
+                return;
+            }
+            int right = along < 0 && edge == PerchEdge.Bottom && screenName.Length == 0
+                ? (bottom ? trayLeft - 6 : wa.Right - 16) - offset
+                : (along < 0 ? wa.Right - 16 : wa.Left + (int)(along * wa.Width)) - offset;
+            int left = Math.Clamp(right - w, wa.Left, Math.Max(wa.Left, wa.Right - w));
+            Native.SetBounds(this, left, edge == PerchEdge.Top ? wa.Top : wa.Bottom - h, w, h);
         }
     }
 

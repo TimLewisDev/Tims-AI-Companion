@@ -304,6 +304,20 @@ namespace TtCompanion
             return (screen.WorkingArea, bottom, trayLeft);
         }
 
+        // The work area and name of the monitor a point is on, and the work area of a monitor by name (null if gone).
+        public static (System.Drawing.Rectangle Work, string Name) WorkAreaAt(System.Drawing.Point p)
+        {
+            var s = Forms.Screen.FromPoint(p);
+            return (s.WorkingArea, s.DeviceName);
+        }
+
+        public static System.Drawing.Rectangle? WorkAreaNamed(string name)
+        {
+            if (name.Length == 0) return null;
+            foreach (var s in Forms.Screen.AllScreens) if (s.DeviceName == name) return s.WorkingArea;
+            return null;
+        }
+
         public static System.Drawing.Rectangle WorkAreaOf(Window w)
         {
             var r = Rect(w);
