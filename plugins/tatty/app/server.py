@@ -5353,6 +5353,16 @@ def pool_choices(project, workdir=""):
 NO_POOL_TEXT = "This project has no worktree pool, and only the pool makes worktrees: create one on the Worktrees page, then Start again."
 
 
+PROGRESS = threading.local()
+
+
+def progress(text):
+    """Tell the page which step a Start is on (a "start" event): only while a Start is running on this thread."""
+    fn = getattr(PROGRESS, "fn", None)
+    if fn:
+        fn(text)
+
+
 def make_worktree(feature, repo, here, base, old, wanted="", slot=""):
     """Give a feature a new branch in a worktree: a ready slot of the repo's pool, from `base` (else the branch the repo
     is on). Only the pool makes worktrees; with none, nothing is made. The repo's own checkout is not touched.
@@ -5366,7 +5376,7 @@ def make_worktree(feature, repo, here, base, old, wanted="", slot=""):
     pool = pool_of(repo)
     if pool:  # a ready slot: the branch is a switch, and a big untracked cache is already warm
         try:
-            got = pool.claim(name, base=base, owner=feature, skip=pool_busy_slots(repo), slot=slot)
+            got = pool.claim(name, base=base, owner=feature, skip=pool_busy_slots(repo), slot=slot, step=progress)
         except worktreepool.PoolError as e:
             return False, {"error": f"{e} (the worktree pool of {repo})", **({"poolFull": True} if e.code == 4 else {})}
         rec = {"repo": repo, "branch": name, "base": base, "worktree": got["path"], "created": time.time(), "merge": {}, "pooled": True,
@@ -8283,12 +8293,17 @@ def _start_session(state, folder, body):
     # The branch is made in the repo's own checkout unless the person opted in to a worktree of its own (body "isolate": true);
     # "base" is what a new worktree branch starts from.
     isolate = body["isolate"] if isinstance(body.get("isolate"), bool) else None
-    ok_branch, branch = (True, {}) if review else ensure_branch(folder, project, workdir, feature_is_new(docs_of(folder), notes_of(folder)),
-                                                                 isolate, str(body.get("base") or "").strip(),
-                                                                 str(body.get("branchName") or "").strip(),
-                                                                 str(body.get("slot") or "").strip())
+    PROGRESS.fn = lambda text: state.emit("start", feature=folder.name, section=key, text=text)  # the Start button shows each step
+    try:
+        ok_branch, branch = (True, {}) if review else ensure_branch(folder, project, workdir, feature_is_new(docs_of(folder), notes_of(folder)),
+                                                                     isolate, str(body.get("base") or "").strip(),
+                                                                     str(body.get("branchName") or "").strip(),
+                                                                     str(body.get("slot") or "").strip())
+    finally:
+        PROGRESS.fn = None
     if not ok_branch:
         return 400, {"error": branch["error"]}
+    progress("Branch ready: opening the Claude session…")
     if branch.get("worktree"):  # the session runs in the feature's worktree: the project's folder as it is there
         project = work_project(project, branch_record(folder.name))
     # A branch in a repo other than the project's: the session is given that repo too.

@@ -1,5 +1,14 @@
 [
 {
+  "version": "0.111.0",
+  "date": "2026-12-30",
+  "commit": "f7eb8c3",
+  "summary": "the Start button shows how long a start has taken and which step it is on, so a slow start can be told from a stuck one",
+  "notes": [
+   "Starting a feature in a worktree slot can take minutes (the switch rewrites every file). The button now counts up (Starting… 0:42) and the line under it names the step the server is on: fetching, switching the slot, trying git again after it could not write its index, putting the slot back after a failure, and opening the session."
+  ]
+ },
+{
   "version": "0.110.0",
   "date": "2026-12-30",
   "commit": "395dd0a",

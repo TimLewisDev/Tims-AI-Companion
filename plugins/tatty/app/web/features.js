@@ -1481,16 +1481,32 @@ function startPanel(f, key, close, opts = {}) {
   };
   go.addEventListener("click", async () => {
     go.disabled = true;
-    go.replaceChildren(spinnerMark("sp-mark"), " Starting…");
-    result.replaceChildren(el("div", { class: "small start-status", role: "status" }, spinnerMark("sp-mark"), " ",
-      key === "merge" ? "Opening a Claude session to create the merge request. This can take a minute: it looks at the branch, then commits, pushes and opens the request."
-        : "Opening a new Claude session…"));
+    // how long it has been and which step the server says it is on, so a long start can be told from a stuck one
+    const began = Date.now();
+    const stepText = el("span", {}, key === "merge" ? "Opening a Claude session to create the merge request. This can take a minute: it looks at the branch, then commits, pushes and opens the request."
+      : "Opening a new Claude session…");
+    const clock = el("span", { class: "dim" }, "");
+    const tick = () => {
+      const s = Math.floor((Date.now() - began) / 1000), t = `${Math.floor(s / 60)}:${String(s % 60).padStart(2, "0")}`;
+      clock.textContent = ` (${t})`;
+      go.replaceChildren(spinnerMark("sp-mark"), ` Starting… ${t}`);
+    };
+    tick();
+    const timer = setInterval(tick, 1000);
+    const onStep = e => {
+      const ev = e.detail;
+      if (ev && ev.type === "start" && ev.feature === f.name && (!ev.section || ev.section === key)) stepText.textContent = ev.text;
+    };
+    document.addEventListener("tt-event", onStep);
+    const stopClock = () => { clearInterval(timer); document.removeEventListener("tt-event", onStep); };
+    result.replaceChildren(el("div", { class: "small start-status", role: "status" }, spinnerMark("sp-mark"), " ", stepText, clock));
     tell("allow-foreground");
     try {
       const body = { name: f.name, section: key, ...(opts.step ? { step: opts.step } : {}), ...(opts.variant ? { variant: opts.variant } : {}),
         ...picker.fields(), ...(review ? review.fields() : (wt.fields ? wt.fields() : {})),
         ...(handoffFor(f.name, key) ? { handoff: true } : {}) }; // (Continue in new session: unitgate.js)
       const r = await api("/api/start", body);
+      stopClock();
       if (r.ok) {
         pendingHandoff = null;
         // its tab opens straight away: the panel fills in as the session reports
@@ -1502,6 +1518,7 @@ function startPanel(f, key, close, opts = {}) {
       }
       else { result.replaceChildren(el("p", { class: "st missing" }, "Couldn't open a terminal here. Run this yourself:"), el("pre", {}, r.said)); go.textContent = "Start session"; }
     } catch (e) {
+      stopClock();
       const supplies = e.data && e.data.supplies;
       result.replaceChildren(el("p", { class: "st missing" }, String(e.message || e)),
         supplies && SECTION_LABELS[supplies] ? el("button", { type: "button", onclick: () => panel.replaceWith(startPanel(f, supplies, close)) }, "Start " + SECTION_LABELS[supplies]) : "");

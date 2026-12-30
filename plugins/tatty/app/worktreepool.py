@@ -103,7 +103,7 @@ class PoolError(Exception):
         self.code = code
 
 
-def git(where, *args, timeout=900, check=True):
+def git(where, *args, timeout=900, check=True, note=None):
     """Output of a git command run in `where`; PoolError on a failure unless check is False (then (code, out))."""
     for tries in range(4):
         try:
@@ -116,6 +116,8 @@ def git(where, *args, timeout=900, check=True):
         # another process has the file open for a moment: nothing is wrong with the slot, so the same command is tried again
         if p.returncode == 0 or tries == 3 or not re.search(r"(?i)(could not|unable to) write new index file", out):
             break
+        if note:
+            note(f"git could not write its index: trying again ({tries + 2} of 4)…")
         time.sleep(2 + 3 * tries)
     if not check:
         return p.returncode, out
@@ -339,7 +341,7 @@ class Pool:
                 return slot
         raise PoolError(f"{what} isn't a slot or a claimed branch of this pool.")
 
-    def claim(self, branch, base="", owner="", skip=(), slot=""):
+    def claim(self, branch, base="", owner="", skip=(), slot="", step=None):
         """Take a free slot for `branch`. Slots named in `skip` (being made, mended or freed just now) are not taken."""
         self.need()
         if not branch or branch.startswith("-") or git(self.repo, "check-ref-format", "--branch", branch, check=False)[0] != 0:
@@ -359,12 +361,16 @@ class Pool:
             raise PoolError(f"{slot} can't be taken: " + ("it isn't a slot of this pool." if slot not in self.slot_names() else
                             "it is in use, being worked on, or has uncommitted files."), 4)
         name = slot or free[0]
+        step = step or (lambda text: None)
+        step(f"Fetching origin for {name}…")
         self.fetch()
         ref = self.base_ref(base)
         path = self.slot_path(name)
+        step(f"Switching {name} to {branch}: checking out the files, which takes a few minutes on a big project…")
         try:
-            git(path, "switch", "-c", branch, "--no-track", ref)
+            git(path, "switch", "-c", branch, "--no-track", ref, note=step)
         except PoolError as e:
+            step(f"The switch failed: putting {name} back as it was…")
             self._undo_switch(name, branch)
             raise PoolError(f"{e} (the slot was put back as it was)", e.code) from None
         self.change_claims(lambda c: c.__setitem__(name, {"branch": branch, "owner": owner, "base": ref, "at": time.time()}))
