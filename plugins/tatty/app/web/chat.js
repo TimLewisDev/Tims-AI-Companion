@@ -33,7 +33,9 @@ async function loadChats() {
 // A chat's view: its context (for a side chat), its messages, and a box to send
 // another. { id, node, dirty(), focus() }; it follows the chat's "chat" events.
 // opts, for a chat that isn't in a tab (the Engineering home's intake box, intake.js):
-// bare (no heading), empty and placeholder (its words), onDraw(chat) after each draw.
+// bare (no heading), empty and placeholder (its words), onDraw(chat) after each draw;
+// live: a line at the top saying what is really happening (chatLive), checked every few seconds;
+// terminal: with it, a button that opens the conversation in a terminal (or watches it, while it answers).
 function chatView(id, opts = {}) {
   const head = el("div", { class: "chat-head" });
   const ctxSlot = el("div", { class: "chat-context-slot" });
@@ -47,8 +49,77 @@ function chatView(id, opts = {}) {
   const form = el("form", { class: "chat-form" }, box, el("div", { class: "chat-actions" }, said, stop, send),
     el("div", { class: "note dim small" }, "Never paste a token, password or key here; enter secrets in your own shell or through ",
       el("code", {}, "/mcp"), "."));
-  const node = el("section", { class: "chat", "data-chat": id }, head, ctxSlot, list, step, form);
-  let chat = null, drawn = -1, loading = 0;
+  const liveRow = opts.live ? el("div", { class: "chat-live small", role: "status" }) : "";
+  const node = el("section", { class: "chat", "data-chat": id }, head, liveRow, ctxSlot, list, step, form);
+  let chat = null, drawn = -1, loading = 0, reach = true, liveNote = "";
+
+  // what is really happening, from the server's look at the process doing it (server.py's chat_live)
+  const drawLive = () => {
+    if (!liveRow || !chat) return;
+    const live = chat.live || { state: chat.busy ? "answering" : "idle" };
+    const st = reach ? live.state : "unreachable";
+    const words = {
+      idle: "Connected · idle",
+      answering: "Answering",
+      stuck: "Not responding",
+      elsewhere: "Answering in another Tatty window",
+      terminal: "Open in a terminal",
+      unanswered: "Connected · idle",
+      unreachable: "Can't reach Tatty's server",
+    }[st] || st;
+    const bits = [];
+    if (st === "answering" || st === "elsewhere") {
+      if (live.step) bits.push(live.step);
+      if (live.since) bits.push(timeNode(live.since * 1000));
+      if (live.pid) bits.push(el("span", { title: "The claude process answering it" }, `pid ${live.pid}`));
+    }
+    const why = st === "unreachable" ? "Nothing here is up to date until it answers again." : live.why || "";
+    const buttons = [];
+    if (st === "unanswered") {
+      const lastYou = [...chat.messages].reverse().find(m => m.role === "you");
+      if (lastYou) buttons.push(el("button", { type: "button", class: "chat-again", title: "Send your last message again",
+        onclick: () => view.send(lastYou.text) }, "Send it again"));
+    }
+    if (opts.terminal && st !== "unreachable" && st !== "terminal" && (chat.claudeSession || chat.busy)) {
+      const watching = chat.busy;
+      buttons.push(el("button", { type: "button", class: "chat-terminal",
+        title: watching ? "Follow what it is doing in a terminal window, read only"
+          : "Open this conversation in a terminal (claude --resume). Tatty sends nothing to it while it is open there.",
+        onclick: async () => {
+          liveNote = "";
+          try {
+            const r = await api("/api/chat/terminal", { id });
+            liveNote = r.ok ? (r.mode === "watch" ? "Watching it in a terminal." : "Opened in a terminal.") : r.said;
+          } catch (e) { liveNote = String(e.message || e); }
+          load();
+        } }, watching ? "Watch in terminal" : "Open in terminal"));
+    }
+    liveRow.dataset.state = st;
+    liveRow.title = "Checked against the process doing the work every few seconds";
+    liveRow.replaceChildren(
+      el("div", { class: "chat-live-head" }, el("span", { class: "chat-live-dot", "aria-hidden": "true" }),
+        el("strong", { class: "chat-live-text" }, words),
+        buttons.length ? el("span", { class: "chat-live-acts" }, ...buttons) : ""),
+      bits.length ? el("div", { class: "chat-live-why dim" }, ...bits.flatMap((b, i) => i ? [" · ", b] : [b])) : "",
+      why ? el("div", { class: "chat-live-why dim" }, why) : "",
+      liveNote ? el("div", { class: "chat-live-note dim" }, liveNote) : "");
+  };
+  // every few seconds while it is on the page: a change of state reads the chat again; no answer says so
+  let pollT = 0, wasOn = false;
+  const poll = async () => {
+    if (!node.isConnected) { if (wasOn) { clearInterval(pollT); chatViews.get(id) && chatViews.get(id).delete(view); } return; }
+    wasOn = true;
+    if (document.hidden || !chat) return;
+    try {
+      const r = await api("/api/chat/live?id=" + encodeURIComponent(id));
+      const before = reach;
+      reach = true;
+      if (!before || r.live.state !== (chat.live || {}).state || r.busy !== !!chat.busy) { load(); return; }
+      chat.live = r.live;
+      drawLive();
+    } catch { reach = false; drawLive(); }
+  };
+  if (opts.live) pollT = setInterval(poll, 4000);
 
   const draw = () => {
     if (!chat) return;
@@ -70,11 +141,14 @@ function chatView(id, opts = {}) {
       drawn = chat.messages.length;
       list.scrollTop = list.scrollHeight;
     }
-    const busy = !!chat.busy;
+    const busy = !!chat.busy, state = (chat.live || {}).state || (busy ? "answering" : "idle");
     node.classList.toggle("busy", busy);
-    step.textContent = busy ? (chat.step || "Thinking") + "…" : "";
+    step.textContent = busy && state === "answering" ? (chat.step || "Thinking") + "…" : "";
     stop.hidden = !busy || chat.step === "Summarising";
+    stop.title = state === "terminal" ? "End the claude open in the terminal" : state === "stuck" ? "Let go of this answer: it isn't coming"
+      : state === "elsewhere" ? "Stop the answer the other Tatty window is giving" : "Stop this answer";
     send.disabled = busy;
+    drawLive();
     if (opts.onDraw) opts.onDraw(chat);
   };
   const load = async () => {
@@ -86,6 +160,7 @@ function chatView(id, opts = {}) {
     }
     if (mine !== loading) return;
     chat = c;
+    reach = true;
     if (!["intake", "brainstorm", "mr", "mrwork"].includes(c.kind)) { // (an intake chat, a brainstorm's session and a merge request's have no tab)
       const was = chatList.get(id);
       chatList.set(id, { ...was, ...c, messages: undefined, context: undefined });

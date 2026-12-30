@@ -21,6 +21,22 @@
 .chat-steps ul { margin: 2px 0 4px; padding-left: 18px; }
 .chat-step { min-height: 1.3em; }
 .chat.busy .chat-step::before { content: "● "; color: var(--accent); }
+.chat.busy .chat-step:empty::before { content: none; }
+
+/* the live line (chatView's live option): what the server sees running, not what the page last heard */
+.chat-live { padding: 4px 10px; border: 1px solid var(--line); border-radius: 6px; background: var(--panel); }
+.chat-live-head { display: flex; flex-wrap: wrap; align-items: center; gap: 4px 8px; min-height: 24px; }
+.chat-live-text { min-width: 0; }
+.chat-live-acts { display: flex; gap: 6px; margin-left: auto; }
+.chat-live button { font-size: 12px; padding: 1px 8px; }
+.chat-live-why, .chat-live-note { margin: 2px 0 2px 16px; overflow-wrap: anywhere; }
+.chat-live-note { white-space: pre-wrap; }
+.chat-live-dot { width: 8px; height: 8px; border-radius: 50%; flex: none; background: var(--ok); }
+.chat-live[data-state="answering"] .chat-live-dot { background: var(--accent); }
+.chat-live[data-state="elsewhere"] .chat-live-dot, .chat-live[data-state="terminal"] .chat-live-dot,
+.chat-live[data-state="unanswered"] .chat-live-dot { background: var(--warn); }
+.chat-live[data-state="stuck"] .chat-live-dot, .chat-live[data-state="unreachable"] .chat-live-dot { background: var(--bad); }
+.chat-live[data-state="stuck"] strong, .chat-live[data-state="unreachable"] strong { color: var(--bad); }
 
 .chat-form { display: grid; grid-template-columns: 1fr; gap: 6px; }
 .chat-form textarea { resize: vertical; min-height: 44px; width: 100%; }

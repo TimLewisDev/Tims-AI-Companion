@@ -68,6 +68,7 @@ import reviewdoc  # noqa: E402  the Review Suggestions document
 import mrhost  # noqa: E402  a merge request read from its host
 import mrpost  # noqa: E402  the only writer to a merge request's host, after a confirm
 import brainstorm  # noqa: E402  a design-mode brainstorm's files, and their only writer
+import liverun  # noqa: E402  what is answering now, where every Tatty server can see it
 import compact_chat  # noqa: E402  the compact window's chat, one per project
 import diagram as dg  # noqa: E402  reading C# into generated diagrams
 import worktreepool  # noqa: E402  ready worktrees to claim, so a feature starts on a branch switch
@@ -8005,7 +8006,14 @@ def launch(state, project, name, prompt, tag, workdir="", flags=(), section="", 
     manual = f"cd {shlex.quote(Path(project).as_posix())} && " + " ".join(f"{k}={shlex.quote(v)}" for k, v in exports.items()) + " " + run
     if os.environ.get("TATTY_DRYRUN") == "1":
         return True, f"Name: {name}\nPrompt: {prompt}\nWould run: {manual}"
-    out = Path(os.environ.get("TEMP") or os.environ.get("TMPDIR") or "/tmp") / f"tatty-session-{tag}.sh"
+    return open_terminal(state, project, f"tatty-session-{tag}.sh", script, manual)
+
+
+def open_terminal(state, project, file, script, manual):
+    """Run a bash script in a new terminal in the project: Windows Terminal, else a cmd window; elsewhere Terminal.app.
+    The script is written to the temp folder as file first. (ok, what happened or the command to run by hand)"""
+    import shutil
+    out = Path(os.environ.get("TEMP") or os.environ.get("TMPDIR") or "/tmp") / file
     out.write_text(script, encoding="utf-8", newline="\n")
     try:
         if os.name == "nt":
@@ -11835,7 +11843,23 @@ def bs_chat_running(state, name, sid=None):
         on = run.get("brainstorm")
         if on and on[0] == name and (sid is None or (on[1] == sid and len(on) < 3)):
             return cid
+    try:  # and what another Tatty window on the same brainstorm is doing (see liverun)
+        others = liverun.every(running_dir())
+    except OSError:
+        others = []
+    for info in others:
+        on = info.get("brainstorm") or []
+        if info.get("server") == os.getpid() or info.get("kind") == "terminal" or len(on) < 2 or on[0] != name:
+            continue
+        if info.get("kind") == "merge" and (sid is None or on[1] == sid):
+            return "merge"
+        if sid is None or (on[1] == sid and len(on) < 3):
+            return info.get("chat") or "elsewhere"
     return None
+
+
+def bs_merge_key(name, sid):
+    return "m-" + hashlib.sha1(f"{name}\0{sid}".encode("utf-8")).hexdigest()[:16]
 
 
 def brainstorms_list(state):
@@ -12020,7 +12044,9 @@ def brainstorm_session(state, folder, b):
             c = read_chat(cid)
             if c and not c.get("closed"):
                 return 200, {"chat": chat_view(state, c), "reused": True}
-    elif bs_chat_running(state, folder.name, sid):
+    elif (doing := bs_chat_running(state, folder.name, sid)) == "merge":
+        return 409, {"error": "Tatty is working answers into this part's text now; start a new session once that is done."}
+    elif doing:
         return 409, {"error": "The session is still answering; wait for it, or press Stop."}
     for cid in brainstorm.sessions(folder).get(sid, []):  # one open session per part
         if (c := read_chat(cid)) and not c.get("closed"):
@@ -12311,6 +12337,7 @@ def brainstorm_merge(state, folder, b):
         if (folder.name, sid) in state.bs_merges:
             return 409, {"error": "These answers are being worked in already."}
         state.bs_merges[(folder.name, sid)] = {"count": len(p["answers"]), "started": time.time()}
+    run_record(bs_merge_key(folder.name, sid), "merge", brainstorm=[folder.name, sid], step=f"Working in {len(p['answers'])} answers")
     threading.Thread(target=bs_merge_work, args=(state, folder, sid, claude, flags), daemon=True).start()
     state.emit("brainstorm", name=folder.name, what="turn", section=sid)
     return 202, {"count": len(p["answers"])}
@@ -12341,15 +12368,21 @@ def bs_merge_work(state, folder, sid, claude, flags):
         argv += ["-p", "--system-prompt", BS_MERGE_SYSTEM, *flags, "--output-format", "json", "--tools", "",
                  "--setting-sources", "user", "--disable-slash-commands", "--no-session-persistence", "--strict-mcp-config",
                  "--max-budget-usd", CHAT_BUDGET]
-        proc = subprocess.run(argv, cwd=folder, input=bs_merge_prompt(data, sid, text, answers), capture_output=True,
-                              timeout=BS_MERGE_TIMEOUT, encoding="utf-8", errors="replace", creationflags=NO_WINDOW,
-                              env=claude_child_env(state))
+        proc = subprocess.Popen(argv, cwd=folder, stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=subprocess.PIPE,
+                                encoding="utf-8", errors="replace", creationflags=NO_WINDOW, env=claude_child_env(state))
+        run_update(bs_merge_key(folder.name, sid), pid=proc.pid, pidMark=liverun.proc_mark(proc.pid))
         try:
-            out = json.loads(proc.stdout)
+            stdout, stderr = proc.communicate(bs_merge_prompt(data, sid, text, answers), timeout=BS_MERGE_TIMEOUT)
+        except subprocess.TimeoutExpired:
+            kill_tree(proc)
+            proc.communicate()
+            raise
+        try:
+            out = json.loads(stdout)
         except ValueError:
             out = None
         if not isinstance(out, dict) or out.get("is_error"):
-            raise brainstorm.BrainstormError(str((out or {}).get("result") or proc.stderr.strip()[-300:] or "the model gave no answer")[:300])
+            raise brainstorm.BrainstormError(str((out or {}).get("result") or stderr.strip()[-300:] or "the model gave no answer")[:300])
         cost = float(out.get("total_cost_usd") or 0)
         block, new_text, why = brainstorm.parse(str(out.get("result") or ""))
         if block is None or new_text is None:
@@ -12363,6 +12396,7 @@ def bs_merge_work(state, folder, sid, claude, flags):
         error = str(e) if not isinstance(e, subprocess.TimeoutExpired) else f"it took longer than {BS_MERGE_TIMEOUT // 60} minutes"
     with state.cond:
         state.bs_merges.pop((folder.name, sid), None)
+    run_done(bs_merge_key(folder.name, sid))
     state.emit("brainstorm", name=folder.name, what="turn", section=sid, done=True, applied=not error,
                merged=0 if error else n, error=error, cost=round(cost, 4))
 
@@ -15841,6 +15875,10 @@ def model_more_info(state, folder, task, model):
 
 CHAT_ID = re.compile(r"^c-[0-9a-f]{8}$")
 CHAT_TIMEOUT = float(os.environ.get("TATTY_CHAT_TIMEOUT", "600"))
+# Seconds after a turn's claude has ended before a turn still not finished counts as stuck: its answer never came back
+# (something it started still holds its output open, say), so nothing will; Stop lets go of it.
+CHAT_STUCK_AFTER = float(os.environ.get("TATTY_CHAT_STUCK_AFTER", "20"))
+SERVER_MARK = liverun.proc_mark(os.getpid())  # this server's start time, so its pid taken again later isn't taken for it
 CHAT_BUDGET = os.environ.get("TATTY_CHAT_BUDGET", "2")  # US dollars, at most, per turn
 CHAT_TOOLS = ["Read", "Glob", "Grep", "Skill"]
 CHAT_PLUGINS = ("core", "engineering", "design", "qa", "production")  # the toolbox's, loaded from a checkout
@@ -15853,6 +15891,43 @@ SUMMARY_SYSTEM = ("You summarise, in two or three plain sentences, a piece of a 
 
 def chats_dir():
     return home() / "chats"
+
+
+def running_dir():
+    """Where every run that is answering now is written, for all of Tatty's servers to see (see liverun)."""
+    return chats_dir() / "running"
+
+
+def run_record(key, kind, **more):
+    """Write that this server is doing a run (a chat's turn, a merge), so another Tatty window knows."""
+    info = {"kind": kind, "server": os.getpid(), "serverMark": SERVER_MARK, "window": instance_id(),
+            "started": time.time(), **more}
+    with contextlib.suppress(OSError, ValueError):
+        liverun.write(running_dir(), key, info)
+
+
+def run_update(key, **more):
+    with contextlib.suppress(OSError, ValueError):
+        liverun.update(running_dir(), key, os.getpid(), **more)
+
+
+def run_done(key):
+    with contextlib.suppress(OSError, ValueError):
+        liverun.clear(running_dir(), key, server=os.getpid())
+
+
+def run_elsewhere(state, key):
+    """A chat's run that another server (or a terminal) holds, with its "state"; None when there is none, or it is
+    this server's own turn."""
+    try:
+        got = liverun.live(running_dir(), key)
+    except (OSError, ValueError):
+        return None
+    if got and got.get("server") == os.getpid() and got.get("kind") != "terminal":
+        if key not in state.chat_runs:  # (ours, but not in memory: left by a turn that was let go of)
+            run_done(key)
+        return None
+    return got
 
 
 def read_chat(cid):
@@ -15880,10 +15955,47 @@ def change_chat(state, cid, change):
         return c
 
 
-def chat_view(state, c, full=True):
-    """A chat as the page sees it: what is kept, and whether it is answering now (busy, step)."""
+LIVE_BUSY = ("answering", "stuck", "elsewhere", "terminal")
+
+
+def chat_live(state, c):
+    """Whether a chat is answering, from the process doing it, not from what the page last heard (see liverun):
+    {state, step, since, pid, why}. state is one of
+      idle        nothing is answering it
+      answering   a turn is running here (its claude is pid)
+      stuck       its claude ended more than CHAT_STUCK_AFTER ago but the answer never came back: Stop lets go of it
+      elsewhere   another Tatty window is answering it
+      terminal    it is open in a terminal (Open in terminal): Tatty sends nothing to it until that is closed
+      unanswered  nothing is running, and the last message has no answer (Tatty was closed while it answered)"""
     run = state.chat_runs.get(c["id"])
-    out = {**c, "busy": bool(run), "step": run["step"] if run else ""}
+    if run:
+        out = {"state": "answering", "step": run.get("step") or "", "since": run.get("started") or 0, "pid": run.get("pid"), "why": ""}
+        p = run.get("proc")
+        if p is not None and p.poll() is not None:
+            ended = run.setdefault("ended", time.time())
+            if time.time() - ended > CHAT_STUCK_AFTER:
+                out.update(state="stuck", why=f"Its claude ended at {time.strftime('%H:%M', time.localtime(ended))}, "
+                                              "but its answer never came back.")
+        return out
+    other = run_elsewhere(state, c["id"])
+    if other:
+        if other.get("kind") == "terminal":
+            return {"state": "terminal", "step": "", "since": other.get("started") or 0, "pid": other.get("pid"),
+                    "why": "It is open in a terminal: Tatty sends nothing to it until you close it there."}
+        why = "Another Tatty window was answering it: its claude has ended, but that window hasn't let go of it." if other["state"] == "ended" else ""
+        return {"state": "stuck" if other["state"] == "ended" else "elsewhere", "step": other.get("step") or "",
+                "since": other.get("started") or 0, "pid": other.get("pid"), "why": why}
+    last = next((m for m in reversed(c.get("messages") or []) if m.get("role") in ("you", "claude", "error")), None)
+    if last and last["role"] == "you":
+        return {"state": "unanswered", "step": "", "since": last.get("ts") or 0, "pid": None,
+                "why": "Your last message wasn't answered: Tatty was closed (or the PC restarted) while it was answering."}
+    return {"state": "idle", "step": "", "since": 0, "pid": None, "why": ""}
+
+
+def chat_view(state, c, full=True):
+    """A chat as the page sees it: what is kept, and whether it is answering now (busy, step, live: chat_live)."""
+    live = chat_live(state, c)
+    out = {**c, "busy": live["state"] in LIVE_BUSY, "step": live["step"], "live": live}
     if not full:
         out.pop("messages", None)
         out.pop("context", None)
@@ -16204,13 +16316,18 @@ def chat_say(state, b):
             with contextlib.suppress(brainstorm.BrainstormError, reviewdoc.DocError, OSError):
                 brainstorm.section_op(bs_folder, "accept", c["brainstorm"]["section"])
             state.emit("brainstorm", name=bs_folder.name, what="change", section=c["brainstorm"]["section"])
+    other = run_elsewhere(state, cid)
+    if other:  # one conversation, one writer: not while another window answers it, or it is open in a terminal
+        return 409, {"error": "This session is open in a terminal: close it there, then send this again."
+                     if other.get("kind") == "terminal" else "Another Tatty window is answering this chat; wait for it, or press Stop."}
     with state.cond:
         if cid in state.chat_runs:
             return 409, {"error": "This chat is still answering."}
-        state.chat_runs[cid] = {"step": "Starting", "proc": None, "cancelled": False}
+        state.chat_runs[cid] = {"step": "Starting", "proc": None, "cancelled": False, "started": time.time()}
         if c["kind"] == "brainstorm":
             state.chat_runs[cid].update(brainstorm=(c["brainstorm"]["name"], c["brainstorm"]["section"])
                                         + (("thread",) if c["brainstorm"].get("thread") else ()), seen=bs_seen)
+    run_record(cid, "turn", chat=cid, step="Starting", brainstorm=list(state.chat_runs[cid].get("brainstorm") or ()))
     first = not any(m["role"] == "you" for m in c["messages"])
     lead = c["kind"] == "side" and c.get("context") and first
     prompt = f"/tatty:side-chat\n{context_block(c['context'])}\n\n{text}\n" if lead else text + "\n"
@@ -16266,7 +16383,8 @@ def chat_turn_work(state, c, argv, prompt):
             p = subprocess.Popen(argv, cwd=c["project"], stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=errf,
                                  encoding="utf-8", errors="replace", env=env, creationflags=NO_WINDOW,
                                  start_new_session=os.name != "nt")
-            run["proc"] = p
+            run["proc"], run["pid"] = p, p.pid
+            run_update(cid, pid=p.pid, pidMark=liverun.proc_mark(p.pid))
             if run["cancelled"]:
                 kill_tree(p)
             timer = threading.Timer(CHAT_TIMEOUT, lambda: (run.update(timedOut=True), kill_tree(p)))
@@ -16293,6 +16411,7 @@ def chat_turn_work(state, c, argv, prompt):
                         elif block.get("type") == "tool_use":
                             run["step"] = chat_step(block)
                             steps.append(run["step"])
+                            run_update(cid, step=run["step"])
                             state.emit("chat", id=cid, busy=True, step=run["step"])
                 elif msg.get("type") == "result":
                     final = msg
@@ -16310,6 +16429,8 @@ def chat_turn_work(state, c, argv, prompt):
             error = str(final.get("result") or final.get("subtype") or "the turn failed")[:400]
     except OSError as e:
         error = f"couldn't run claude: {e}"
+    if run.get("abandoned"):  # Stop let go of it while it was stuck: its chat has moved on without it
+        return
     reply = str(final.get("result") or "").strip() if final and not error else ""
     reply = reply or "\n\n".join(texts)
     cost = float(final.get("total_cost_usd") or 0) if final else 0.0
@@ -16345,7 +16466,9 @@ def chat_turn_work(state, c, argv, prompt):
         c["cost"] = round(c.get("cost", 0) + cost, 4)
     change_chat(state, cid, keep)
     with state.cond:
-        state.chat_runs.pop(cid, None)
+        if state.chat_runs.get(cid) is run:
+            state.chat_runs.pop(cid, None)
+    run_done(cid)
     state.emit("chat", id=cid, busy=False, done=True, ok=not error, error=error)
     if c.get("kind") == "mrwork":  # the branch has probably moved: the page reads its state again
         if MRS_KEY.match(str(c.get("mr", ""))):
@@ -16357,14 +16480,119 @@ def chat_turn_work(state, c, argv, prompt):
 
 
 def chat_stop(state, cid):
-    """Stop the turn a chat is answering (or its summary). False when it isn't answering."""
+    """Stop the turn a chat is answering (or its summary), wherever it runs: here; in another Tatty window (its
+    claude is ended, and that window finishes the turn as stopped); or in a terminal (Open in terminal: its claude is
+    ended). A turn that is stuck (its claude has ended but the answer never came back) is let go of. False when
+    nothing was answering it."""
     run = state.chat_runs.get(cid)
     if not run:
+        other = run_elsewhere(state, cid)
+        if other and other.get("pid"):
+            kill_pid(other["pid"])
+            if other.get("kind") == "terminal" or other["state"] == "ended":
+                with contextlib.suppress(OSError, ValueError):
+                    liverun.clear(running_dir(), cid)
+            state.emit("chat", id=cid, busy=False, done=True, ok=False, error="Stopped.")
+            return True
         return False
     run["cancelled"] = True
-    if run.get("proc"):
-        kill_tree(run["proc"])
+    p = run.get("proc")
+    if p is not None:
+        kill_tree(p)
+    if p is not None and p.poll() is not None:  # ended: its answer is a moment away, or it is stuck and never comes
+        for _ in range(30):
+            if state.chat_runs.get(cid) is not run:
+                return True
+            time.sleep(0.1)
+        abandon_turn(state, cid, run)
     return True
+
+
+def abandon_turn(state, cid, run):
+    """Let go of a stuck turn: its claude has ended but its worker never got the answer, so it never will (what holds
+    its output is out of reach). The chat says it was stopped, and can be sent to again."""
+    with state.cond:
+        if state.chat_runs.get(cid) is not run:
+            return
+        run["abandoned"] = True
+        state.chat_runs.pop(cid, None)
+    run_done(cid)
+    change_chat(state, cid, lambda c: c["messages"].append(
+        {"role": "error", "text": "Stopped: its claude had ended, but the answer never came back.", "ts": time.time()}))
+    state.emit("chat", id=cid, busy=False, done=True, ok=False, error="Stopped.")
+    on = run.get("brainstorm")
+    if on:
+        state.emit("brainstorm", name=on[0], what="turn", section=on[1], done=True, applied=False)
+
+
+def chat_terminal(state, cid):
+    """Open a chat's conversation in a terminal, to see what is really going on (Open in terminal): (http code, answer).
+    When nothing is answering it: claude --resume on it, in its folder, on its model and with the folders a turn is
+    given. While it is open there Tatty sends nothing to it: the terminal writes its own run file (see liverun), naming
+    its shell, and removes it when claude ends. While a turn is running (or stuck): a window that follows the
+    conversation as it is written, read only (chat_watch.py), so nothing is said to it twice at once.
+    TATTY_DRYRUN=1 writes the script but opens nothing (its path is in the answer)."""
+    import shlex
+    c = read_chat(cid)
+    if not c:
+        return 404, {"error": "no such chat"}
+    live = chat_live(state, c)
+    if live["state"] == "terminal":
+        return 409, {"error": "It is open in a terminal already."}
+    sid = str(c.get("claudeSession") or "")
+    if not os.path.isdir(c.get("project") or ""):
+        return 400, {"error": f"The chat's folder isn't there any more: {c.get('project')}"}
+    q = shlex.quote
+    title = f"Tatty: {c.get('title') or 'chat'}"[:80]
+    runf = (running_dir() / f"{cid}.json").as_posix()
+    lines = ["#!/usr/bin/env bash", "export MSYS2_ARG_CONV_EXCL='*'", f"printf '\\033]0;%s\\007' {q(title)}",
+             f"cd {q(Path(c['project']).as_posix())} || exit 1"]
+    if live["state"] in LIVE_BUSY:
+        mode = "watch"
+        py = Path(sys.executable)
+        if py.name.lower() == "pythonw.exe":
+            py = py.with_name("python.exe")
+        run = " ".join(q(a) for a in [py.as_posix(), (HERE / "chat_watch.py").as_posix(), sid,
+                                       "--config", config_dir().as_posix(), "--running", runf])
+        lines += [run, "read -r -p 'Press Enter to close this window. ' _"]
+    else:
+        mode = "resume"
+        if not conversation_exists(sid):
+            return 409, {"error": "This session has no conversation yet: send it a message first."}
+        claude = claude_path()
+        if not claude:
+            return 501, {"error": NO_CLAUDE}
+        args = [] if installed() else ["--plugin-dir", PLUGIN.as_posix()]
+        args += managed_plugin_dirs()
+        turn = chat_argv(state, claude, c)  # (its model and effort, and the folders a turn may read)
+        for i, a in enumerate(turn[:-1]):
+            if a in ("--model", "--effort", "--add-dir"):
+                args += [a, turn[i + 1]]
+        run = " ".join(q(a) for a in [*(["bash"] if claude.endswith(".sh") else []), Path(claude).as_posix(), *args, "--resume", sid])
+        lines += [f"run={q(runf)}",
+                  "pid=$(cat /proc/$$/winpid 2>/dev/null || echo $$)",  # (Windows' pid of this shell, under Git Bash)
+                  "printf '" + '{"kind":"terminal","chat":"%s","pid":%s,"started":%s}' + "\\n' " + q(cid)
+                  + ' "$pid" "$(date +%s)" >"$run.tmp" && mv -f "$run.tmp" "$run"',
+                  "trap 'rm -f \"$run\"' EXIT",
+                  "echo 'This is the conversation Tatty has with this session. While it is open here, Tatty sends nothing to it.'",
+                  "echo 'Replies here are not shown in Tatty, and a brainstorm block written here is not applied there.'",
+                  run]
+        # until the terminal names its shell (TERMINAL_START seconds at most), this server holds it for it
+        with contextlib.suppress(OSError, ValueError):
+            liverun.write(running_dir(), cid, {"kind": "terminal", "chat": cid, "server": os.getpid(),
+                                               "serverMark": SERVER_MARK, "started": time.time()})
+    script = "\n".join(lines) + "\n"
+    manual = f"cd {q(Path(c['project']).as_posix())} && {run}"
+    if os.environ.get("TATTY_DRYRUN") == "1":
+        out = Path(os.environ.get("TEMP") or os.environ.get("TMPDIR") or "/tmp") / f"tatty-chat-{cid}.sh"
+        out.write_text(script, encoding="utf-8", newline="\n")
+        return 200, {"ok": True, "mode": mode, "script": out.as_posix(), "said": f"Would run: {manual}"}
+    ok, said = open_terminal(state, c["project"], f"tatty-chat-{cid}.sh", script, manual)
+    if not ok and mode == "resume":
+        with contextlib.suppress(OSError, ValueError):
+            liverun.clear(running_dir(), cid, server=os.getpid())
+    state.emit("chat", id=cid, busy=mode == "resume" and ok, terminal=True)
+    return 200, {"ok": ok, "mode": mode, "said": said}
 
 
 def chat_close(state, cid):
@@ -18103,6 +18331,13 @@ class Handler(BaseHTTPRequestHandler):
             return self.send(200, chat_view(st, c)) if c else self.send(404, {"error": "no such chat"})
         if path == "/api/chat/projects":
             return self.send(200, chat_projects(st))
+        if path == "/api/chat/live":  # (no messages: the page asks every few seconds)
+            c = read_chat(q.get("id", [""])[0])
+            if not c:
+                return self.send(404, {"error": "no such chat"})
+            v = chat_view(st, c, full=False)
+            return self.send(200, {"id": c["id"], "busy": v["busy"], "step": v["step"], "live": v["live"],
+                                   "server": {"pid": os.getpid(), "window": instance_id()}})
         if path == "/api/intake/info":
             return self.send(200, intake_info(st))
         if path == "/api/intake/branch":
@@ -18725,6 +18960,9 @@ class Handler(BaseHTTPRequestHandler):
             return self.send(code, answer)
         if path == "/api/chat/stop":
             return self.send(200, {"ok": chat_stop(st, str(b.get("id", "")))})
+        if path == "/api/chat/terminal":
+            code, answer = chat_terminal(st, str(b.get("id", "")))
+            return self.send(code, answer)
         if path == "/api/chat/close":
             code, answer = chat_close(st, str(b.get("id", "")))
             return self.send(code, answer)

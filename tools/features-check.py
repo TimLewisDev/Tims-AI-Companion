@@ -4165,6 +4165,9 @@ def brainstorm_steps(p, res):
     press("#bs-start")
     ck["Start sends the first message, and the playback comes back with quick picks"] = wait(p, has_pick("Mostly"), 120)
     ck["the reply is Tatty's, with no block showing"] = p.js("(() => { const m = [...document.querySelectorAll('.bs-chat .chat-msg.claude')].pop(); return !!m && m.querySelector('.who').textContent === 'Tatty' && !m.textContent.includes('tatty-brainstorm'); })()")
+    # the session's live line: what the server sees running, and a way to open the conversation in a terminal
+    ck["the session's live line says it is connected and idle"] = wait(p, "(() => { const l = document.querySelector('.bs-chat .chat-live'); return !!l && l.dataset.state === 'idle' && l.textContent.includes('Connected'); })()")
+    ck["with Open in terminal"] = p.js("(() => { const b = document.querySelector('.bs-chat .chat-live .chat-terminal'); return !!b && b.textContent === 'Open in terminal'; })()")
     pick("Yes")
     ck["after a yes, three sections are proposed"] = wait(p, "document.querySelectorAll('.bs-item.proposed').length === 3", 120)
     ck["the Overview is written, and previewed"] = wait(p, "document.querySelector('.bs-preview .bs-text').innerText.includes('Out of scope')")

@@ -1341,6 +1341,31 @@ contract's "Chats" section; how it is built:
   turn as a stories run's are. Each turn's steps (`chat_step`), its answer (the
   result's text) and its cost are added to the chat's file; an error or "Stopped."
   is a message of its own.
+- **What is really running** is never only in a server's memory (`liverun.py`,
+  `chat_live`). Each turn, and each brainstorm merge, writes
+  `<home>/chats/running/<key>.json` naming the server and the `claude` process
+  doing it (with their start times, so a pid used again isn't taken for it), and
+  removes it at the end. Every Tatty server reads these, so a turn in another
+  Tatty window shows as `elsewhere` and is not sent to twice, and a file whose
+  server or process has gone (Tatty closed part-way, the PC restarted) is cleared
+  the next time it is read. A turn whose `claude` has ended but whose answer
+  never came back (something still holds its output) is `stuck` after
+  `TATTY_CHAT_STUCK_AFTER` (20 s), and Stop lets go of it (`abandon_turn`). A
+  chat whose last message has no answer and nothing running is `unanswered`.
+  `GET /api/chat/live` gives the state without the messages; `chat_view` carries
+  it as `live`, and `busy` follows it.
+- **The live line** (`chatView`'s `live` option, on a brainstorm's planning
+  session and threads): Connected · idle, Answering (step, time, pid), Not
+  responding, Answering in another Tatty window, Open in a terminal, or Can't
+  reach Tatty's server, checked every 4 s; Send it again for an unanswered
+  message.
+- **Open in terminal** (`terminal` option, `/api/chat/terminal`, `chat_terminal`):
+  when nothing is answering, a terminal on `claude --resume <id>` in the chat's
+  folder, on its model and with the folders a turn is given. The terminal's
+  script writes the chat's run file itself (kind `terminal`, its shell's pid) and
+  removes it when claude ends, so Tatty sends nothing to the conversation while
+  it is open there (Stop ends it). While a turn is running it opens
+  `chat_watch.py` instead: the conversation's transcript followed read only.
 - **What is kept:** `<home>/chats/<id>.json` (written through `change_chat`, one
   change at a time): its kind, title, project, feature, the workflow tag it came
   from, the Claude conversation's id, the context, the messages, the cost, and

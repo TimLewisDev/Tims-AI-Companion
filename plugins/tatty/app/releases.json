@@ -1,5 +1,17 @@
 [
  {
+  "version": "0.103.0",
+  "date": "2026-12-30",
+  "commit": "ac9e0fc",
+  "summary": "a brainstorm's session says what is really running, checked against the claude doing it, can be opened in a terminal, and no longer stays \"still answering\" after Tatty or the PC restarts",
+  "notes": [
+   "A live line at the top of a planning session and its threads: Connected · idle, Answering (step, time, pid), Not responding, Answering in another Tatty window, Open in a terminal, or Can't reach Tatty's server, checked every few seconds. A message that was never answered (Tatty closed while it answered) says so, with Send it again.",
+   "What is running is written where every Tatty server can see it and checked against the real process, so two Tatty windows agree, a turn left by a Tatty that was closed part-way is cleared by itself, and Stop lets go of a turn whose claude has ended but whose answer never came back.",
+   "Open in terminal opens the conversation with claude --resume in its folder; Tatty sends nothing to it while it is open there. While an answer is running it opens a read-only window that follows the conversation instead.",
+   "New session during Work in now says the answers are being worked in, and a session pane that couldn't open has Try again (tried again by itself once the part is free) instead of a message that never goes away."
+  ]
+ },
+ {
   "version": "0.102.0",
   "date": "2026-12-29",
   "commit": "6a97369",

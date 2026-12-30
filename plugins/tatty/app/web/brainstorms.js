@@ -393,9 +393,14 @@ const { renderBrainstorms, renderBrainstorm } = (() => {
     slot.replaceChildren(el("p", { class: "dim pad" }, "Opening the planning session…"));
     let r;
     try { r = await api("/api/brainstorm/session", { name: B.name, section: sid, new: !!opts.fresh }); } catch (e) {
-      slot.replaceChildren(el("p", { class: "st missing pad" }, String(e.message || e)));
+      // not a dead end: try again (it is tried again by itself once the part's answer or merge is in), or go back
+      slot.retry = () => { slot.retry = null; mountChat(slot, getB, sid, opts); };
+      slot.replaceChildren(el("div", { class: "pad bs-chat-failed" }, el("p", { class: "st missing" }, String(e.message || e)),
+        el("button", { type: "button", id: "bs-chat-retry", onclick: () => slot.retry && slot.retry() }, "Try again"), " ",
+        opts.fresh ? el("button", { type: "button", onclick: () => { slot.retry = null; mountChat(slot, getB, sid, {}); } }, "Back to the open session") : ""));
       return null;
     }
+    slot.retry = null;
     const p = B.parts[sid];
     const picks = el("div", { class: "bs-picks", id: "bs-picks" });
     const starter = sid === "overview"
@@ -404,7 +409,7 @@ const { renderBrainstorms, renderBrainstorm } = (() => {
     let view = null, lastChat = null;
     const pendKey = `tt-bs-send:${B.name}:${sid}`; // a message waiting to go, from an open question (it goes once the session is free)
     const draftKey = `tt-bs-draft:${B.name}:${sid}`; // the message being written in this part's session box
-    const vopts = { bare: true,
+    const vopts = { bare: true, live: true, terminal: true,
       placeholder: "Say it in your own words…  (Enter sends, Shift+Enter for a new line)",
       empty: sid === "overview"
         ? "Tell Tatty what the feature is, in your own words, or press Start and it reads the sources first. It plays back what it understood, writes the Overview once you agree, and proposes the sections."
@@ -551,7 +556,7 @@ const { renderBrainstorms, renderBrainstorm } = (() => {
       if (id !== "main" && (!threadView || threadView.id !== id)) {
         const t = threads.find(x => x.id === id);
         const picks = el("div", { class: "bs-picks" });
-        threadView = chatView(id, { bare: true, placeholder: "Answer in your own words…  (Enter sends, Shift+Enter for a new line)",
+        threadView = chatView(id, { bare: true, live: true, terminal: true, placeholder: "Answer in your own words…  (Enter sends, Shift+Enter for a new line)",
           empty: "This thread settles one question. It looks at the code first, plays back the answer, and once you agree, the answer waits in the tray to be worked into the text with the others.",
           onDraw: chat => {
             const form = threadView && threadView.node.querySelector(".chat-form");
@@ -759,6 +764,7 @@ const { renderBrainstorms, renderBrainstorm } = (() => {
       if (ev.type !== "brainstorm" || ev.name !== name) return;
       if (ev.done && ev.merged !== undefined && (ev.section === (section || "overview") || !section))
         say(ev.error ? "Couldn't work the answers in: " + ev.error : `Worked ${ev.merged} ${ev.merged === 1 ? "answer" : "answers"} into the text.`, !!ev.error);
+      if (ev.done && chatSlot.retry && ev.section === (section || "overview")) setTimeout(() => chatSlot.retry && chatSlot.retry(), 300);
       clearTimeout(timer);
       timer = setTimeout(reload, 250);
     };

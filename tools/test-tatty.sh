@@ -6005,6 +6005,16 @@ if [ -n "$HAVE_LLMS" ]; then
 	post /api/settings '{"providerEnabled":{"claude":true}}' >/dev/null
 fi
 [ "$(cpost /api/chat/say "{\"id\":\"$C1\",\"text\":\"Again\"}")" = 409 ] && ok "one turn at a time" || bad "one turn at a time"
+# what is really running: the server's look at the claude doing the turn, written where every Tatty server sees it
+get "/api/chat/live?id=$C1" >"$T/c"
+[ "$(pick "$T/c" "(d['busy'], d['live']['state'], bool(d['live']['pid']))")" = "(True, 'answering', True)" ] &&
+	ok "live: an answering chat names its claude" || bad "live: an answering chat names its claude" "$(head -c 300 "$T/c")"
+[ "$(pick "$TATTY_HOME/chats/running/$C1.json" "(d['kind'], d['chat'], bool(d['pid']), bool(d['server']))")" = "('turn', '$C1', True, True)" ] &&
+	ok "live: the turn is written down for other Tatty windows" || bad "live: the turn is written down for other Tatty windows" "$(cat "$TATTY_HOME/chats/running/$C1.json" 2>&1)"
+post /api/chat/terminal "{\"id\":\"$C1\"}" >"$T/c"
+[ "$(pick "$T/c" "d['mode']")" = watch ] && ok "terminal: while it answers, a terminal only watches" || bad "terminal: while it answers, a terminal only watches" "$(head -c 300 "$T/c")"
+has "terminal: following its conversation" "$(pick "$T/c" "d['script']")" "chat_watch.py"
+has "terminal: by its session" "$(pick "$T/c" "d['script']")" "$SID"
 [ "$(cpost /api/chat/say "{\"id\":\"$C2\",\"text\":\"Meanwhile\"}")" = 202 ] && ok "but another chat may answer meanwhile" || bad "but another chat may answer meanwhile"
 post /api/chat/stop "{\"id\":\"$C1\"}" >"$T/c"
 has "stop" "$T/c" '"ok": true'
@@ -6014,6 +6024,54 @@ get "/api/chat?id=$C1" >"$T/c"
 post /api/chat/stop "{\"id\":\"$C2\"}" >/dev/null
 chat_done "$C2" 3
 rm -f "$T/chat-slow"
+[ ! -f "$TATTY_HOME/chats/running/$C1.json" ] && ok "live: an ended turn is taken off" || bad "live: an ended turn is taken off"
+get "/api/chat/live?id=$C1" >"$T/c"
+[ "$(pick "$T/c" "(d['busy'], d['live']['state'])")" = "(False, 'idle')" ] && ok "live: then it is idle" || bad "live: then it is idle" "$(head -c 300 "$T/c")"
+cl_winpid() { cat "/proc/$1/winpid" 2>/dev/null || echo "$1"; }
+cl_run() { printf '%s' "$2" >"$TATTY_HOME/chats/running/$1.json"; }
+# a turn another Tatty window is answering (its server and claude are running): this one says so, sends nothing, and Stop ends it
+sleep 60 & CL_OTHER=$!
+cl_run "$C1" "{\"kind\":\"turn\",\"chat\":\"$C1\",\"server\":$(cl_winpid $CL_OTHER),\"pid\":$(cl_winpid $CL_OTHER),\"started\":1,\"step\":\"Reading x.md\"}"
+get "/api/chat/live?id=$C1" >"$T/c"
+[ "$(pick "$T/c" "(d['busy'], d['live']['state'], d['live']['step'])")" = "(True, 'elsewhere', 'Reading x.md')" ] &&
+	ok "live: a turn in another Tatty window shows here" || bad "live: a turn in another Tatty window shows here" "$(head -c 300 "$T/c")"
+[ "$(cpost /api/chat/say "{\"id\":\"$C1\",\"text\":\"Both?\"}")" = 409 ] && has "live: and nothing is sent beside it" "$T/j" "Another Tatty window" ||
+	bad "live: and nothing is sent beside it" "$(cat "$T/j")"
+post /api/chat/stop "{\"id\":\"$C1\"}" >"$T/c"
+has "live: Stop reaches it" "$T/c" '"ok": true'
+sleep 1
+kill -0 $CL_OTHER 2>/dev/null && { bad "live: its claude is ended"; kill $CL_OTHER 2>/dev/null; } || ok "live: its claude is ended"
+wait $CL_OTHER 2>/dev/null
+# one left by a Tatty that isn't running any more (closed part-way, or the PC restarted): nothing looks busy, and it is cleared
+cl_run "$C1" "{\"kind\":\"turn\",\"chat\":\"$C1\",\"server\":4999999,\"pid\":4999998,\"started\":1}"
+get "/api/chat/live?id=$C1" >"$T/c"
+[ "$(pick "$T/c" "(d['busy'], d['live']['state'])")" = "(False, 'idle')" ] && ok "live: a left-over turn isn't busy" || bad "live: a left-over turn isn't busy" "$(head -c 300 "$T/c")"
+[ ! -f "$TATTY_HOME/chats/running/$C1.json" ] && ok "live: and is cleared" || bad "live: and is cleared"
+# the last message never answered (Tatty closed while it answered): idle, and says so
+$PY -c "import json, sys; p = sys.argv[1]; c = json.load(open(p, encoding='utf-8')); c['messages'].append({'role': 'you', 'text': 'Lost one', 'ts': 1}); json.dump(c, open(p, 'w', encoding='utf-8'))" "$TATTY_HOME/chats/$C1.json"
+get "/api/chat/live?id=$C1" >"$T/c"
+[ "$(pick "$T/c" "(d['busy'], d['live']['state'])")" = "(False, 'unanswered')" ] && ok "live: an unanswered message is shown as one" || bad "live: an unanswered message is shown as one" "$(head -c 300 "$T/c")"
+# Open in terminal: claude --resume on its conversation, in its folder; while it is open there, Tatty sends nothing to it
+post /api/chat/terminal "{\"id\":\"$C1\"}" >"$T/c"
+[ "$(pick "$T/c" "d['mode']")" = resume ] && ok "terminal: when idle, it opens the conversation" || bad "terminal: when idle, it opens the conversation" "$(head -c 300 "$T/c")"
+CL_SH=$(pick "$T/c" "d['script']")
+has "terminal: resumed by its session" "$CL_SH" "--resume $SID"
+has "terminal: in its folder" "$CL_SH" "chatproj"
+get "/api/chat/live?id=$C1" >"$T/c"
+[ "$(pick "$T/c" "d['live']['state']")" = terminal ] && ok "terminal: held while it opens" || bad "terminal: held while it opens" "$(head -c 300 "$T/c")"
+[ "$(cpost /api/chat/say "{\"id\":\"$C1\",\"text\":\"Here too?\"}")" = 409 ] && has "terminal: nothing is sent while it is open there" "$T/j" "open in a terminal" ||
+	bad "terminal: nothing is sent while it is open there" "$(cat "$T/j")"
+[ "$(cpost /api/chat/terminal "{\"id\":\"$C1\"}")" = 409 ] && ok "terminal: one at a time" || bad "terminal: one at a time" "$(cat "$T/j")"
+# the script itself, with a short sleep for claude: it names its shell while claude runs and takes its file off after
+sed '$d' "$CL_SH" >"$T/cl-term.sh" && echo 'sleep 4' >>"$T/cl-term.sh"
+bash "$T/cl-term.sh" >/dev/null 2>&1 & CL_TERM=$!
+sleep 1.5
+[ "$(pick "$TATTY_HOME/chats/running/$C1.json" "(d['kind'], 'server' in d, d['pid'] > 0)")" = "('terminal', False, True)" ] &&
+	ok "terminal: the shell names itself" || bad "terminal: the shell names itself" "$(cat "$TATTY_HOME/chats/running/$C1.json" 2>&1)"
+get "/api/chat/live?id=$C1" >"$T/c"
+[ "$(pick "$T/c" "(d['busy'], d['live']['state'])")" = "(True, 'terminal')" ] && ok "terminal: shown as open there" || bad "terminal: shown as open there" "$(head -c 300 "$T/c")"
+wait $CL_TERM
+[ ! -f "$TATTY_HOME/chats/running/$C1.json" ] && ok "terminal: closing it frees the chat" || bad "terminal: closing it frees the chat"
 # closing a chat's tab
 [ "$(cpost /api/chat/close "{\"id\":\"$C1\"}")" = 200 ] && ok "close a chat" || bad "close a chat"
 get /api/chats >"$T/c"
@@ -6441,6 +6499,21 @@ bs_merged 2 && [ "$(pick "$T/ev" "[e['error'] != '' for e in d if e['type'] == '
 bsget
 [ "$(pick "$T/bv" "[a['question'] for a in d['parts']['collecting']['answers']]")" = "['Guests?']" ] && ok "merge: and the answers stay waiting" || bad "merge: and the answers stay waiting"
 grep -q 'Only the owner collects' "$BD/sections/collecting.md" && ok "merge: and the text as it was" || bad "merge: and the text as it was"
+# answers being worked in by another Tatty window (its run file, see liverun): this window sees the part busy, and says why
+sleep 60 & BS_OTHER=$!
+BS_KEY=$($PY -c "import hashlib; print('m-' + hashlib.sha1('Craft\\0collecting'.encode()).hexdigest()[:16])")
+mkdir -p "$TATTY_HOME/chats/running"
+printf '{"kind":"merge","server":%s,"pid":%s,"started":1,"brainstorm":["Craft","collecting"]}' "$(cat /proc/$BS_OTHER/winpid 2>/dev/null || echo $BS_OTHER)" \
+	"$(cat /proc/$BS_OTHER/winpid 2>/dev/null || echo $BS_OTHER)" >"$TATTY_HOME/chats/running/$BS_KEY.json"
+bsget
+[ "$(pick "$T/bv" "d['parts']['collecting']['busy']")" = True ] && ok "merge elsewhere: the part is busy here too" || bad "merge elsewhere: the part is busy here too" "$(pick "$T/bv" "d['parts']['collecting']['busy']")"
+[ "$(bcode /api/brainstorm/session '{"name":"Craft","section":"collecting","new":true}')" = 409 ] && has "merge elsewhere: a new session waits, saying it is the merge" "$T/bj" "working answers into" ||
+	bad "merge elsewhere: a new session waits, saying it is the merge" "$(cat "$T/bj")"
+[ "$(bcode /api/brainstorm/merge '{"name":"Craft","section":"collecting"}')" = 423 ] && ok "merge elsewhere: not worked in twice" || bad "merge elsewhere: not worked in twice" "$(cat "$T/bj")"
+kill $BS_OTHER 2>/dev/null; wait $BS_OTHER 2>/dev/null
+bsget
+[ "$(pick "$T/bv" "d['parts']['collecting']['busy']")" = False ] && [ ! -f "$TATTY_HOME/chats/running/$BS_KEY.json" ] &&
+	ok "merge elsewhere: once that window has gone, the part is free" || bad "merge elsewhere: once that window has gone, the part is free"
 rm -f "$T/intake-out" "$T/merge-out"
 fi
 if section compactchat; then
