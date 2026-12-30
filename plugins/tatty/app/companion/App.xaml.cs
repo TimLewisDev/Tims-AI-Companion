@@ -138,7 +138,7 @@ namespace TtCompanion
                     StandPoppedAgain();
                 };
                 // the project's own Tatty on the perch is clicked as he is on the desktop, and has his own menu
-                perch.Clicked += name => { if (name.Length == 0) ToggleBubble(); else OpenFeature(name); };
+                perch.Clicked += name => { if (name.Length == 0) OpenHome(); else OpenFeature(name); };
                 perch.RightClicked += name => { if (name.Length == 0) ShowMenu(); else ShowFeatureMenu(name); };
             }
             // The button that is always there, whether or not anything is on screen.
@@ -516,6 +516,11 @@ namespace TtCompanion
                 if (!quiet) sounds.Play(big ? Sounds.Cue.Complete : Sounds.Cue.Milestone);
                 return;
             }
+            if (out_ == null && PerchOn) // news no Tatty on the perch owns: the chime, nobody acts it out
+            {
+                if (!quiet) sounds.Play(big ? Sounds.Cue.Complete : Sounds.Cue.Milestone);
+                return;
+            }
             var who = out_ ?? tatty;
             who.Celebrate(big);
             effects.PlaceOn(who);
@@ -529,7 +534,9 @@ namespace TtCompanion
         private void Asked()
         {
             var who = Caller();
-            if (who != null || !(PerchOn && !string.IsNullOrEmpty(calling) && perch!.Alert(calling))) (who ?? tatty).Alert();
+            if (who != null) who.Alert();
+            else if (PerchOn) { if (!string.IsNullOrEmpty(calling)) perch!.Alert(calling); }
+            else tatty.Alert();
             sounds.Play(Sounds.Cue.Question);
         }
 
@@ -979,6 +986,7 @@ namespace TtCompanion
             settings.Lively = now.Lively;
             Motion.Chosen = now.Lively;
             settings.StayVisible = now.StayVisible;
+            if (settings.PerchOwn != now.PerchOwn) { settings.PerchOwn = now.PerchOwn; if (perch != null) ShowPerch(); }
             if (settings.PerchEdge != now.PerchEdge || settings.PerchAlong != now.PerchAlong || settings.PerchScreen != now.PerchScreen)
             {
                 settings.PerchEdge = now.PerchEdge; settings.PerchAlong = now.PerchAlong; settings.PerchScreen = now.PerchScreen;
@@ -1084,14 +1092,15 @@ namespace TtCompanion
             bool want = perch.HasSlots && !perchPutAway;
             if (want && !perch.IsVisible) perch.Show();
             else if (!want && perch.IsVisible) perch.Hide();
-            if (want && calling != "" && tatty.IsVisible) Tuck(tatty);
+            if (want && tatty.IsVisible) Tuck(tatty);
             else if (!perch.HasSlots && settings.StayVisible && !perchPutAway && !tatty.IsVisible) { tatty.Show(); PlaceTatty(); }
         }
 
         // Who stands on the perch: the project's own Tatty first ("", under the project's name), then the features.
         private List<PerchFeature> PerchSlots()
         {
-            var all = new List<PerchFeature> { new PerchFeature { Name = "", Title = projectName.Length > 0 ? projectName : "Tatty" } };
+            var all = new List<PerchFeature>();
+            if (settings.PerchOwn) all.Add(new PerchFeature { Name = "", Title = projectName.Length > 0 ? projectName : "Tatty" });
             all.AddRange(perched);
             return all;
         }
@@ -1101,10 +1110,7 @@ namespace TtCompanion
         private void TellPerch()
         {
             if (perch == null || !PerchOn) return;
-            bool Theirs(string tag) => perched.Any(f => f.Tags.Contains(tag));
-            int ownAsks = openAsks.Count(id => PerchOfAsk(id) == null);
-            var ownOops = oopsOf.Where(kv => !Theirs(kv.Key)).Select(kv => kv.Value).DefaultIfEmpty(DateTime.MinValue).Max();
-            perch.SetDoing("", Doing(tag => !Theirs(tag), ownAsks, ownOops), ownAsks);
+            perch.SetDoing("", "idle", 0); // the project's own Tatty only leads to the home page: no news is his
             foreach (var f in perched)
             {
                 int asks = openAsks.Count(id => PerchOfAsk(id) == f.Name) + f.Decide; // (a decision waits on him as a question does)
@@ -1144,8 +1150,7 @@ namespace TtCompanion
             if (!HasAvatar) return null;
             if (!PerchOn) return tatty;
             if (!string.IsNullOrEmpty(calling) && popped.TryGetValue(calling, out var w)) return w;
-            if (calling == "" || !perch!.HasSlots) return tatty;
-            return null;
+            return null; // the perch is on: the project's own Tatty never pops out or acts news out
         }
 
         // Whether a Tatty is out for the news, so the tuck's clock runs even with no bubble to tuck.
@@ -1249,6 +1254,24 @@ namespace TtCompanion
             bubble.Post("go:" + (open.StartsWith('#') ? open : "#feature/" + Uri.EscapeDataString(name)));
         }
 
+        // The project's own Tatty on the perch clicked: the full panel, on the home page.
+        private void OpenHome()
+        {
+            perch?.Poke("");
+            PopUp(activate: false);
+            if (bubble.IsExpanded) Native.BringToFront(bubble); else bubble.SetExpanded(true);
+            bubble.Activate();
+            bubble.Post("go:#home");
+        }
+
+        // The project's own Tatty on the perch, on or off (his menu, the perch's Taskbar perch submenu).
+        private void SetPerchOwn(bool on)
+        {
+            settings.PerchOwn = on;
+            settings.Save();
+            ShowPerch();
+        }
+
         // A feature's look, from the page: {feature, art}.
         private void PerchLook(string? arg)
         {
@@ -1308,6 +1331,11 @@ namespace TtCompanion
                 if (refresh) freshen += () => item.Checked = settings.Perch == id;
                 m.DropDownItems.Add(item);
             }
+            m.DropDownItems.Add(new Forms.ToolStripSeparator());
+            var own = new Forms.ToolStripMenuItem("Show the main Tatty (opens the home page)") { Checked = settings.PerchOwn, CheckOnClick = true };
+            own.CheckedChanged += (_, _) => { if (!telling && settings.PerchOwn != own.Checked) SetPerchOwn(own.Checked); };
+            if (refresh) freshen += () => own.Checked = settings.PerchOwn;
+            m.DropDownItems.Add(own);
             // where it stands: drag it to move it along an edge or to another; these snap it to one
             m.DropDownItems.Add(new Forms.ToolStripSeparator());
             var moveTo = new Forms.ToolStripMenuItem("Move to");

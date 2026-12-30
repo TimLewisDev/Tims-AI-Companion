@@ -362,11 +362,7 @@ namespace TtCompanion
             var f = s.F;
             if (s.Name.Length == 0) // the project's own Tatty
             {
-                var own = new List<string> { $"{f.Title}: this project's Tatty" };
-                own.Add(Doings.TryGetValue(s.Doing, out var o) ? o : "Features join him here while they run, or when pinned");
-                if (s.Asks > 0) own.Add(s.Asks == 1 ? "A question waits for you" : $"{s.Asks} questions wait for you");
-                own.Add("Click to open Tatty · right-click for his menu");
-                return string.Join("\n", own);
+                return $"{f.Title}: Tatty's home page\nClick to open it · right-click for his menu";
             }
             string doing = Doings.TryGetValue(s.Doing, out var d) ? d : f.Live ? "Between turns" : f.Pinned ? "Pinned: no session running" : "Resting: no session running";
             var lines = new List<string> { !f.IsFeature ? f.Title : f.Title.Length > 0 ? $"{f.Name} · {f.Title}" : f.Name };

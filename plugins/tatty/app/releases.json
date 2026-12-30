@@ -1,5 +1,16 @@
 [
 {
+  "version": "0.121.0",
+  "date": "2026-12-30",
+  "commit": "d2b0d2d",
+  "summary": "the project's own Tatty on the perch only opens the home page, and can be turned off",
+  "notes": [
+   "The project's own Tatty on the perch no longer pops out or acts out the news of the features beside him. A question no feature owns shows the bubble over the perch, and a milestone no feature owns only plays its chime.",
+   "Clicking him opens the full panel on the home page. He always looks idle, with no badge.",
+   "New in the Taskbar perch menu: Show the main Tatty, to take him off the perch or put him back."
+  ]
+ },
+{
   "version": "0.120.0",
   "date": "2026-12-30",
   "commit": "519e44e",

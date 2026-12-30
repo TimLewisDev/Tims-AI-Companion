@@ -58,6 +58,10 @@ namespace TtCompanion
         // Where the perch stands (dragged there): the screen edge it is anchored to ("bottom", "top", "left" or
         // "right"), how far along that edge its far end is (0..1 of the work area's width, or of its height on a
         // side; -1: the default, beside the tray), and the monitor ("" : the taskbar's).
+        // Whether the project's own Tatty (first on the perch, under the project's name) is there at all:
+        // he is only a way into the app (the home page) and plays none of the features' news.
+        public bool PerchOwn { get; set; } = true;
+
         public string PerchEdge { get; set; } = "bottom";
         public double PerchAlong { get; set; } = -1;
         public string PerchScreen { get; set; } = "";
