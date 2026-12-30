@@ -19,13 +19,30 @@ namespace TtCompanion
     // the tops of their heads showing, rising while the pointer is over them).
     internal enum PerchSize { Full, Small, Hidden }
 
-    // A feature on the perch, as /api/perch tells it (server.py's "the taskbar perch").
+    // A feature (or other work: a document review, a brainstorm…) on the perch, as /api/perch tells it
+    // (server.py's "the taskbar perch"). Mode: the one it was started in (engineering, design, production,
+    // qa), whose colour he wears; Kind: "feature" or what else it is; Open: the page it opens on (a hash
+    // route); Chip: the short name above him.
     internal sealed class PerchFeature
     {
-        public string Name = "", Title = "", Stage = "";
+        public string Name = "", Title = "", Stage = "", Mode = "", Kind = "", Open = "", Chip = "";
         public string[] Tags = Array.Empty<string>();
         public string[] Asks = Array.Empty<string>();
         public bool Live, Pinned;
+        public bool IsFeature => Kind.Length == 0 || Kind == "feature";
+    }
+
+    // The colours of the modes (App.xaml's TtAccent<Mode>). TtAccent itself is the mode open in the page;
+    // a Tatty for work started in a mode wears that mode's colour instead, by a TtAccent of his own.
+    internal static class ModeAccent
+    {
+        public static void Wear(FrameworkElement e, string mode)
+        {
+            if (string.IsNullOrEmpty(mode)) { e.Resources.Remove("TtAccent"); return; }
+            var key = "TtAccent" + char.ToUpperInvariant(mode[0]) + mode.Substring(1);
+            if (Application.Current?.TryFindResource(key) is Brush b) e.Resources["TtAccent"] = b;
+            else e.Resources.Remove("TtAccent");
+        }
     }
 
     // The taskbar perch: the project's own Tatty (the slot named "", under the project's name) and a
@@ -228,7 +245,9 @@ namespace TtCompanion
 
         private void Tell(Slot s)
         {
-            s.ChipText.Text = s.Name.Length > 0 ? ChipOf(s.Name) : s.F.Title; // (the project's own Tatty: the project's name)
+            s.ChipText.Text = s.Name.Length == 0 ? s.F.Title : s.F.Chip.Length > 0 ? s.F.Chip : ChipOf(s.Name); // (the project's own Tatty: the project's name)
+            // his figure and chip in the colour of the mode his work was started in (the project's own Tatty: the mode open)
+            ModeAccent.Wear(s.Wrap, s.Name.Length == 0 ? "" : s.F.Mode);
             s.Badge.Visibility = s.Asks > 0 ? Visibility.Visible : Visibility.Collapsed;
             s.BadgeText.Text = s.Asks > 1 ? (s.Asks > 9 ? "9+" : s.Asks.ToString()) : "!";
             s.Wrap.Opacity = s.Out ? 0.3 : s.Name.Length == 0 || s.F.Live || s.Asks > 0 ? 1 : 0.8;
@@ -261,7 +280,7 @@ namespace TtCompanion
                 return string.Join("\n", own);
             }
             string doing = Doings.TryGetValue(s.Doing, out var d) ? d : f.Live ? "Between turns" : f.Pinned ? "Pinned: no session running" : "Resting: no session running";
-            var lines = new List<string> { f.Title.Length > 0 ? $"{f.Name} · {f.Title}" : f.Name };
+            var lines = new List<string> { !f.IsFeature ? f.Title : f.Title.Length > 0 ? $"{f.Name} · {f.Title}" : f.Name };
             lines.Add(f.Stage.Length > 0 ? $"{f.Stage} · {doing}" : doing);
             if (s.Asks > 0) lines.Add(s.Asks == 1 ? "A question waits for you" : $"{s.Asks} questions wait for you");
             if (s.Out) lines.Add("Popped out: right-click to put him back");

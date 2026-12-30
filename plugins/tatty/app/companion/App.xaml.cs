@@ -79,7 +79,7 @@ namespace TtCompanion
         private readonly Dictionary<string, (string Tag, string Feature)> askFrom = new(); // open question -> its session and feature
         private readonly List<string> askOrder = new();                    // the open questions, oldest first
         private readonly Dictionary<string, DateTime> oopsOf = new();      // session tag -> until when its failed tool shows
-        private bool perchStale = true, perchFetching, perchPutAway;
+        private bool perchStale = true, perchFetching, perchPutAway, perchWorkNews;
         private DateTime perchFetched = DateTime.MinValue, looksAsked = DateTime.MinValue;
         private bool PerchOn => HasAvatar && settings.Perch != "off";
 
@@ -398,6 +398,9 @@ namespace TtCompanion
                     anything = true;
                     string type = ev.GetProperty("type").GetString() ?? "";
                     if (type is "session" or "ask" or "answered" or "pins" or "perch" or "wallet") perchStale = true;
+                    // other work on the perch (a design review, a brainstorm, stories, a chat, an MR agent): these come
+                    // with every step, so they ask for the perch again a few seconds apart at most
+                    else if (type is "docreview" or "stories" or "brainstorm" or "chat" or "mrs") perchWorkNews = true;
                     if (type == "ask")
                     {
                         string id = ev.GetProperty("id").GetString() ?? "";
@@ -432,6 +435,7 @@ namespace TtCompanion
                 // each is doing, and who pops out for the news. Before the news, so the right one says it.
                 if (PerchOn)
                 {
+                    if (perchWorkNews && DateTime.UtcNow - perchFetched > TimeSpan.FromSeconds(3)) { perchWorkNews = false; perchStale = true; }
                     if (perchStale && (question || finished != null || first)) await RefreshPerch();
                     else if (perchStale || DateTime.UtcNow - perchFetched > TimeSpan.FromSeconds(20)) _ = RefreshPerch();
                     TellPerch();
@@ -979,6 +983,7 @@ namespace TtCompanion
                     list.Add(new PerchFeature
                     {
                         Name = Str(f, "name"), Title = Str(f, "title"), Stage = Str(f, "stage"),
+                        Mode = Str(f, "mode"), Kind = Str(f, "kind"), Open = Str(f, "open"), Chip = Str(f, "chip"),
                         Tags = Strs(f, "tags"), Asks = Strs(f, "asks"),
                         Live = f.TryGetProperty("live", out var l) && l.ValueKind == JsonValueKind.True,
                         Pinned = f.TryGetProperty("pinned", out var p) && p.ValueKind == JsonValueKind.True,
@@ -1046,7 +1051,8 @@ namespace TtCompanion
             {
                 int asks = openAsks.Count(id => PerchOfAsk(id) == f.Name);
                 var oops = f.Tags.Select(t => oopsOf.TryGetValue(t, out var u) ? u : DateTime.MinValue).DefaultIfEmpty(DateTime.MinValue).Max();
-                var state = Doing(tag => f.Tags.Contains(tag), asks, oops);
+                // (other work, a review or a brainstorm, has no session telling what it does: busy while it runs)
+                var state = f.IsFeature ? Doing(tag => f.Tags.Contains(tag), asks, oops) : asks > 0 ? "needs" : f.Live ? "thinking" : "idle";
                 perch.SetDoing(f.Name, state, asks);
                 if (popped.TryGetValue(f.Name, out var w)) { w.SetActivity(state); w.HasBadge = asks > 0; }
             }
@@ -1106,7 +1112,9 @@ namespace TtCompanion
                 w = new TattyWindow(saved: false) { Icon = tatty.Icon, Title = tatty.Title };
                 w.SetAvatar(perchArt.TryGetValue(name, out var art) ? art : AvatarArt.Saved());
                 w.SetNumber(number);
-                w.ToolTip = $"{name}: click to open it, drag to move, right-click for more";
+                var f = perched.FirstOrDefault(x => x.Name == name);
+                ModeAccent.Wear(w, f?.Mode ?? ""); // in the colour of the mode his work was started in, as on the perch
+                w.ToolTip = $"{(f == null || f.IsFeature ? name : f.Title)}: click to open it, drag to move, right-click for more";
                 w.Clicked += () => PoppedClicked(name);
                 w.RightClicked += () => ShowFeatureMenu(name);
                 w.Moved += () =>
@@ -1163,14 +1171,16 @@ namespace TtCompanion
             OpenFeature(name);
         }
 
-        // A Tatty on the perch (or popped out) clicked: the full panel, on his feature's page.
+        // A Tatty on the perch (or popped out) clicked: the full panel, on his feature's page (or the page of
+        // the work he stands for: a document review's document, a brainstorm…, /api/perch's "open").
         private void OpenFeature(string name)
         {
             perch?.Poke(name);
             PopUp(activate: false);
             if (bubble.IsExpanded) Native.BringToFront(bubble); else bubble.SetExpanded(true);
             bubble.Activate();
-            bubble.Post("go:#feature/" + Uri.EscapeDataString(name));
+            var open = perched.FirstOrDefault(x => x.Name == name)?.Open ?? "";
+            bubble.Post("go:" + (open.StartsWith('#') ? open : "#feature/" + Uri.EscapeDataString(name)));
         }
 
         // A feature's look, from the page: {feature, art}.
@@ -1193,13 +1203,16 @@ namespace TtCompanion
         {
             var f = perched.FirstOrDefault(x => x.Name == name);
             var m = new Forms.ContextMenuStrip();
-            m.Items.Add(new Forms.ToolStripMenuItem(f != null && f.Title.Length > 0 ? $"{name} · {Clip(f.Title, 48)}" : name) { Enabled = false });
+            bool feature = f?.IsFeature ?? true;
+            string head = !feature ? Clip(f!.Title, 60) : f != null && f.Title.Length > 0 ? $"{name} · {Clip(f.Title, 48)}" : name;
+            m.Items.Add(new Forms.ToolStripMenuItem(head) { Enabled = false });
             m.Items.Add(new Forms.ToolStripSeparator());
-            m.Items.Add("Open the feature", null, (_, _) => OpenFeature(name));
+            m.Items.Add(feature ? "Open the feature" : "Open it", null, (_, _) => OpenFeature(name));
             if (popped.ContainsKey(name)) m.Items.Add("Put back on the perch", null, (_, _) => PutBackByHand(name));
             else m.Items.Add("Pop out", null, (_, _) => { poppedByHand.Add(name); PopOut(name); });
             bool pinned = f?.Pinned ?? false;
-            m.Items.Add(pinned ? "Unpin" : "Pin: keep him until unpinned", null, async (_, _) => await PostPerch("/api/pin", new { feature = name, on = !pinned }));
+            // (a pin is a feature's: other work leaves the perch on its own when it has been quiet a while)
+            if (feature) m.Items.Add(pinned ? "Unpin" : "Pin: keep him until unpinned", null, async (_, _) => await PostPerch("/api/pin", new { feature = name, on = !pinned }));
             m.Items.Add("New look", null, async (_, _) => await PostPerch("/api/perch", new { action = "look", feature = name }));
             m.Items.Add(new Forms.ToolStripSeparator());
             m.Items.Add(PerchMenu(refresh: false));

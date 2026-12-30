@@ -220,8 +220,9 @@
     perchBusy = (async () => {
       let p;
       try { p = await api("/api/perch"); } catch { return; }
-      const mode = document.body.dataset.mode || "engineering", accent = TRAY_ACCENT[mode] || TRAY_ACCENT.engineering;
+      // each in the colour of the mode his work was started in (/api/perch's mode), not the mode open here
       for (const f of p.features || []) {
+        const mode = TRAY_ACCENT[f.mode] ? f.mode : "engineering", accent = TRAY_ACCENT[mode];
         const lk = f.look || {}, key = `${lk.avatar}|${JSON.stringify(lk.outfit || {})}|${mode}`;
         if (!lk.avatar || perchSent.get(f.name) === key) continue;
         try { tell("perch-look", JSON.stringify({ feature: f.name, art: TattyAvatar.bake(lk.avatar, lk.outfit || {}, accent) })); perchSent.set(f.name, key); } catch { }

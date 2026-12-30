@@ -1,5 +1,15 @@
 [
  {
+  "version": "0.105.0",
+  "date": "2026-12-30",
+  "commit": "328052d",
+  "summary": "each Tatty on the taskbar perch wears the colour of the mode its work was started in, not the mode open in the window, and design reviews, brainstorms, user stories runs, merge requests and chats have a Tatty on the perch too",
+  "notes": [
+   "A feature's Tatty, its label and the full-size Tatty that pops out for it are in the colour of the mode it was made in: from a Jira ticket or a Tasks card, production; from a design document, design; otherwise engineering. Features made before this are worked out once from what they were started from. Only the project's own Tatty follows the mode open.",
+   "A document's design review, a user stories run, a brainstorm's sessions and threads (also those answering in another Tatty window or a terminal), the agents and work session on a merge request, and chats each stand on the perch while they run and for 30 minutes after, in their mode's colour. A click opens their page; they look busy while they run."
+  ]
+ },
+ {
   "version": "0.104.0",
   "date": "2026-12-30",
   "commit": "303eb0f",

@@ -353,6 +353,7 @@ class State:
         self.compact = compact_chat.CompactChat(self, compact_hooks(self))  # see "the compact chat"
         self.diff_lock = threading.Lock()  # one change to a feature's file of code changes at a time
         self.diff_runs = set()  # (feature folder, task id) pairs whose explanation is being written (see "code changes")
+        self.perch_seen = {}  # perch name -> other work last seen going on (a review, a brainstorm…; see "the taskbar perch")
         self.last_activity = time.time()
         self.hub_pending = False  # the Hub is up, waiting for a project to be picked (see "the Hub")
         self.llm_jobs = {}  # LLM tool -> the install running or last run for it (see "setting up LLM tools")
@@ -3938,33 +3939,169 @@ def perch_members(state):
                          lambda n: area_dir("features", n) is not None)
 
 
+# The mode a feature was made in (engineering, design, production or qa), whose colour its Tatty on the perch wears
+# whatever mode the page has open: <project home>/feature-modes.json {feature: mode}, written by new_feature. A
+# feature made before it was kept is worked out once from what it was started from (a Jira ticket or a Tasks card:
+# production; a design document: design; else engineering) and kept then.
+PERCH_MODES = ("engineering", "design", "production", "qa")
+
+
+def feature_modes_file():
+    return project_home() / "feature-modes.json"
+
+
+def feature_mode_set(name, mode):
+    if mode not in PERCH_MODES:
+        return
+    with _PERCH_LOCK, contextlib.suppress(OSError):
+        write_json(feature_modes_file(), {**read_json(feature_modes_file(), {}), name: mode})
+
+
+def feature_mode_guess(names):
+    """{name: mode} for features no mode was kept for, from what each was started from."""
+    want, out = set(names), {}
+    for name in jira_started().values():
+        if name in want:
+            out[name] = "production"
+    with contextlib.suppress(OSError):
+        if tasks_root().is_dir():
+            for board in tasks_root().iterdir():
+                started = read_json(board / "board.json", {}).get("started") if board.is_dir() else None
+                for name in (started.values() if isinstance(started, dict) else ()):
+                    if isinstance(name, str) and name in want:
+                        out[name] = "production"
+        if documents_root().is_dir():
+            for doc in documents_root().iterdir():
+                if not doc.is_dir() or doc.name.startswith("."):
+                    continue
+                for f in read_json(links_path(doc), {}).get("features") or []:
+                    if isinstance(f, dict) and f.get("name") in want:
+                        out.setdefault(f["name"], "design")
+    return {n: out.get(n, "engineering") for n in want}
+
+
+def feature_modes(names):
+    """{name: mode} for these features (guessed and kept for any not kept yet)."""
+    kept = read_json(feature_modes_file(), {})
+    missing = [n for n in names if kept.get(n) not in PERCH_MODES]
+    if missing:
+        guessed = feature_mode_guess(missing)
+        with _PERCH_LOCK, contextlib.suppress(OSError):
+            kept = {**read_json(feature_modes_file(), {}), **guessed}
+            write_json(feature_modes_file(), kept)
+    return {n: kept.get(n) if kept.get(n) in PERCH_MODES else "engineering" for n in names}
+
+
+# Other work stands on the perch too, each with a Tatty of its own in the colour of the mode it belongs to: a
+# document's design review, a brainstorm's sessions, threads and Work in, a user stories run, the agents and chats
+# on a merge request, and the other chats. They are seen from the runs going on now (state's run dicts, and the run
+# files every Tatty server writes for chats and brainstorms: liverun), and stay for perch.STAY after they were last
+# seen going on (state.perch_seen, this server's memory only). Their names are "<kind>:<what>", never a feature's
+# (a feature's name has no ":").
+PERCH_WORK = {  # kind -> (mode, what the tooltip calls it)
+    "document": ("design", "Design review"), "brainstorm": ("design", "Brainstorm"), "stories": ("design", "User stories"),
+    "mr": ("engineering", "Merge request"), "chat": ("engineering", "Chat"),
+}
+
+
+def perch_work_now(state):
+    """{name: {kind, what, title, chip, open}} for the work (not features' sessions) going on now."""
+    now = {}
+
+    def add(kind, what, title, chip, opens):
+        now.setdefault(f"{kind}:{what}", {"kind": kind, "what": what, "title": title, "chip": chip, "open": opens})
+
+    q = urllib.parse.quote
+    with state.cond:
+        reviews = [n for n, r in state.docreview_runs.items() if r.get("status") == "running"]
+        story = state.stories_run if state.stories_run and state.stories_run.get("status") == "running" else None
+        chats = list(state.chat_runs.items())
+        merges = list(state.bs_merges)
+        mrs = [k.split("|", 1)[0] for k in state.mrs_runs]
+    for n in reviews:
+        add("document", n, f"Design review of {n}", n, f"#document/{q(n)}")
+    if story:
+        add("stories", story["name"], f"User stories for {story['name']}", story["name"], f"#design/{q(story['name'])}")
+    bs = [(on[0], on[1]) for _, r in chats for on in [r.get("brainstorm")] if on and len(on) >= 2] + [tuple(m[:2]) for m in merges]
+    with contextlib.suppress(OSError, ValueError):
+        for info in liverun.every(running_dir()):  # (another Tatty window's, or a terminal's)
+            on = info.get("brainstorm") or []
+            if len(on) >= 2:
+                bs.append((on[0], on[1]))
+    for name, sid in bs:
+        d = brainstorm_dir(name)
+        if d is None:  # (another root's, or gone)
+            continue
+        title = (brainstorm.load(d) or {}).get("title") or name
+        add("brainstorm", name, f"Brainstorm: {title}", title, f"#brainstorm/{q(name)}/{q(sid)}")
+    for cid, r in chats:
+        if r.get("brainstorm"):
+            continue
+        c = read_chat(cid) or {}
+        if c.get("kind") in ("mr", "mrwork") and MRS_KEY.match(str(c.get("mr") or "")):
+            mrs.append(c["mr"])
+        elif c and c.get("kind") != "intake":  # (an intake chat has no page of its own, and soon becomes a feature)
+            add("chat", cid, c.get("title") or "Chat", c.get("title") or "Chat", f"#chats/{cid}")
+    for key in mrs:
+        if MRS_KEY.match(key):
+            title = (read_json(mrs_file(key), {}) or {}).get("title") or ""
+            add("mr", key, f"MR !{mrs_number(key)}: {title}" if title else f"MR !{mrs_number(key)}", f"!{mrs_number(key)}", f"#mrs/{q(key)}")
+    return now
+
+
+def perch_work(state, now=None):
+    """The other work on the perch, oldest first: what is going on now, and what was within perch.STAY."""
+    now = time.time() if now is None else now
+    going = perch_work_now(state)
+    with state.cond:
+        seen = state.perch_seen
+        for name, w in going.items():
+            seen[name] = {**w, "name": name, "first": seen.get(name, {}).get("first", now), "last": now}
+        for name in [n for n, w in seen.items() if n not in going and now - w["last"] > perch.STAY]:
+            del seen[name]
+        rows = [{**w, "live": name in going} for name, w in seen.items()]
+    return sorted(rows, key=lambda r: (r["first"], r["name"]))
+
+
 def perch_view(state):
     """What the tray app stands on the perch: {features: [{name, title, stage, tags, sessions, live, pinned,
-    asks, last, look: {avatar, outfit}}], stay}. Looks not yet picked (or no longer all owned) are picked and kept."""
+    asks, last, look: {avatar, outfit}, mode, kind, open, chip}], stay}: the features first, then the other work
+    (kind not "feature"; see perch_work). Looks not yet picked (or no longer all owned) are picked and kept."""
     rows = perch_members(state)
+    work = perch_work(state)
     cat = shop_catalogue()
     w = wallet_load(cat)
     with _PERCH_LOCK:
         kept = read_json(perch_looks_file(), {})
-        looks, changed = perch.looks_for([r["name"] for r in rows], kept, w, cat)
+        looks, changed = perch.looks_for([r["name"] for r in rows + work], kept, w, cat)
         if changed:
             write_json(perch_looks_file(), {**kept, **looks})
     titles = read_json(feature_titles_file(), {})
+    modes = feature_modes([r["name"] for r in rows])
     out = [{"name": r["name"], "title": feature_title(r["name"], rows=titles),
             "stage": sections.SECTION_LABELS.get(r["section"], ""), "tags": r["tags"], "sessions": r["sessions"],
-            "live": r["live"], "pinned": r["pinned"], "asks": r["asks"], "last": r["last"], "look": looks[r["name"]]}
+            "live": r["live"], "pinned": r["pinned"], "asks": r["asks"], "last": r["last"], "look": looks[r["name"]],
+            "mode": modes[r["name"]], "kind": "feature", "open": f"#feature/{urllib.parse.quote(r['name'])}", "chip": ""}
            for r in rows]
+    out += [{"name": r["name"], "title": r["title"], "stage": PERCH_WORK[r["kind"]][1], "tags": [], "sessions": 0,
+             "live": r["live"], "pinned": False, "asks": [], "last": r["last"], "look": looks[r["name"]],
+             "mode": PERCH_WORK[r["kind"]][0], "kind": r["kind"], "open": r["open"], "chip": r["chip"]}
+            for r in work]
     return {"features": out, "stay": perch.STAY}
 
 
 def perch_act(state, b):
-    """The perch's own choices: look {feature} (a new look for it, picked again at random)."""
+    """The perch's own choices: look {feature} (a new look for it, picked again at random). `feature` may name
+    other work on the perch too (perch_work's "<kind>:<what>")."""
     action, name = str(b.get("action", "")), str(b.get("feature", "")).strip()
     if action != "look":
         return 400, {"error": "action: look"}
-    if feature_dir(name) is None:
+    with state.cond:
+        work = name in state.perch_seen
+    if not work and feature_dir(name) is None:
         return 404, {"error": "there's no such feature"}
-    name = top_feature(name)
+    if not work:
+        name = top_feature(name)
     cat = shop_catalogue()
     w = wallet_load(cat)
     avatars, items = perch.owned_parts(w, cat)
@@ -8196,11 +8333,13 @@ def _start_session(state, folder, body):
 NAME_REFUSED = re.compile(r'^\.{1,2}$|[/\\:*?"<>|]')  # the names workflow.sh new refuses
 
 
-def new_feature(name, title="", clash=""):
+def new_feature(name, title="", clash="", mode=""):
     """Make <root>/features/<name> for a new feature: (http code, answer). The
     person starts a section from its page.
     A title is kept as the feature's subheading (see "feature titles"); `clash` is
-    what a 409 adds when the name is taken."""
+    what a 409 adds when the name is taken; `mode` the mode it was made in when not
+    engineering (a Tasks or Jira card: production; a design document: design), whose
+    colour its Tatty on the perch wears (see "the taskbar perch")."""
     name = " ".join(str(name).split())
     if not name or NAME_REFUSED.search(name):
         return 400, {"error": "Not a usable folder name (no / \\ : * ? \" < > |)."}
@@ -8213,10 +8352,11 @@ def new_feature(name, title="", clash=""):
     d.mkdir(parents=True, exist_ok=True)
     said = clean_title(title)
     title = set_feature_title(name, "" if said.lower() in name.lower() else said)  # (a typed name may say its title already)
+    feature_mode_set(name, mode or "engineering")
     return 200, {"name": name, "folder": d.as_posix(), "title": title}
 
 
-def new_numbered_feature(title):
+def new_numbered_feature(title, mode=""):
     """New feature…: a feature named by the next number under the project's short name
     (TAT-0001), with what the person typed as its title. (http code, answer)."""
     title = clean_title(title)
@@ -8225,7 +8365,7 @@ def new_numbered_feature(title):
     root = tatty_root()[0]  # (a title is never a path: anything may be typed)
     if not (root / "features").is_dir():
         return 400, {"error": "Set Tatty's root folder first."}
-    return new_feature(next_feature_id(), title)
+    return new_feature(next_feature_id(), title, mode=mode)
 
 
 # ---------------------------------------------------------------- iterations
@@ -9606,7 +9746,8 @@ def jira_stack_start(state, body, sid):
     if refused:
         return refused
     project, workdir = got
-    code, made = new_feature(str(body.get("feature") or "").strip() or issues[0]["key"], st["title"], "Type another name for the feature.")
+    code, made = new_feature(str(body.get("feature") or "").strip() or issues[0]["key"], st["title"], "Type another name for the feature.",
+                             mode="production")
     if code != 200:
         return code, made
     folder = feature_dir(made["name"])
@@ -10102,7 +10243,7 @@ def jira_start(state, body):
         return refused
     project, workdir = got
     code, made = new_feature(str(body.get("feature") or body.get("name") or "").strip() or jira_name(issue),
-                             detail.get("summary") or issue.get("summary", ""), "Type another name for the feature.")
+                             detail.get("summary") or issue.get("summary", ""), "Type another name for the feature.", mode="production")
     if code != 200:
         return code, made
     folder = feature_dir(made["name"])
@@ -11513,9 +11654,9 @@ def document_to_feature(state, folder, b):
             return 400, {"error": "A task number looks like ELE-4234 (letters, a dash, digits)."}
         if archive_dir(number) is not None:
             return 409, {"error": f"{number} is already an archived feature."}
-        code, made = new_feature(number, title)
+        code, made = new_feature(number, title, mode="design")
     else:
-        code, made = new_numbered_feature(title)
+        code, made = new_numbered_feature(title, mode="design")
     if code != 200:
         return code, made
     feature = feature_dir(made["name"])
@@ -14035,7 +14176,7 @@ def task_start(state, folder, body, client):
             return refused
         project, workdir = got
         code, made = new_feature(str(body.get("feature") or "").strip() or task_feature_name(t), t["title"],
-                                 "Give this board its own task prefix (⋯ ▸ Task prefix…) or type another name.")
+                                 "Give this board its own task prefix (⋯ ▸ Task prefix…) or type another name.", mode="production")
         if code != 200:
             return code, made
         feature = feature_dir(made["name"])

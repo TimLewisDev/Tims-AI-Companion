@@ -349,6 +349,24 @@ project has its perch whether or not a feature is running or pinned. The mock-up
   last session was last heard from (`STAY`), and for as long as it is **pinned**. An iteration's sessions
   (`<feature>-B1`) stand under their feature's Tatty. A feature whose folder is gone (archived, deleted)
   never stands there. Oldest first; the stage shown is the newest live session's section.
+- **Other work stands there too** (`perch_work`), after the features, with a Tatty of its own: a document's
+  design review (`docreview_runs`, opens `#document/<name>`), a user stories run (`stories_run`,
+  `#design/<board>`), a brainstorm's sessions, threads and Work in (`chat_runs`, `bs_merges`, and the run files
+  of other Tatty windows and terminals in `chats/running`, `liverun`; one Tatty per brainstorm, `#brainstorm/<name>/<part>`),
+  the agents and the work session on a merge request (`mrs_runs`, `mr`/`mrwork` chats; one per request, `#mrs/<key>`)
+  and other chats (`#chats/<id>`). Each is named `<kind>:<what>` (a feature's name has no ":"), seen from the runs
+  going on now, and stays for `STAY` after it was last seen going on (`state.perch_seen`, in this server's memory
+  only: work started from another Tatty server's window shows only when that work writes a run file, as chats and
+  brainstorms do). It is busy ("thinking") while it runs, has no pin, and a click opens its page (`open`). Its chip is
+  short (the document's or board's name, the brainstorm's title, `!<n>`) and the tooltip says what it is.
+- **The colour of the mode it was started in.** Each Tatty and its chip (and a Tatty popped out of the perch) wear the
+  colour of their own mode, by a `TtAccent` of their own (`ModeAccent.Wear`), and the page bakes each look in that
+  mode's colour, not the mode it has open; only the project's own Tatty follows the mode open. A feature's mode is the
+  one it was made in (`new_feature`'s `mode`, kept in `<project home>/feature-modes.json`): a Jira ticket or a Tasks
+  card makes a production feature, a design document a design one, and everything else an engineering one. A feature
+  made before that file was kept is worked out once from Jira's `started.tsv`, the task boards' `started` and the
+  documents' Links (`feature_mode_guess`), and kept. Design reviews, stories and brainstorms are design's; merge
+  requests and chats engineering's.
 - **Pins** (`POST /api/pin {feature, on}`, `<project home>/pins.json`, a `pins` event) keep a feature on the
   perch and in the Features page's **Live** filter until it is unpinned; an iteration's name pins its
   feature. `/api/features` says `pinned` on each row, and the row's right-click menu has Pin and Unpin. A
@@ -360,7 +378,8 @@ project has its perch whether or not a feature is running or pinned. The mock-up
   four times as likely, and a slot with a starred thing in it is filled more often. The look is kept
   (`<project home>/perch-looks.json`) and picked again only when something in it is no longer owned, or on
   **New look** (`POST /api/perch {action: "look", feature}`, a `perch` event). `GET /api/perch` is the
-  whole perch: `{features: [{name, title, stage, tags, sessions, live, pinned, asks, last, look}], stay}`.
+  whole perch: `{features: [{name, title, stage, tags, sessions, live, pinned, asks, last, look, mode, kind, open,
+  chip}], stay}` (`kind` is `feature`, or the other work's kind, whose `stage` says what it is).
 - **Drawn by the tray app** (`PerchWindow.cs`). Each project's tray app draws its own perch: a ledge in the
   mode's colour with the project's number at its end, and a `TattyFigure` for each feature, scaled down.
   The drawing that was `TattyWindow.xaml` is now `TattyFigure.xaml` (a `UserControl`, with the look,

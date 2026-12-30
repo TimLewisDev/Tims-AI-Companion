@@ -16,6 +16,9 @@ runs them all:
            kept between asks, picked again when no longer owned or asked for anew
   server   /api/perch's view, pins (an iteration pins its feature; refused for no feature), the "pins" event,
            "pinned" on the Features list, the shop's stars (kept, validated, unstarred, refused for no such thing)
+  work     the mode a feature was made in (kept, or worked out once for an older one), and the other work on the
+           perch: design reviews, stories runs, brainstorms (here and in another window), chats, merge requests;
+           each in its mode, on its page, staying a while after it ends
   shared   the perch's size for every project (perchScale, kept to 75-250%), and an older tray app polling
            being noticed (companion_behind) and replaced once in a while
 """
@@ -249,6 +252,101 @@ def server():
     check("a wallet's stars are tidied as they are read", S.wallet_load()["stars"] == ["crown"], S.wallet_load()["stars"])
 
 
+# ---------------------------------------------------------------- modes and other work
+
+def work():
+    # the mode a feature was made in: kept when it is made, worked out once for one made before
+    S.new_feature("MO-0001", "Made in engineering")
+    S.new_feature("MO-0002", "From a Jira ticket", mode="production")
+    code, made = S.new_numbered_feature("From a design document", mode="design")
+    designed = made.get("name", "")
+    check("a numbered feature can be made with its mode", code == 200 and designed, made)
+    kept = S.read_json(S.feature_modes_file(), {})
+    check("a feature made in engineering keeps that mode", kept.get("MO-0001") == "engineering", kept)
+    check("one made from a ticket keeps production", kept.get("MO-0002") == "production", kept)
+    check("one made from a design document keeps design", kept.get(designed) == "design", kept)
+    check("a mode that isn't one is never kept", (S.feature_mode_set("MO-0001", "dance"), S.read_json(S.feature_modes_file(), {})["MO-0001"])[1] == "engineering")
+    for n in ("OLD-1", "OLD-2", "OLD-3", "OLD-4"):
+        feature(n, f"Made before modes were kept: {n}")
+    S.jira_dir().mkdir(parents=True, exist_ok=True)
+    (S.jira_dir() / "started.tsv").write_text("ABC-1\tOLD-1\n", encoding="utf-8")
+    board = tmp / "root" / "tasks" / "Board"
+    board.mkdir(parents=True, exist_ok=True)
+    S.write_json(board / "board.json", {"started": {"T-1": "OLD-2"}})
+    doc = tmp / "root" / "documents" / "Spec"
+    doc.mkdir(parents=True, exist_ok=True)
+    S.write_json(S.links_path(doc), {"features": [{"name": "OLD-3", "title": "x"}]})
+    got = S.feature_modes(["OLD-1", "OLD-2", "OLD-3", "OLD-4", "MO-0002"])
+    check("an older feature started from a Jira ticket is production", got["OLD-1"] == "production", got)
+    check("and one from a Tasks card", got["OLD-2"] == "production", got)
+    check("one made from a design document is design", got["OLD-3"] == "design", got)
+    check("anything else is engineering", got["OLD-4"] == "engineering", got)
+    check("what was worked out is kept", S.read_json(S.feature_modes_file(), {}).get("OLD-1") == "production")
+    check("and a kept mode wins", got["MO-0002"] == "production")
+    session("w1", "OLD-1", age=50)
+    f = view("OLD-1")
+    check("/api/perch says a feature's mode, kind and page", f and f["mode"] == "production" and f["kind"] == "feature"
+          and f["open"] == "#feature/OLD-1", f)
+
+    # other work: a design review, a stories run, a brainstorm, a chat, an agent on a merge request
+    (tmp / "root" / "design" / "Stories").mkdir(parents=True, exist_ok=True)
+    bs = tmp / "root" / "brainstorms" / "ideas"
+    bs.mkdir(parents=True, exist_ok=True)
+    S.brainstorm.save(bs, S.brainstorm.blank("Big ideas"))
+    state.docreview_runs["Spec"] = {"name": "Spec", "status": "running", "started": time.time()}
+    state.stories_run = {"name": "Stories", "status": "running", "started": time.time()}
+    state.chat_runs["c-0000000b"] = {"step": "Thinking", "started": time.time(), "brainstorm": ("ideas", "overview")}
+    state.chat_runs["c-0000000c"] = {"step": "Thinking", "started": time.time()}
+    S.write_chat({"id": "c-0000000c", "kind": "side", "title": "About: the queue", "messages": []})
+    state.chat_runs["c-0000000d"] = {"step": "Thinking", "started": time.time()}
+    S.write_chat({"id": "c-0000000d", "kind": "mrwork", "title": "Working on !12", "mr": "gitlab-grp-app-12", "messages": []})
+    state.mrs_runs["gitlab-grp-app-12|review"] = {"status": "running", "started": time.time()}
+    state.chat_runs["c-0000000e"] = {"step": "Thinking", "started": time.time(), "brainstorm": ("nowhere", "overview")}
+    state.chat_runs["c-0000000a"] = {"step": "Thinking", "started": time.time()}
+    S.write_chat({"id": "c-0000000a", "kind": "intake", "title": "New task", "messages": []})
+    rows = {f["name"]: f for f in S.perch_view(state)["features"]}
+    rev = rows.get("document:Spec")
+    check("a design review stands on the perch, in design's colour", rev and rev["kind"] == "document" and rev["mode"] == "design"
+          and rev["live"] and rev["open"] == "#document/Spec", rev)
+    check("with a look of its own", rev and rev["look"]["avatar"] in S.wallet_load()["owned"], rev)
+    st = rows.get("stories:Stories")
+    check("a user stories run is design's, on its board", st and st["mode"] == "design" and st["open"] == "#design/Stories", st)
+    b = rows.get("brainstorm:ideas")
+    check("a brainstorm's session is design's, on its part, under its title", b and b["mode"] == "design"
+          and b["open"] == "#brainstorm/ideas/overview" and b["chip"] == "Big ideas", b)
+    check("a brainstorm of another root (no folder here) isn't there", "brainstorm:nowhere" not in rows, list(rows))
+    c = rows.get("chat:c-0000000c")
+    check("a chat answering is engineering's, on its tab", c and c["mode"] == "engineering" and c["open"] == "#chats/c-0000000c"
+          and c["title"] == "About: the queue", c)
+    check("an intake chat isn't (it has no page, and becomes a feature)", "chat:c-0000000a" not in rows, list(rows))
+    m = rows.get("mr:gitlab-grp-app-12")
+    check("a merge request's agents and its work session are one Tatty", m and m["chip"] == "!12" and m["open"] == "#mrs/gitlab-grp-app-12"
+          and "chat:c-0000000d" not in rows, m)
+    order = list(rows)
+    check("the features stand first, the other work after", order.index("OLD-1") < order.index("document:Spec"), order)
+    code, r = S.perch_act(state, {"action": "look", "feature": "document:Spec"})
+    check("other work can have a new look", code == 200 and r["feature"] == "document:Spec", r)
+
+    # done: it stays a while, not live, then leaves
+    state.docreview_runs["Spec"]["status"] = "done"
+    rev = view("document:Spec")
+    check("a review that has finished stays, not live", rev and rev["live"] is False, rev)
+    state.perch_seen["document:Spec"]["last"] = time.time() - P.STAY - 5
+    check("and leaves once quiet past the stay", view("document:Spec") is None, names())
+    # a brainstorm another Tatty window is answering (its run file)
+    del state.chat_runs["c-0000000b"]
+    state.perch_seen.pop("brainstorm:ideas", None)
+    S.liverun.write(S.running_dir(), "c-0000000f", {"kind": "turn", "chat": "c-0000000f", "brainstorm": ["ideas", "s1"],
+                                                    "server": os.getpid(), "started": time.time()})
+    b = view("brainstorm:ideas")
+    check("a brainstorm another window is answering stands there too", b and b["live"] and b["open"] == "#brainstorm/ideas/s1", b)
+    S.liverun.clear(S.running_dir(), "c-0000000f")
+    for d in (state.docreview_runs, state.chat_runs, state.mrs_runs, state.perch_seen):
+        d.clear()
+    state.stories_run = None
+    state.sessions.pop("w1", None)
+
+
 # ---------------------------------------------------------------- settings and tray apps
 
 def shared():
@@ -279,7 +377,7 @@ def shared():
         S.replace_old_companion = real
 
 
-GROUPS = {"members": members, "looks": looks, "server": server, "shared": shared}
+GROUPS = {"members": members, "looks": looks, "server": server, "work": work, "shared": shared}
 
 
 def main(argv):
