@@ -1,5 +1,17 @@
 [
 {
+  "version": "0.114.0",
+  "date": "2026-12-30",
+  "commit": "900c4d7",
+  "summary": "one side chat on every page: Ask Claude, beside the session badge, opens a column for asking Claude about Tatty, the project, the workflow or the page you are on, instead of going to a terminal",
+  "notes": [
+   "Ask Claude opens a column docked at the right of the window that stays open as you move between pages; drag its left edge to make it wider or narrower. It holds the project's conversations: the last one you spoke in, New chat, and History to go back to the others.",
+   "Each message goes with what is on screen (the line under the box says what Claude sees), and the first with what Tatty knows of the project: its folders and repository, every feature and what it has next, and where the toolbox is. A new guide to Tatty lets it answer how to do something in Tatty. It still only reads; Open in terminal carries a conversation on in a real Claude terminal.",
+   "Every Ask about this (selected text, a code block, a question waiting on you) now opens its side chat in this column, on any page. The chat tabs and the + on the workflow strip and the documents pane are gone.",
+   "An answer that arrives while you are looking elsewhere comes up as a toast with Go, and a dot on Ask Claude and in History until you look."
+  ]
+ },
+{
   "version": "0.113.0",
   "date": "2026-12-30",
   "commit": "61647c5",

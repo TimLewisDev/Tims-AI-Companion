@@ -1326,19 +1326,57 @@ A chat is a Claude conversation of its own with no terminal: `server.py`'s
 "chats" section, `chat.js` and `chat.css`. The rules it keeps are in the toolbox
 contract's "Chats" section; how it is built:
 
-- **Two kinds.** A **main chat** is opened by the "+" at the end of either strip:
-  the workflow strip's opens it as a tab there (`#chats/<id>`), the pane's opens
-  it in the pane. A **side chat** is about a piece of a workflow and opens in the
-  pane beside it (or, off a workflow, as a tab of its own):
+- **The side chat panel** (`sidechat.js`, `sidechat.css`) is where the person's
+  own chats live, on every page: **Ask Claude**, the button after the session
+  badge, opens a column docked at the right of `<main>` (after the pages and the
+  questions column), which stays open from page to page. Its left edge (a grip,
+  arrow keys too) sets its width, at least 320 px and at most 60% of the window;
+  open and width are kept in `localStorage tt-sidechat`. It is hidden in the
+  compact bubble (which has its own chat, below) and while the Hub waits for a
+  project. Its bar has **New chat** (an empty main chat is used again rather than
+  making another), **History** (the project's chats, the last spoken in first,
+  with an unread dot, × closes one) and × (closes the panel; the chat is kept).
+  The chat in it is `chatView` with the live line and Open in terminal. Under it,
+  **Claude sees: …** says what goes with each message (`pageInfo`). Old
+  `#chats/<id>` links open the panel on that chat. There are no chat tabs: the
+  workflow strip and the documents pane hold only workflows and documents.
+- **Two kinds**, both in the panel. A **main chat** is the person's own question
+  (named by its first message). A **side chat** is about a piece of something:
   - **selected text:** right-clicking a selection in a workflow's reply, a chat's
-    answer or a document offers **Ask about this in a side chat** (the
+    answer or a document offers **Ask about this in the side chat** (the
     `contextmenu` listener in `split.js`, `selectionPick` and `askItem`; the
     menu is `showMenu`, shared with the link menu). Inputs keep the browser's own
     menu.
   - **a code block:** every code block `mdNode` draws gets a bar of its own
-    (`codeActions` in `app.js`): **Copy**, and **Ask about it in a side chat**.
+    (`codeActions` in `app.js`): **Copy**, and **Ask about it**.
     The fence's language is kept as `data-lang`.
+  - **a question** the workflow waits on (**Ask about this** on its card, the
+    Decide page or the bubble; `questionContext`).
   - The Toolbox page's **Ask** beside a command opens a side chat about it.
+- **Which project's.** A main or side chat keeps the Hub project it was made in
+  (`hub`); `GET /api/sidechats` lists the open project's (a chat from before
+  that field belongs to the project whose repository it works in). A chat made
+  with no folder works in the project's repository (`intake_project`: the Hub
+  project's repo, else the folder a workflow or chat used last); with none
+  known, the panel asks (`pickChatProject`).
+- **What it is told.** The first message of a panel chat is `/tatty:ask`, then
+  `ask_facts` (`<tatty>`: the project and its short name, Tatty's root and its
+  folders, the repository and its branch, up to 30 features with what each has
+  next and a running session, the toolbox's plugins, and the path of the skill's
+  `guide.md`, about 4000 characters at most), then the page block, then (for a
+  side chat) `context_block`, then the message. Every message carries the page
+  the person is on: the page sends `page {label, route, feature, doc, board,
+  tag}` with `/api/chat/say` (`clean_page`), and `page_block` puts `<page>
+  Looking at: …</page>` in front, with the feature's folder and planning
+  documents (`question_files`) when the page is about one. The label is kept on
+  the message (`page`) and shown as "· on …" beside it. A panel chat's turn may
+  also read Tatty's root, the toolbox plugins and `skills/ask` (`--add-dir`).
+- **Attention.** A turn's end (`chat {done, ok, error}`) for a chat that isn't on
+  screen (the panel closed, another chat in it, the window hidden) marks it unread
+  (a dot on **Ask Claude** and in History) and raises a toast (`toastNote` in
+  `app.js`, keyed `chat:<id>`: "Claude answered" or "Not answered", with Go). Only
+  events after the page opened count (the event log is replayed); opening the chat
+  drops both.
 - **What a side chat is about** is `pieceContext` in `chat.js`: the source (the
   feature, the workflow session and the reply's time, or the document and the
   heading it sits under), the piece (at most 4000 characters) and what is around
@@ -1357,15 +1395,17 @@ contract's "Chats" section; how it is built:
   `--tools Read,Glob,Grep,Skill` with the same allowed and `--permission-mode
   dontAsk`; `--setting-sources user`, `--strict-mcp-config` (no MCP servers),
   `--max-budget-usd` (`TATTY_CHAT_BUDGET`, 2),   `--model` from `chatModel` (default `claude:sonnet`, given to
-    `claude` as its bare id); `--plugin-dir` for Tatty from a checkout (for `/tatty:side-chat`) and for
+    `claude` as its bare id); `--plugin-dir` for Tatty from a checkout (for `/tatty:ask`) and for
   the toolbox plugins found only in a checkout (`from_checkout`, shared with the
   stories run). `TATTY_SESSION` and `TATTY_JOIN` are stripped, so the mod there
-  stays out. The first message of a side chat is `/tatty:side-chat`, the context
-  (`context_block`) and then the message; later ones go alone.
-- **The skill** is `plugins/tatty/skills/side-chat`: what the context block is,
-  answer about the piece, read only, suggest rather than change, never carry the
-  workflow on. Without a context block (typed in a terminal) it says side chats
-  come from Tatty.
+  stays out. The first message of a panel chat is `/tatty:ask` and its blocks
+  (above); later ones carry only the page block.
+- **The skill** is `plugins/tatty/skills/ask` with its `guide.md` (a user-facing
+  map of Tatty, since `docs/` isn't installed with the plugin): what the blocks
+  are, where to look for questions about Tatty, the project, the workflow or the
+  page, read only, suggest rather than change (and name the Tatty button, the
+  workflow session or Open in terminal), never carry a workflow on. Without its
+  blocks (typed in a terminal) it says it is Tatty's side chat.
 - **One turn at a time per chat** (409); any number of chats may answer at once.
   Stop (`/api/chat/stop`) and the timeout (`TATTY_CHAT_TIMEOUT`, 600 s) kill the
   turn as a stories run's are. Each turn's steps (`chat_step`), its answer (the
@@ -1384,8 +1424,8 @@ contract's "Chats" section; how it is built:
   chat whose last message has no answer and nothing running is `unanswered`.
   `GET /api/chat/live` gives the state without the messages; `chat_view` carries
   it as `live`, and `busy` follows it.
-- **The live line** (`chatView`'s `live` option, on a brainstorm's planning
-  session and threads): Connected · idle, Answering (step, time, pid), Not
+- **The live line** (`chatView`'s `live` option, in the side chat panel and on a
+  brainstorm's planning session and threads): Connected · idle, Answering (step, time, pid), Not
   responding, Answering in another Tatty window, Open in a terminal, or Can't
   reach Tatty's server, checked every 4 s; Send it again for an unanswered
   message.
@@ -1398,21 +1438,20 @@ contract's "Chats" section; how it is built:
   `chat_watch.py` instead: the conversation's transcript followed read only.
 - **What is kept:** `<home>/chats/<id>.json` (written through `change_chat`, one
   change at a time): its kind, title, project, feature, the workflow tag it came
-  from, the Claude conversation's id, the context, the messages, the cost, and
-  whether its tab is closed. Closing a tab keeps the file and the conversation.
-- **Events are small:** `chat {id, busy, step, done, new, closed}`, never the
+  from, the Hub project it belongs to (`hub`), the Claude conversation's id, the
+  context, the messages (a person's with the page it was sent from), the cost,
+  and whether it is closed (× in History). Closing keeps the file and the
+  conversation.
+- **Events are small:** `chat {id, busy, step, done, ok, error, new, closed}`, never the
   text, since the event log is replayed to every page; a view reads the chat with
   `GET /api/chat`. They carry no `tag`, so nothing of a chat reaches a workflow's
   panel, the feed or an inbox. Answers come whole (no token streaming).
-- **The tabs:** the workflow strip shows every open chat that isn't in the pane
-  (`GET /api/chats`, loaded with the sessions). The pane's tabs keep a chat as
-  `{kind: "chat", chat}` in `tt-docpane`, drawn by `showPaneChat` (`showPaneTab`
-  chooses), with an unsent message asked about like an unsaved edit. × on either
-  closes the chat, asking first while it answers.
-- **Which folder:** a chat works in its workflow's project, the chat's on a
-  chat's tab, else the feature's (`feature_project`); with none of those, the "+"
-  asks (`pickChatProject`: the folders Tatty knows, `GET /api/chat/projects`, or
-  Explorer).
+- **Which folder:** a chat works in the folder asked for, else its workflow's
+  project, else its feature's (`feature_project`), else the project's repository
+  (`intake_project`); with none of those, the panel asks (`pickChatProject`: the
+  folders Tatty knows, `GET /api/chat/projects`, or Explorer). `GET /api/chats`
+  still lists every open chat but the intake, brainstorm and merge request ones
+  (`chats_open`, for `chat_projects`).
 
 ### The Engineering home's task box (intake)
 

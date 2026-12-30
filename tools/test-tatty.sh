@@ -5936,7 +5936,12 @@ chat_done() {
 	return 1
 }
 # after <flag>: what the last turn was given after that flag
-[ "$(cpost /api/chat/new '{"kind":"main"}')" = 400 ] && ok "a chat needs a folder to work in" || bad "a chat needs a folder to work in" "$(cat "$T/j")"
+# a chat sent with no folder works in the project's repository (the side chat panel's), else it needs one
+get /api/intake/info >"$T/c"; P0=$(pick "$T/c" "d['project']")
+got=$(cpost /api/chat/new '{"kind":"main"}')
+if [ -z "$P0" ]; then [ "$got" = 400 ] && ok "a chat needs a folder to work in" || bad "a chat needs a folder to work in" "$(cat "$T/j")"
+else [ "$got" = 200 ] && [ "$(pick "$T/j" "d['project']")" = "$P0" ] && ok "a chat with no folder works in the project's" || bad "a chat with no folder works in the project's" "$P0 $(cat "$T/j")"
+	cpost /api/chat/close "{\"id\":\"$(pick "$T/j" "d['id']")\"}" >/dev/null; fi
 [ "$(cpost /api/chat/new "{\"kind\":\"side\",\"project\":\"$CP\"}")" = 400 ] && ok "a side chat needs what it is about" || bad "a side chat needs what it is about"
 [ "$(cpost /api/chat/new '{"kind":"other"}')" = 400 ] && ok "main or side" || bad "main or side"
 [ "$(cpost /api/chat/new "{\"kind\":\"main\",\"project\":\"$CP\",\"feature\":\"Demo\"}")" = 200 ] && ok "a main chat" || bad "a main chat" "$(cat "$T/j")"
@@ -5970,11 +5975,41 @@ hasnt "no commands" "$T/chat.args" "Bash"
 hasnt "its conversation is kept" "$T/chat.args" "--no-session-persistence"
 has "it isn't one of Tatty's sessions" "$T/chat.session" "none"
 has "it works in its folder" "$T/chat.cwd" "chatproj"
-has "a main chat's message goes as it is" "$T/chat.prompt" "What is this?"
-hasnt "with no side-chat skill" "$T/chat.prompt" "/tatty:side-chat"
-[ "$(cpost /api/chat/say "{\"id\":\"$C1\",\"text\":\"And then?\"}")" = 202 ] && chat_done "$C1" 2 && ok "a second turn" || bad "a second turn"
+[ "$(head -n 1 "$T/chat.prompt")" = "/tatty:ask" ] && ok "a main chat's first message goes to the ask skill" || bad "a main chat's first message goes to the ask skill" "$(head -n 3 "$T/chat.prompt")"
+has "with what Tatty knows of the project" "$T/chat.prompt" "<tatty>"
+has "which names Tatty's root" "$T/chat.prompt" "Tatty root: "
+has "and Tatty's guide" "$T/chat.prompt" "skills/ask/guide.md"
+[ "$(tail -n 1 "$T/chat.prompt")" = "What is this?" ] && ok "then the message" || bad "then the message" "$(tail -n 2 "$T/chat.prompt")"
+hasnt "with nothing on screen, no page" "$T/chat.prompt" "<page>"
+[ -f "$root/plugins/tatty/skills/ask/SKILL.md" ] && [ -f "$root/plugins/tatty/skills/ask/guide.md" ] && ok "the ask skill and its guide are there" || bad "the ask skill and its guide are there"
+has "it may read Tatty's guide" "$T/chat.args" "skills/ask"
+get "/api/chat?id=$C1" >"$T/c"
+[ "$(pick "$T/c" "d['title']")" = "What is this?" ] && ok "a main chat is named by its first message" || bad "a main chat is named by its first message" "$(pick "$T/c" "d['title']")"
+[ "$(cpost /api/chat/say "{\"id\":\"$C1\",\"text\":\"And then?\",\"page\":{\"label\":\"the feature Demo, its Overview\",\"route\":\"#feature/Demo\",\"feature\":\"Demo\"}}")" = 202 ] && chat_done "$C1" 2 && ok "a second turn" || bad "a second turn"
 [ "$(after --resume)" = "$SID" ] && ok "goes on with the same conversation" || bad "goes on with the same conversation" "$(cat "$T/chat.args")"
 hasnt "rather than naming a new one" "$T/chat.args" "--session-id"
+hasnt "without the skill again" "$T/chat.prompt" "/tatty:ask"
+hasnt "or the project's facts" "$T/chat.prompt" "<tatty>"
+[ "$(head -n 1 "$T/chat.prompt")" = "<page>" ] && ok "but with what is on screen" || bad "but with what is on screen" "$(head -n 3 "$T/chat.prompt")"
+has "named as the page said" "$T/chat.prompt" "Looking at: the feature Demo, its Overview"
+[ "$(tail -n 1 "$T/chat.prompt")" = "And then?" ] && ok "then the message" || bad "then the message" "$(tail -n 2 "$T/chat.prompt")"
+get "/api/chat?id=$C1" >"$T/c"
+[ "$(pick "$T/c" "[m.get('page') for m in d['messages'] if m['role'] == 'you']")" = "[None, 'the feature Demo, its Overview']" ] &&
+	ok "the chat keeps what each message was sent from" || bad "the chat keeps what each message was sent from" "$(head -c 400 "$T/c")"
+# the side chat panel's list: the project's main and side chats, the last spoken in first
+get /api/sidechats >"$T/c"
+[ "$(pick "$T/c" "[(c['id'], c['count'], c['last'], 'messages' in c) for c in d][:1]")" = "[('$C1', 4, 'claude', False)]" ] &&
+	ok "the side chat panel lists the project's chats, with how many messages" || bad "the side chat panel lists the project's chats, with how many messages" "$(head -c 400 "$T/c")"
+get /api/intake/info >"$T/c"; P0=$(pick "$T/c" "d['project']")
+[ "$(cpost /api/chat/new '{"kind":"main"}')" = 200 ] && [ -n "$P0" ] && [ "$(pick "$T/j" "d['project']")" = "$P0" ] &&
+	ok "a chat from the side chat panel works in the project's folder" || bad "a chat from the side chat panel works in the project's folder" "$P0 $(cat "$T/j")"
+C6=$(pick "$T/j" "d['id']")
+get /api/sidechats >"$T/c"
+[ "$(pick "$T/c" "[(c['id'], c['count']) for c in d][:2]")" = "[('$C6', 0), ('$C1', 4)]" ] &&
+	ok "a new chat comes first (it is the one just opened), then the last spoken in" || bad "a new chat comes first (it is the one just opened), then the last spoken in" "$(head -c 400 "$T/c")"
+cpost /api/chat/close "{\"id\":\"$C6\"}" >/dev/null
+get /api/sidechats >"$T/c"
+hasnt "a closed one is not listed" "$T/c" "$C6"
 # a chat of a feature whose workflow was started on a model answers on that model
 if [ -n "$HAVE_LLMS" ]; then
 	printf '{"Demo":{"model":"opus","effort":"high"}}' >"$TATTY_HOME/session-models.json"
@@ -6004,7 +6039,7 @@ pick "$T/j" "d['context']['summary']" >"$T/c"
 has "Tatty's summary says where it came from" "$T/c" "Selected text from a reply in the workflow Demo : Workflow at"
 has "and which feature" "$T/c" "in the feature Demo"
 [ "$(cpost /api/chat/say "{\"id\":\"$C2\",\"text\":\"Why retry?\"}")" = 202 ] && chat_done "$C2" 1 && ok "its first message" || bad "its first message"
-[ "$(head -n 1 "$T/chat.prompt")" = "/tatty:side-chat" ] && ok "goes to the side-chat skill" || bad "goes to the side-chat skill" "$(head -n 3 "$T/chat.prompt")"
+[ "$(head -n 1 "$T/chat.prompt")" = "/tatty:ask" ] && ok "goes to the ask skill" || bad "goes to the ask skill" "$(head -n 3 "$T/chat.prompt")"
 has "after the context" "$T/chat.prompt" "<context>"
 has "with the summary" "$T/chat.prompt" "Summary: Selected text from a reply"
 has "what was picked out" "$T/chat.prompt" "retry the upload"
@@ -6012,6 +6047,7 @@ has "and what is around it" "$T/chat.prompt" "First it saves."
 [ "$(tail -n 1 "$T/chat.prompt")" = "Why retry?" ] && ok "then the message" || bad "then the message" "$(tail -n 2 "$T/chat.prompt")"
 [ "$(cpost /api/chat/say "{\"id\":\"$C2\",\"text\":\"More?\"}")" = 202 ] && chat_done "$C2" 2 && ok "a follow-up" || bad "a follow-up"
 hasnt "goes alone" "$T/chat.prompt" "<context>"
+hasnt "and without the facts" "$T/chat.prompt" "<tatty>"
 get "/api/chat?id=$C2" >"$T/c"
 [ "$(pick "$T/c" "[m.get('withContext') for m in d['messages'] if m['role'] == 'you']")" = "[True, False]" ] && ok "the chat says which message had it" || bad "the chat says which message had it"
 CODE='{"source":{"from":"code","feature":"Demo","file":"Demo - Plan.md","doc":"Plan","heading":"Steps","lang":"python"},"selected":"print(1)","around":"## Steps\nprint(1)"}'

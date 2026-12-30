@@ -97,7 +97,7 @@ STATIC = {"index.html": "text/html", "app.js": "text/javascript", "modes.js": "t
           "brainstorms.js": "text/javascript", "brainstorms.css": "text/css",
           "diagram.js": "text/javascript", "diagram-layout.js": "text/javascript", "diagram.css": "text/css",
           "ids.js": "text/javascript", "split.js": "text/javascript", "split.css": "text/css",
-          "chat.js": "text/javascript", "chat.css": "text/css", "archive.js": "text/javascript", "archive.css": "text/css",
+          "chat.js": "text/javascript", "chat.css": "text/css", "sidechat.js": "text/javascript", "sidechat.css": "text/css", "archive.js": "text/javascript", "archive.css": "text/css",
           "intake.js": "text/javascript", "intake.css": "text/css", "overview.js": "text/javascript", "overview.css": "text/css", "iterations.js": "text/javascript", "iterations.css": "text/css", "glass.css": "text/css",
           "review.js": "text/javascript", "commit.js": "text/javascript", "mr.js": "text/javascript", "mr.css": "text/css", "mrs.js": "text/javascript", "mrs.css": "text/css", "spinner.js": "text/javascript", "spinner.css": "text/css", "pool.js": "text/javascript", "pool.css": "text/css", "unitgate.js": "text/javascript", "coder.js": "text/javascript", "worktree-pane.js": "text/javascript", "commit.css": "text/css",
           "review-page.js": "text/javascript", "review-page.css": "text/css", "decide-page.js": "text/javascript", "validate-page.js": "text/javascript",
@@ -16206,10 +16206,12 @@ def model_more_info(state, folder, task, model):
 
 
 # ---------------------------------------------------------------- chats
-# A chat is a Claude conversation of its own with no terminal: a main chat (the
-# "+" on either side of a workflow's split) or a side chat about a piece of a
-# workflow (selected text or a code block), which starts with that piece and
-# what is around it. Each turn is one headless `claude -p`: the first with
+# A chat is a Claude conversation of its own with no terminal. The side chat
+# panel (sidechat.js, opened from the header on every page) holds the project's
+# main chats (a question of the person's own) and side chats about a piece of a
+# workflow (selected text, a code block, a question), which start with that piece
+# and what is around it; every one of them is told about the project (ask_facts)
+# and what is on screen (page_block), through /tatty:ask. Each turn is one headless `claude -p`: the first with
 # --session-id, the rest with --resume, so the conversation is Claude Code's own
 # and outlives a restart. A chat may only read (Read, Glob, Grep, and the
 # toolbox's skills through Skill), so it can never get in a running workflow's
@@ -16225,6 +16227,7 @@ SERVER_MARK = liverun.proc_mark(os.getpid())  # this server's start time, so its
 CHAT_BUDGET = os.environ.get("TATTY_CHAT_BUDGET", "2")  # US dollars, at most, per turn
 CHAT_TOOLS = ["Read", "Glob", "Grep", "Skill"]
 CHAT_PLUGINS = ("core", "engineering", "design", "qa", "production")  # the toolbox's, loaded from a checkout
+ASK_SKILL = PLUGIN / "skills" / "ask"  # /tatty:ask, the side chat's skill, and its guide to Tatty
 MAX_SELECTED, MAX_AROUND, MAX_MESSAGE = 4000, 6000, 20000
 SUMMARY_TIMEOUT = 120
 SUMMARY_SYSTEM = ("You summarise, in two or three plain sentences, a piece of a software workflow that someone "
@@ -16354,6 +16357,113 @@ def chats_open(state):
         if c and not c.get("closed") and c.get("kind") not in ("intake", "mr", "mrwork", "brainstorm"):
             out.append(chat_view(state, c, full=False))
     return sorted(out, key=lambda c: c.get("created", 0))
+
+
+SIDECHAT_KINDS = ("main", "side")  # the chats of the side chat panel (sidechat.js)
+FACTS_FEATURES, FACTS_CAP = 30, 4000
+
+
+def active_hub_id():
+    """The id of the Hub project this server is for, or "" (no project listed)."""
+    try:
+        return str((hub_active(hub_load()) or {}).get("id") or "")
+    except OSError:
+        return ""
+
+
+def path_key(p):
+    return str(p or "").replace("\\", "/").rstrip("/").lower()
+
+
+def sidechats_of_project(state):
+    """The open project's chats for the side chat panel (main and side, not closed), the last spoken in first,
+    without their messages: each with how many messages it has, who spoke last and when, so the page can tell
+    what hasn't been seen. A chat belongs to the Hub project it was made in; one made before chats kept that
+    belongs to the project whose repository it works in."""
+    hub, here = active_hub_id(), path_key(intake_project(state))
+    out = []
+    for f in chats_dir().glob("c-*.json") if chats_dir().is_dir() else []:
+        c = read_chat(f.stem)
+        if not c or c.get("closed") or c.get("kind") not in SIDECHAT_KINDS:
+            continue
+        if not (c.get("hub") == hub if "hub" in c else bool(here) and path_key(c.get("project")) == here):
+            continue
+        said = [m for m in c.get("messages") or [] if m.get("role") in ("you", "claude", "error")]
+        v = chat_view(state, c, full=False)
+        v.update(count=len(said), last=said[-1]["role"] if said else "",
+                 lastTs=(said[-1].get("ts") or 0) if said else c.get("created", 0))
+        out.append(v)
+    return sorted(out, key=lambda c: -(c.get("lastTs") or 0))
+
+
+def ask_facts(state):
+    """What the side chat is told about Tatty and the project on a conversation's first message: the project,
+    its folders and repository, its features and where each stands, and where the toolbox and Tatty's guide are."""
+    try:
+        active = hub_active(hub_load()) or {}
+    except OSError:
+        active = {}
+    info = root_info()
+    repo = intake_project(state)
+    branch = current_branch(repo) if repo and os.path.isdir(repo) else ""
+    name = active.get("name") or Path(info["root"]).name
+    rows = [f"Project: {name} (new features are numbered {project_key(active)}-NNNN)" if active else f"Project: {name}",
+            f"Tatty root: {info['root']} (features in {info['features']}, task boards in {info['tasks']}, "
+            f"design boards in {info['design']}, QA in {info['qa']}, archive in {info['archive']})"]
+    if repo:
+        rows.append(f"Repository: {repo}" + (f", on branch {branch}" if branch else ""))
+    try:
+        feats = features_list(state)["features"]
+    except (OSError, ValueError, KeyError, TypeError):
+        feats = []
+    if feats:
+        rows.append(f"Features ({len(feats)}, the last changed first" + (f", the first {FACTS_FEATURES}" if len(feats) > FACTS_FEATURES else "") + "):")
+        for f in feats[:FACTS_FEATURES]:
+            live = f.get("live") or {}
+            bits = [f["name"], f.get("title") or "", f"next: {f['suggested']}" if f.get("suggested") else "nothing waiting",
+                    f"session {live.get('status')}" if live else ""]
+            rows.append("- " + " · ".join(b for b in bits if b))
+    else:
+        rows.append("Features: none yet")
+    core = toolbox_core()
+    if core:
+        found = [f"{n}: {real_dir(p)}" for n in CHAT_PLUGINS for p in [toolbox_plugin(n)] if p]
+        rows.append(f"Toolbox (the TT workflow's skills): {real_dir(core)}" + (f"; plugins: {'; '.join(found)}" if found else ""))
+    else:
+        rows.append("Toolbox: not installed")
+    rows.append(f"Tatty guide: {(ASK_SKILL / 'guide.md').as_posix()}")
+    body = "\n".join(rows)
+    if len(body) > FACTS_CAP:
+        body = body[:FACTS_CAP].rsplit("\n", 1)[0] + "\n- …"
+    return "<tatty>\n" + body + "\n</tatty>"
+
+
+def real_dir(d):
+    """A folder as it really is: the toolbox's pointer folders are links, and the chat's Glob and Grep don't follow
+    a link they meet on the way, so it is told (and given) where they point."""
+    try:
+        return Path(d).resolve().as_posix()
+    except (OSError, RuntimeError):
+        return Path(d).as_posix()
+
+
+def clean_page(page):
+    """What the person is looking at as they send, as the page described it: {label, route, feature, doc, board,
+    tag}, each a short line; None when there is nothing."""
+    if not isinstance(page, dict):
+        return None
+    got = {k: text_of(page.get(k), 200) for k in ("label", "route", "feature", "doc", "board", "tag")}
+    return got if got["label"] else None
+
+
+def page_block(page):
+    """The <page> block in front of a side chat message: what is on screen, and the feature's documents when the
+    page is about one."""
+    rows = [f"Looking at: {page['label']}"]
+    rows += [f"Route: {page['route']}"] if page["route"] else []
+    if page["feature"] and feature_dir(page["feature"]):
+        rows += question_files(page["feature"])
+    return "<page>\n" + "\n".join(rows) + "\n</page>"
 
 
 def chat_projects(state):
@@ -16513,7 +16623,7 @@ def chat_new(state, b):
     project = str(b.get("project") or "").strip() or s.get("project", "")
     if not project and feature and feature_dir(feature):
         project = feature_project(feature_dir(feature), docs_of(feature_dir(feature)))[0] or ""
-    if not project and kind == "intake":
+    if not project and kind in ("intake", "main", "side"):  # (the side chat panel's: the open project's repo)
         project = intake_project(state)
     if not project or not os.path.isdir(project):
         return 400, {"error": "Choose the project this chat works in."}
@@ -16537,6 +16647,8 @@ def chat_new(state, b):
          "project": Path(project).as_posix(),
          "feature": feature, "tag": tag, "claudeSession": str(uuid.uuid4()), "context": ctx, "messages": [],
          "cost": 0.0, "created": time.time(), "closed": False}
+    if kind in SIDECHAT_KINDS:  # the Hub project it was made in: the side chat panel lists that project's
+        c["hub"] = active_hub_id()
     if kind == "intake":
         c["task"] = None  # what it understood, once it does (see "intake")
     if kind == "mr":  # about a colleague's merge request (see "the merge request inbox"): no tab of its own
@@ -16606,6 +16718,12 @@ def chat_argv(state, claude, c, model_flags=None):
         argv += ["--add-dir", mrs_file(c["mr"], "files").as_posix()]
     if c.get("kind") in ("mr", "mrwork") and c.get("mr") and MRS_KEY.match(str(c["mr"])) and mrs_file(c["mr"], "jobs").is_dir():  # its pipeline jobs' logs
         argv += ["--add-dir", mrs_file(c["mr"], "jobs").as_posix()]
+    if c.get("kind") in SIDECHAT_KINDS:  # what the side chat is told about (ask_facts): Tatty's root, the toolbox, Tatty's guide
+        root = Path(root_info()["root"])
+        tools = [p for p in (toolbox_plugin(n) for n in CHAT_PLUGINS) if p] or [toolbox_core()]
+        for d in (root if root.is_dir() else None, *tools, ASK_SKILL):
+            if d and Path(d).is_dir():
+                argv += ["--add-dir", real_dir(d)]
     if c.get("kind") == "brainstorm":  # the codebases the designer listed: the tools only read, so this is the current truth of the systems
         bs_folder = brainstorm_dir((c.get("brainstorm") or {}).get("name", ""))
         for code in (brainstorm.load(bs_folder) or {}).get("code", []) if bs_folder else []:
@@ -16613,7 +16731,7 @@ def chat_argv(state, claude, c, model_flags=None):
                 argv += ["--add-dir", Path(code).as_posix()]
     # Tatty is always given, and so is core, which it depends on: with --setting-sources user a plugin that is
     # installed but not switched on in the user's settings isn't loaded, and Tatty without core is dropped
-    # ("dependency unsatisfied"), so /tatty:brainstorm and /tatty:side-chat would not exist.
+    # ("dependency unsatisfied"), so /tatty:brainstorm and /tatty:ask would not exist.
     argv += ["--plugin-dir", PLUGIN.as_posix()]
     for name in CHAT_PLUGINS:
         p = toolbox_plugin(name)
@@ -16624,7 +16742,8 @@ def chat_argv(state, claude, c, model_flags=None):
 
 def chat_say(state, b):
     """Send a message in a chat: one headless turn, on a thread of its own: (http code, answer).
-    The first message of a side chat goes after /tatty:side-chat and the chat's context."""
+    A side chat panel's first message goes after /tatty:ask, what Tatty knows of the project (ask_facts) and, for a
+    chat about a piece, its context; every message of one goes after what is on screen (page_block)."""
     cid = str(b.get("id", ""))
     c = read_chat(cid)
     if not c or c.get("closed"):
@@ -16673,7 +16792,16 @@ def chat_say(state, b):
     run_record(cid, "turn", chat=cid, step="Starting", brainstorm=list(state.chat_runs[cid].get("brainstorm") or ()))
     first = not any(m["role"] == "you" for m in c["messages"])
     lead = c["kind"] == "side" and c.get("context") and first
-    prompt = f"/tatty:side-chat\n{context_block(c['context'])}\n\n{text}\n" if lead else text + "\n"
+    page = clean_page(b.get("page")) if c["kind"] in SIDECHAT_KINDS else None
+    prompt = text + "\n"
+    if c["kind"] in SIDECHAT_KINDS:  # the side chat panel's: what is on screen with every message; the skill,
+        # what Tatty knows of the project and (about a piece) the piece, in front of the first
+        on_screen = page_block(page) + "\n\n" if page else ""
+        if first:
+            piece = context_block(c["context"]) + "\n" if lead else ""
+            prompt = f"/tatty:ask\n{ask_facts(state)}\n{on_screen}{piece}\n{text}\n"
+        else:
+            prompt = f"{on_screen}{text}\n"
     if c["kind"] == "mr" and first:  # the skill, and the facts about the request
         prompt = f"/tatty:mr-review\n{mrs_facts(c)}\n\n{text}\n"
     if c["kind"] == "mrwork" and first:  # the skill, and the facts about the request and its branch
@@ -16684,7 +16812,10 @@ def chat_say(state, b):
         prompt = bs_prompt
 
     def said(c):
-        c["messages"].append({"role": "you", "text": text, "ts": time.time(), "withContext": bool(lead)})
+        c["messages"].append({"role": "you", "text": text, "ts": time.time(), "withContext": bool(lead),
+                              **({"page": page["label"]} if page else {})})
+        if c["kind"] == "main" and first and c.get("title") == "Chat":  # (the side chat panel's History names it by its question)
+            c["title"] = (" ".join(text.split())[:60]).rstrip() or "Chat"
         if c["kind"] == "intake":
             c["task"] = None  # a reply to what it understood: it understands again, or not
     c = change_chat(state, cid, said)
@@ -18669,6 +18800,8 @@ class Handler(BaseHTTPRequestHandler):
             return self.send(200, sessions_of(st, folder))
         if path == "/api/chats":
             return self.send(200, chats_open(st))
+        if path == "/api/sidechats":  # the side chat panel's history: this project's chats, the last spoken in first
+            return self.send(200, sidechats_of_project(st))
         if path == "/api/chat":
             c = read_chat(q.get("id", [""])[0])
             return self.send(200, chat_view(st, c)) if c else self.send(404, {"error": "no such chat"})

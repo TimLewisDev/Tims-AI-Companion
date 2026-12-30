@@ -642,9 +642,13 @@ a person's message, never on its own:
 - **The conversation is Claude Code's own**, kept in its projects folder like any
   other (`--session-id`, then `--resume`). Tatty keeps only its own record of it
   (`chats/`, below).
-- **The side-chat skill is Tatty's** (`/tatty:side-chat`, in this plugin), not the
-  toolbox's: the toolbox is unchanged, and the skill does nothing useful outside
-  Tatty, which writes the context it reads.
+- **The side chat's skill is Tatty's** (`/tatty:ask`, in this plugin, with its
+  `guide.md`), not the toolbox's: the toolbox is unchanged, and the skill does
+  nothing useful outside Tatty, which writes the blocks it reads (what Tatty
+  knows of the project, the page on screen, and the piece a side chat is about).
+  A side chat panel turn may also read Tatty's root, the toolbox's plugin folders
+  and the skill's own folder (`--add-dir`), so it can explain the workflow from
+  the toolbox's own skills; it still only reads.
 - **The intake skill is Tatty's too** (`/tatty:intake`): the box on the Engineering
   home is a chat of kind `intake`, with no tab and no feature, whose skill
   understands a typed task and ends a summary with a `tatty-task` block (see

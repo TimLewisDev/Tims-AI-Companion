@@ -175,7 +175,7 @@ const mdNode = src => {
   return d;
 };
 
-// Each code block gets a bar of its own: Copy, and Ask about it in a side chat
+// Each code block gets a bar of its own: Copy, and Ask about it in the side chat
 // (chat.js's openSideChat, with the block and what is around it). Safe to call
 // again on the same nodes.
 function codeActions(root) {
@@ -185,8 +185,8 @@ function codeActions(root) {
     pre.replaceWith(wrap);
     const copy = el("button", { type: "button", class: "code-copy", title: "Copy the code" }, "Copy");
     copy.addEventListener("click", () => navigator.clipboard.writeText(pre.textContent));
-    const ask = el("button", { type: "button", class: "code-ask", title: "Open a side chat about this code block" },
-      "Ask about it in a side chat");
+    const ask = el("button", { type: "button", class: "code-ask", title: "Open a side chat about this code block, in the Ask Claude panel" },
+      "Ask about it");
     ask.addEventListener("click", () => openSideChat(pieceContext(wrap, pre.textContent, "code", pre.dataset.lang || "")));
     wrap.append(el("div", { class: "code-actions" }, copy, ask), pre);
   }
@@ -307,7 +307,7 @@ function cmdCell(cmd, about) {
   return el("div", { class: "cmd" },
     el("code", {}, cmd),
     el("button", { title: "Copy the command", onclick: () => navigator.clipboard.writeText(cmd) }, "Copy"),
-    el("button", { title: "Ask about this step in a side chat", onclick: () => openSideChat({
+    el("button", { title: "Ask about this step in the side chat", onclick: () => openSideChat({
       source: { from: "selection" }, selected: cmd,
       around: `The next step${about ? ` for ${about}` : ""} in the workflow is the command ${cmd}`,
     }, $("#dir").value.trim() || $("#cwd").textContent) }, "Ask"));
@@ -715,8 +715,10 @@ function compactQuestionQueue(mount, { changed, arrived }) {
 // saying what needs the person and with a Go straight to it (the compact bubble has
 // its banner for that, above). It stays until the question is answered, its page is
 // opened, or it is dismissed. Only what is asked from now on: a reload replays the
-// backlog, and a toast for each old question would be noise.
-const toasts = new Map(); // ask id -> { ev, node }, oldest first
+// backlog, and a toast for each old question would be noise. A side chat's answer
+// that came while the person was looking elsewhere comes up the same way
+// (toastNote, from sidechat.js), keyed "chat:<id>".
+const toasts = new Map(); // ask id (or "chat:<id>") -> { ev, node }, oldest first
 const toastBox = $("#toasts");
 const TOASTS_SHOWN = 3;
 
@@ -756,6 +758,24 @@ function toastAsk(ev) {
       sub ? el("div", { class: "sub" }, sub) : ""),
     go, x);
   toasts.set(ev.id, { ev, node });
+  drawToasts();
+}
+
+// A toast of something other than a question: { kind, title, sub, go }, under its own key;
+// one with that key already up is replaced (the newest news of it).
+function toastNote(key, n) {
+  const go = el("button", { type: "button", class: "go-btn" }, "Go");
+  go.addEventListener("click", () => { dropToast(key); n.go(); });
+  const x = el("button", { type: "button", class: "dismiss", title: "Dismiss", "aria-label": "Dismiss" }, "×");
+  x.addEventListener("click", () => dropToast(key));
+  const node = el("div", { class: "toast" + (n.bad ? " bad" : ""), role: "alert" },
+    el("div", { class: "what" },
+      el("div", { class: "kind" }, n.kind),
+      el("div", { class: "title" }, n.title),
+      n.sub ? el("div", { class: "sub" }, n.sub) : ""),
+    go, x);
+  toasts.delete(key); // (so it comes up as the newest)
+  toasts.set(key, { ev: {}, node });
   drawToasts();
 }
 

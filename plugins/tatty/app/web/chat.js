@@ -1,32 +1,23 @@
-// Chats: Claude conversations of their own, headless (server.py's "chats"), each
-// in a tab. A main chat is opened by the "+" on either side of the split: in the
-// workflow tabs' strip (#chats/<id>, with the documents pane beside it, as a
-// workflow tab has) or in the pane's own strip. A side chat is about a piece of
-// a workflow -- selected text (right-click, "Ask about this in a side chat") or a
-// code block (its "Ask about it in a side chat") -- and opens in the pane beside
-// it, holding that piece and what is around it, which go in front of the first
+// Chats: Claude conversations of their own, headless (server.py's "chats"). The
+// view of one (chatView) is used by the side chat panel (sidechat.js), which
+// holds the project's main chats and side chats, and by the pages with a chat of
+// their own (the intake box, a brainstorm, a merge request). A side chat is about
+// a piece of something -- selected text (right-click, "Ask about this in the side
+// chat"), a code block (its "Ask about it"), a question the workflow waits on --
+// holding that piece and what is around it, which go in front of the first
 // message. A chat only reads, and carries no tag: nothing of it reaches the
 // workflow it came from, which carries on as it was.
 // Uses app.js's el, api, mdNode, mdSource and linkIds (ids.js); features.js's
-// parseRoute, sessionInfo, pageEls, homeDraw, workflowTabs, drawTabs, loadTabs,
-// featureOf, featureNav, documentsRail, markRail and refreshRail; split.js's
-// pane (openChatInPane, paneTabs, paneActiveTab, splitLayout, showMenu), at call time.
+// parseRoute and sessionInfo; split.js's paneActiveTab and showMenu; sidechat.js's
+// sideChat, at call time.
 "use strict";
 
 const SECRETISH = /(token|password|passwd|secret|api[_-]?key)\s*[=:]|[A-Za-z0-9+/_-]{32,}/i;
-const chatList = new Map();  // id -> each open chat, as /api/chats gives it (no messages)
+const chatList = new Map();  // id -> each of the project's side chat panel chats, as /api/sidechats gives it (no messages)
 const chatViews = new Map(); // id -> Set of the views drawn of it (a tab in the strip, the pane)
 let lastPointer = { x: 200, y: 200 }; // where a menu with no button to sit by opens
 
 document.addEventListener("pointerdown", e => { lastPointer = { x: e.clientX, y: e.clientY }; }, true);
-
-async function loadChats() {
-  try {
-    const list = await api("/api/chats");
-    chatList.clear();
-    for (const c of list) chatList.set(c.id, c);
-  } catch { /* the badge says so */ }
-}
 
 // ------------------------------------------------------------- one chat
 
@@ -35,7 +26,9 @@ async function loadChats() {
 // opts, for a chat that isn't in a tab (the Engineering home's intake box, intake.js):
 // bare (no heading), empty and placeholder (its words), onDraw(chat) after each draw;
 // live: a line at the top saying what is really happening (chatLive), checked every few seconds;
-// terminal: with it, a button that opens the conversation in a terminal (or watches it, while it answers).
+// terminal: with it, a button that opens the conversation in a terminal (or watches it, while it answers);
+// extra: () => more of the message's body (the side chat panel's: what is on screen, { page });
+// onSent(chat): after a message has gone.
 function chatView(id, opts = {}) {
   const head = el("div", { class: "chat-head" });
   const ctxSlot = el("div", { class: "chat-context-slot" });
@@ -175,7 +168,11 @@ function chatView(id, opts = {}) {
     if (SECRETISH.test(text) && !confirm("That looks like it might hold a secret. Send it anyway?")) return;
     said.textContent = "";
     send.disabled = true;
-    try { chat = await api("/api/chat/say", { id, text }); box.value = ""; } catch (err) { said.textContent = String(err.message || err); }
+    try {
+      chat = await api("/api/chat/say", { ...(opts.extra ? opts.extra() : {}), id, text });
+      box.value = "";
+      if (opts.onSent) opts.onSent(chat);
+    } catch (err) { said.textContent = String(err.message || err); }
     send.disabled = false;
     draw();
   });
@@ -205,6 +202,7 @@ function chatMessage(m, chat) {
   if (m.role === "you") {
     return el("li", { class: "chat-msg you", "data-ts": String(m.ts || "") }, el("span", { class: "who" }, "You"),
       m.withContext ? el("span", { class: "with-context dim small", title: "Sent after the context above" }, " with the context") : "",
+      m.page ? el("span", { class: "with-page dim small", title: "What was on screen when you sent it: the chat was told" }, " · on " + m.page) : "",
       el("div", { class: "text" }, m.text));
   }
   if (m.role === "error") return el("li", { class: "chat-msg error" }, el("span", { class: "who" }, "Not answered"), el("div", {}, m.text));
@@ -242,28 +240,19 @@ document.addEventListener("tt-event", e => {
   const known = chatList.get(ev.id);
   if (known && "busy" in ev) known.busy = ev.busy;
   for (const v of [...(chatViews.get(ev.id) || [])]) {
-    // a view no longer on screen, nor in the pane (which is moved, not drawn again), is gone
-    if (!v.node.isConnected && !(paneNode && paneNode.contains(v.node))) { chatViews.get(ev.id).delete(v); continue; }
+    // a view no longer on the page is gone
+    if (!v.node.isConnected) { chatViews.get(ev.id).delete(v); continue; }
     v.update(ev);
   }
-  if (ev.closed) {
-    chatList.delete(ev.id);
-    dropChatFromPane(ev.id); // split.js
-    if (parseRoute().chat === ev.id) location.hash = "#home";
-    else drawTabs();
-  } else if (ev.new && !chatList.has(ev.id)) loadTabsSoon(); // (another window's new chat)
+  if (typeof sideChat !== "undefined") sideChat.chatEvent(ev); // (its list, its unread marks and its toasts)
 });
 
 // ------------------------------------------------------------- opening one
 
-// A side chat about a piece of a workflow ({ source, selected, around }, from
-// pieceContext): in the pane beside it, or as a tab of its own off a workflow.
-async function openSideChat(context, project = "") {
-  const r = parseRoute();
-  const here = r.chat ? chatList.get(r.chat) : null;
-  const body = { kind: "side", tag: r.tag || "", context, project: project || (here ? here.project : ""),
-    feature: (context.source && context.source.feature) || (here ? here.feature : "") };
-  await makeChat(body);
+// A side chat about a piece of something ({ source, selected, around }, from
+// pieceContext or questionContext): in the side chat panel, on whatever page.
+async function openSideChat(context) {
+  await sideChat.openAbout(context); // sidechat.js
 }
 
 // What goes with a question the workflow is waiting on: the question as it is
@@ -282,30 +271,6 @@ function questionContext(q) {
 function askAboutButton(get, after) {
   return el("button", { type: "button", class: "ask-about", title: "Open a side chat about this question, with its feature's documents to hand",
     onclick: async () => { await openSideChat(questionContext(get())); if (after) after(); } }, "Ask about this");
-}
-
-// A new main chat, from a "+": in the pane ("pane") or as a tab in the strip ("strip").
-// It works in the workflow's project, the chat's on a chat tab, else one asked for.
-async function newChat(where) {
-  const r = parseRoute();
-  const here = r.chat ? chatList.get(r.chat) : null;
-  const s = r.tag ? sessionInfo.get(r.tag) || {} : {};
-  await makeChat({ kind: "main", tag: r.tag || "", feature: r.tag ? s.feature || "" : here ? here.feature : "",
-    project: here ? here.project : "" }, where);
-}
-
-async function makeChat(body, where = "pane") {
-  let c;
-  try { c = await api("/api/chat/new", body); } catch (e) {
-    if (e.status !== 400 || body.project || !/project/i.test(e.message)) { alert(e.message || e); return; }
-    // nowhere to work out the project from: ask which
-    const project = await pickChatProject();
-    if (!project) return;
-    try { c = await api("/api/chat/new", { ...body, project }); } catch (e2) { alert(e2.message || e2); return; }
-  }
-  chatList.set(c.id, c);
-  if (where === "pane" && openChatInPane(c)) return; // split.js
-  location.hash = "#chats/" + encodeURIComponent(c.id);
 }
 
 // Which folder a chat should work in: the ones Tatty knows of, or one picked in Explorer.
@@ -396,48 +361,6 @@ function sectionOf(root, node, raw) {
   const next = heads.slice(heads.indexOf(above) + 1).find(h => Number(h.tagName[1]) <= level);
   if (next) range.setEndBefore(next); else range.setEndAfter(root.lastChild || root);
   return [title, range.toString()];
-}
-
-// ------------------------------------------------------------- a chat's own tab
-
-// #chats/<id>: a chat in the workflow tabs' strip, with the documents pane
-// beside it (and, when it is about a feature, that feature's documents rail).
-async function renderChatTab(id) {
-  const box = pageEls.home;
-  const mine = ++homeDraw;
-  tabsActive = "chat:" + id;
-  await loadTabs();
-  if (mine !== homeDraw) return;
-  const c = chatList.get(id);
-  if (!c) {
-    box.replaceChildren(workflowTabs(tabsActive, false), el("div", { class: "pad" },
-      el("p", { class: "dim" }, "That chat isn't here any more: its tab was closed."),
-      el("a", { href: "#home" }, "Back to the features")));
-    return;
-  }
-  let rail = "";
-  if (c.feature) {
-    try { const f = await featureOf(c.feature); rail = documentsRail(featureNav(f, null, false, { side: true }), f.name); } catch { /* the chat is still there without it */ }
-    if (mine !== homeDraw) return;
-  }
-  const v = chatView(id);
-  box.replaceChildren(el("div", { class: "wf-layout" }, rail,
-    splitLayout([workflowTabs(tabsActive, false), el("div", { class: "wf-body chat-body" }, v.node)])));
-  v.focus();
-  if (rail) {
-    markRail();
-    clearInterval(homeTimer);
-    homeTimer = setInterval(refreshRail, 20000);
-  }
-}
-
-// × on a chat's tab: it is closed for good (its conversation is kept by Claude Code).
-async function closeChat(id) {
-  const c = chatList.get(id);
-  if (c && c.busy && !confirm("This chat is still answering. Stop it and close the tab?")) return false;
-  try { await api("/api/chat/close", { id }); } catch (e) { if (e.status !== 404) { alert(e.message || e); return false; } }
-  chatList.delete(id);
-  return true;
 }
 
 // ------------------------------------------------------------- the compact window's chat

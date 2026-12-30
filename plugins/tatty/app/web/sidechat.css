@@ -1,0 +1,52 @@
+/* The side chat panel (sidechat.js): the "Ask Claude" button in the header, and the
+   column docked at the right of <main> that it opens. The chat inside is chat.js's
+   chatView (chat.css). Everything uses theme.css's tokens. */
+
+.sdc-btn { position: relative; margin-left: 6px; padding: 2px 10px; font-size: 12px; border-radius: 10px; white-space: nowrap;
+  color: var(--ink); background: var(--panel); }
+.sdc-btn:hover, .sdc-btn.on { color: var(--accent); border-color: var(--accent); }
+.sdc-btn.on { background: var(--accent-soft); }
+.sdc-btn .sdc-icon { font-size: 12px; }
+.sdc-btn .dot { position: absolute; top: -2px; right: -2px; width: 8px; height: 8px; border-radius: 50%; background: var(--accent);
+  border: 1px solid var(--panel); }
+
+/* the column: a grip to drag on its left edge, then the bar, the chat and the "Claude sees" line */
+.sidechat { display: flex; flex: none; min-height: 0; min-width: 320px; width: 440px; border-left: 1px solid var(--line);
+  background: var(--bg); }
+.sidechat[hidden] { display: none; }
+.sdc-grip { flex: none; width: 5px; cursor: col-resize; background: transparent; touch-action: none; }
+.sdc-grip:hover, .sdc-grip:focus-visible, body.sdc-dragging .sdc-grip { background: var(--accent); outline: none; }
+body.sdc-dragging { user-select: none; cursor: col-resize; }
+.sdc-col { position: relative; display: flex; flex-direction: column; flex: 1; min-width: 0; min-height: 0; padding: 8px 10px 8px 6px; gap: 6px; }
+.sdc-bar { display: flex; align-items: center; gap: 8px; }
+.sdc-name { font-size: 13px; }
+.sdc-acts { display: flex; gap: 6px; margin-left: auto; }
+.sdc-acts button { font-size: 12px; padding: 1px 8px; }
+.sdc-close { font-size: 15px; line-height: 1; padding: 0 7px; }
+.sdc-body { display: flex; flex-direction: column; flex: 1; min-height: 0; }
+.sdc-body > .chat { flex: 1; }
+.sdc-body .chat-head h3 { font-size: 14px; }
+.sdc-sees { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.chat-msg .with-page { overflow-wrap: anywhere; }
+
+/* History: the project's chats, the last spoken in first */
+.sdc-hist { position: absolute; z-index: 40; top: 34px; right: 10px; width: min(360px, calc(100% - 16px)); max-height: 60vh; overflow: auto;
+  padding: 4px; background: var(--panel); border: 1px solid var(--line); border-radius: 8px; box-shadow: 0 6px 22px rgba(0, 0, 0, .22); }
+.sdc-hist[hidden] { display: none; }
+.sdc-hist-row { display: flex; align-items: stretch; gap: 2px; }
+.sdc-hist-pick { flex: 1; min-width: 0; display: flex; flex-direction: column; align-items: flex-start; gap: 1px; text-align: left;
+  border: none; background: none; border-radius: 5px; padding: 5px 8px; position: relative; }
+.sdc-hist-pick:hover, .sdc-hist-pick:focus-visible { background: var(--accent-soft); outline: none; }
+.sdc-hist-pick.on { box-shadow: inset 2px 0 0 var(--accent); }
+.sdc-hist-title { max-width: 100%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.sdc-hist-x { border: none; background: none; color: var(--dim); padding: 0 8px; }
+.sdc-hist-x:hover { color: var(--bad); }
+.sdc-hist-none { margin: 6px 8px; }
+.sdc-unread { position: absolute; left: 0; top: 50%; width: 6px; height: 6px; margin-top: -3px; border-radius: 50%; background: var(--accent); }
+
+/* a chat's toast that went wrong */
+.toast.bad .kind { color: var(--bad); }
+
+/* the compact bubble has a chat of its own; the Hub has no project to ask about yet */
+body.companion:not(.expanded) .sidechat, body.companion:not(.expanded) .sdc-btn,
+body.hub-open .sidechat, body.hub-open .sdc-btn { display: none; }

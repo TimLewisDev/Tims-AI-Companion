@@ -1,9 +1,6 @@
-/* Chats (chat.js): a chat's view, in a tab of the workflow strip or in the
-   documents pane; the "+" that opens one; and each code block's bar of actions
-   (app.js's codeActions). Everything uses theme.css's tokens. */
-
-.wf-body.chat-body { flex: 1; min-height: 0; }
-.dpane-chat { display: flex; flex-direction: column; height: 100%; min-height: 0; }
+/* Chats (chat.js): a chat's view, in the side chat panel (sidechat.css) or a page
+   with a chat of its own; and each code block's bar of actions (app.js's
+   codeActions). Everything uses theme.css's tokens. */
 
 .chat { display: flex; flex-direction: column; flex: 1; min-height: 0; gap: 8px; }
 .chat-head h3 { margin: 0 0 2px; font-size: 15px; overflow-wrap: anywhere; }
@@ -51,12 +48,6 @@
 .chat-context pre { white-space: pre-wrap; max-height: 14em; overflow: auto; margin: 4px 0; padding: 6px;
   background: var(--bg); border-radius: 4px; font-size: 12px; }
 .chat-around > summary { cursor: pointer; }
-
-/* the tabs: a chat's mark, and the "+" at the end of either strip */
-.wtab .chat-mark { font-size: 12px; }
-.wtab-add { align-self: center; margin-left: 4px; padding: 1px 9px; border-radius: 6px; font-size: 15px; line-height: 1.2;
-  border: 1px solid var(--line); background: none; color: var(--dim); }
-.wtab-add:hover, .wtab-add:focus-visible { color: var(--accent); border-color: var(--accent); outline: none; }
 
 /* a code block's bar: Copy, and Ask about it in a side chat */
 .codeblock { margin: 6px 0; }

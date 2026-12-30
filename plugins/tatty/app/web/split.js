@@ -1,13 +1,12 @@
-// The documents split: beside a workflow tab (#workflows/<tag>) or a chat's tab
-// (#chats/<id>), a second pane with tabs of its own for the documents its links
-// point at, so following a link (a planning ID, a [[wikilink]], a hover card's
-// "Open in …") no longer takes you off the workflow; and for chats (chat.js): a
-// side chat about a piece of the workflow, or a new chat from the pane's "+".
-// One pane serves every such tab. A divider between the two sides can be
-// dragged (or moved with the arrow keys) to choose their widths.
+// The documents split: beside a workflow tab (#workflows/<tag>), a second pane
+// with tabs of its own for the documents its links point at, so following a link
+// (a planning ID, a [[wikilink]], a hover card's "Open in …") no longer takes you
+// off the workflow. One pane serves every workflow tab. A divider between the two
+// sides can be dragged (or moved with the arrow keys) to choose their widths.
+// (Chats are in the side chat panel, sidechat.js, on every page.)
 // Uses app.js's el and api, features.js's showDoc, goToTarget, featureCache,
-// docMode, editing, parseRoute and route, and chat.js's chatView, chatList,
-// newChat, closeChat, openSideChat, selectionPick and pieceContext (at call time).
+// docMode, editing, parseRoute and route, and chat.js's openSideChat,
+// selectionPick and pieceContext (at call time).
 "use strict";
 
 const PANE_KEY = "tt-docpane";   // sessionStorage: the open tabs, so a reload keeps them
@@ -15,12 +14,11 @@ const SPLIT_KEY = "tt-split";    // localStorage: the workflow's share of the wi
 const SIDE_MIN = 280;            // px each side keeps
 const SPLIT_LIMITS = [0.2, 0.8]; // the workflow side's share, at its least and most
 
-let paneTabs = [];       // [{ key, feature, file, at, title }] or, a chat, [{ kind: "chat", key, chat, feature, title }]
+let paneTabs = [];       // [{ key, feature, file, at, title }]
 let paneActive = "";     // the key of the tab on show
 let paneShownKey = "";   // the key of the document drawn in paneMain ("" when none is)
 let paneRequest = 0;     // counts the draws, so only the latest applies
 let paneScroll = 0;      // where the document was scrolled to, kept across being moved
-let paneChat = null;     // the chat drawn in the pane (chat.js's chatView), or null
 let paneNode = null, paneStrip = null, paneMain = null; // the pane: one element, moved into each page that shows it
 let splitNode = null, splitLeft = null, splitDiv = null; // the layout on screen
 let lastHash = location.hash; // where the person was before the route that is being decided
@@ -32,24 +30,18 @@ let splitFrac = (() => {
 try {
   const saved = JSON.parse(sessionStorage.getItem(PANE_KEY) || "null");
   if (saved && Array.isArray(saved.tabs)) {
-    paneTabs = saved.tabs.filter(t => t && (t.kind === "chat" ? /^c-[0-9a-f]{8}$/.test(t.chat) :
-      typeof t.feature === "string" && typeof t.file === "string"))
-      .map(t => t.kind === "chat"
-        ? { kind: "chat", key: "chat/" + t.chat, chat: t.chat, feature: String(t.feature || ""), title: String(t.title || "Chat") }
-        : { key: t.feature + "/" + t.file, feature: t.feature, file: t.file, at: String(t.at || ""), title: String(t.title || t.file) });
+    // (a chat's tab, from before chats moved to the side chat panel, is dropped)
+    paneTabs = saved.tabs.filter(t => t && t.kind !== "chat" && typeof t.feature === "string" && typeof t.file === "string")
+      .map(t => ({ key: t.feature + "/" + t.file, feature: t.feature, file: t.file, at: String(t.at || ""), title: String(t.title || t.file) }));
     paneActive = paneTabs.some(t => t.key === saved.active) ? saved.active : (paneTabs[0] || {}).key || "";
   }
 } catch { /* a tab list that doesn't read is no tab list */ }
 
 const savePane = () => sessionStorage.setItem(PANE_KEY, JSON.stringify({ tabs: paneTabs, active: paneActive }));
 const paneActiveTab = () => paneTabs.find(t => t.key === paneActive) || null;
-const discardable = () => {
-  const chatting = paneChat && paneShownKey === "chat/" + paneChat.id && paneChat.dirty();
-  if (chatting) return confirm("Discard the message you haven't sent?");
-  return !(editing && editing.dirty()) || confirm("Discard your unsaved changes?");
-};
-// Where the split (and so the pane) is: a workflow's tab or a chat's.
-const splitRoute = r => !!(r.tag || r.chat);
+const discardable = () => !(editing && editing.dirty()) || confirm("Discard your unsaved changes?");
+// Where the split (and so the pane) is: a workflow's tab.
+const splitRoute = r => !!r.tag;
 
 function ensurePane() {
   if (paneNode) return;
@@ -63,56 +55,35 @@ function drawPaneTabs() {
   markRail(); // features.js: the rail's documents that are open here
   if (!paneNode) return;
   paneStrip.replaceChildren(...paneTabs.map(t => {
-    if (t.kind === "chat") {
-      const c = chatList.get(t.chat);
-      if (c && c.title) t.title = c.title;
-      return el("span", { class: "wtab chat" + (t.key === paneActive ? " on" : ""), "data-key": t.key, ...closeOnMiddle(() => closePaneTab(t.key)) },
-        el("a", { href: "#", title: c ? `${c.kind === "side" ? "Side chat" : "Chat"} in ${c.project}` : "Chat",
-          onclick: e => { e.preventDefault(); activatePaneTab(t.key); } }, el("span", { class: "chat-mark", "aria-hidden": "true" }, "💬"), t.title),
-        el("button", { type: "button", class: "x", title: "Close this chat", "aria-label": "Close " + t.title, onclick: () => closePaneTab(t.key) }, "×"));
-    }
     const same = paneTabs.some(o => o !== t && o.title === t.title);
     return el("span", { class: "wtab" + (t.key === paneActive ? " on" : ""), "data-key": t.key, ...closeOnMiddle(() => closePaneTab(t.key)) },
       el("a", { href: "#", title: `${t.feature} › ${t.file}`, onclick: e => { e.preventDefault(); activatePaneTab(t.key); } }, same ? `${t.feature} · ${t.title}` : t.title),
       el("button", { type: "button", class: "x", title: "Close this document", "aria-label": "Close " + t.title, onclick: () => closePaneTab(t.key) }, "×"));
-  }), el("button", { type: "button", class: "wtab-add", title: "New chat in the side panel", "aria-label": "New chat in the side panel",
-    onclick: () => newChat("pane") }, "+"));
+  }));
   for (const n of paneStrip.querySelectorAll(".wtab")) setContextMenu(n, () => { const t = paneTabs.find(o => o.key === n.dataset.key); return t ? tabMenu(t) : null; });
 }
 
-// What a right-click on a tab of the pane offers: the ways to use that document (or chat), and to close tabs.
+// What a right-click on a tab of the pane offers: the ways to use that document, and to close tabs.
 function tabMenu(t) {
   const others = paneTabs.filter(o => o.key !== t.key);
   const closeAll = async keys => { for (const k of keys) await closePaneTab(k); };
   const items = [];
-  if (t.kind !== "chat") {
-    const f = featureCache.get(t.feature);
-    items.push({ label: "Open in main panel", ok: true, title: "Go to the document's page", run: () => openItem(t.feature, t.file, t.at, "main") });
-    if (f && f.folder) {
-      const path = `${f.folder}/${t.file}`;
-      items.push({ label: "Copy path", ok: true, title: path, run: () => navigator.clipboard.writeText(path) });
-    }
+  const f = featureCache.get(t.feature);
+  items.push({ label: "Open in main panel", ok: true, title: "Go to the document's page", run: () => openItem(t.feature, t.file, t.at, "main") });
+  if (f && f.folder) {
+    const path = `${f.folder}/${t.file}`;
+    items.push({ label: "Copy path", ok: true, title: path, run: () => navigator.clipboard.writeText(path) });
   }
-  items.push({ label: t.kind === "chat" ? "Close this chat" : "Close tab", ok: true, title: "", run: () => closePaneTab(t.key) });
+  items.push({ label: "Close tab", ok: true, title: "", run: () => closePaneTab(t.key) });
   items.push({ label: "Close other tabs", ok: others.length > 0, why: "It is the only tab", title: "Keep only this one",
     run: () => closeAll(others.map(o => o.key)) });
   items.push({ label: "Close all tabs", ok: true, title: "Empty the side panel", run: () => closeAll(paneTabs.map(o => o.key)) });
   return { items, label: "Ways to use this tab", heading: t.title };
 }
 
-// Draws the tab, a document or a chat, into the pane.
+// Draws the tab's document into the pane.
 function showPaneTab(tab) {
-  if (tab.kind === "chat") showPaneChat(tab); else { paneChat = null; showPaneDoc(tab); }
-}
-
-// A chat's view is built afresh each time its tab is shown; its messages are the server's.
-function showPaneChat(tab) {
-  paneRequest++;
-  editing = null;
-  paneChat = chatView(tab.chat);
-  paneMain.replaceChildren(el("div", { class: "dpane-host dpane-chat" }, paneChat.node));
-  paneShownKey = tab.key;
-  paneChat.focus();
+  showPaneDoc(tab);
 }
 
 // Draws the tab's document into the pane. Each draw is built in a element of its
@@ -146,19 +117,10 @@ function activatePaneTab(key) {
   showPaneTab(tab);
 }
 
-// Closing a chat's tab closes the chat (asking first while it answers).
 async function closePaneTab(key) {
-  const i = paneTabs.findIndex(t => t.key === key);
-  if (i < 0) return;
-  const tab = paneTabs[i];
+  if (!paneTabs.some(t => t.key === key)) return;
   if (key === paneActive && !discardable()) return;
-  if (tab.kind === "chat" && !(await closeChat(tab.chat))) return;
   dropPaneTab(key);
-}
-
-// A chat closed elsewhere (its other tab, another window) leaves the pane too.
-function dropChatFromPane(id) {
-  if (paneTabs.some(t => t.key === "chat/" + id)) dropPaneTab("chat/" + id);
 }
 
 function dropPaneTab(key) {
@@ -171,7 +133,6 @@ function dropPaneTab(key) {
     paneShownKey = "";
     paneRequest++;
     editing = null;
-    paneChat = null;
     if (next) showPaneTab(next); else paneMain.replaceChildren();
   }
   savePane();
@@ -179,7 +140,7 @@ function dropPaneTab(key) {
   splitSync();
 }
 
-// Opens a document in the pane when a workflow (or chat) tab is on screen: true
+// Opens a document in the pane when a workflow tab is on screen: true
 // if it did, false if the caller should go to the document's page as usual.
 function openInPane(feature, file, at) {
   if (!splitRoute(parseRoute()) || !feature || !file) return false;
@@ -202,28 +163,7 @@ function openInPane(feature, file, at) {
   drawPaneTabs();
   splitSync();
   if (drawn) { if (docMode.get() === "view") goToTarget(paneMain, at); }
-  else { paneChat = null; showPaneDoc(tab); }
-  return true;
-}
-
-// Opens a chat (as /api/chat/new gave it) in the pane, the same way: false off a
-// workflow or chat tab, where it opens as a tab of its own instead (chat.js).
-function openChatInPane(c) {
-  if (!splitRoute(parseRoute())) return false;
-  const key = "chat/" + c.id;
-  let tab = paneTabs.find(t => t.key === key);
-  if (tab && paneActive === key && paneShownKey === key && paneMain.isConnected) { paneChat.focus(); return true; }
-  if (!discardable()) return true;
-  ensurePane();
-  if (!tab) {
-    tab = { kind: "chat", key, chat: c.id, feature: c.feature || "", title: c.title || "Chat" };
-    paneTabs.push(tab);
-  }
-  paneActive = key;
-  savePane();
-  drawPaneTabs();
-  splitSync();
-  showPaneChat(tab);
+  else showPaneDoc(tab);
   return true;
 }
 
@@ -307,8 +247,7 @@ function makeDivider() {
 }
 
 // Leaving the workflow tabs takes the pane off the page: an edit that isn't saved
-// asks first (and a "no" stays where it was). A chat's unsent message stays in
-// its box, which goes with the pane. Called by route() with the new route.
+// asks first (and a "no" stays where it was). Called by route() with the new route.
 function paneLeaveBlocked(r) {
   if (splitRoute(r) || !paneNode || !paneNode.isConnected) return false;
   if (editing && editing.dirty()) {
@@ -329,8 +268,8 @@ function paneLeaveBlocked(r) {
 // Open (as a click does), Open in side panel, Open in main panel. When the
 // document is already open in the side panel, Open becomes Navigate to, which
 // moves that document to the item the link names. On selected text in a
-// workflow's reply, a chat's answer or a document it offers "Ask about this in a
-// side chat" (chat.js). The "+" of a chat that needs a folder uses it too.
+// workflow's reply, a chat's answer or a document it offers "Ask about this in the
+// side chat" (chat.js, sidechat.js).
 let linkMenu = null;
 let linkMenuGone = null; // what to do when the menu goes without a choice
 
@@ -361,7 +300,7 @@ function linkItems(target) {
 // The selected text's item: its context is read now, while the selection is still there.
 function askItem(pick) {
   const context = pieceContext(pick.node, pick.text, "selection");
-  return { label: "Ask about this in a side chat", ok: true, title: "Open a side chat about the selected text, beside the workflow",
+  return { label: "Ask about this in the side chat", ok: true, title: "Open a side chat about the selected text, in the Ask Claude panel",
     run: () => openSideChat(context) };
 }
 

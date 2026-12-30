@@ -23,8 +23,8 @@ opens the session, and the session's button back to the Overview;
 --sections only the Features page's table, from sample live states (the page's api() stood in for: nothing is started);
 --split only the documents split beside a workflow tab: it starts two sessions (no terminal opens), uses real mouse input and
 writes nothing to the features, so a throwaway home is still best;
---chats only the chats: side chats from selected text and from a code block in a workflow's reply, the "+" on
-either side of the split, a reload; it starts a session (no terminal opens) and sends messages, and a section
+--chats only the side chat panel: side chats from selected text and from a code block in a workflow's reply, New chat,
+History, another page, a reload; it starts a session (no terminal opens) and sends messages, and a section
 already running answers 409, so run it on its own fresh throwaway root and home whose server has a stand-in claude (TATTY_CLAUDE), or every message is a real turn;
 --archive only Archive, Restore and Delete on a feature it makes itself ("Walk archive"): real mouse and
 keys on the split button, its menu, the Delete panel and the Archived section. It deletes a folder, so only ever on a
@@ -902,22 +902,20 @@ def check_split(p):
 
 
 def check_chats(p):
-    """Chats, with a real session (started without opening a terminal) whose reply
-    holds a sentence and a code block: right-clicking selected text offers "Ask
-    about this in a side chat", which opens a chat in the pane beside the workflow
-    holding the text and its context, sent in front of the first message; a code
-    block's own "Ask about it in a side chat"; the workflow still taking its
-    activity meanwhile; the "+" in the pane's strip and in the workflow strip; the
-    chats kept over a reload; a tab closed; and the old chat column gone. The
-    server needs a stand-in claude (TATTY_CLAUDE) for the answers."""
+    """Chats, in the side chat panel ("Ask Claude", after the session badge), with a real session (started
+    without opening a terminal) whose reply holds a sentence and a code block: right-clicking selected text offers
+    "Ask about this in the side chat", which opens a side chat in the panel holding the text and its context, sent
+    in front of the first message with what is on screen; a code block's own "Ask about it"; the workflow still
+    taking its activity meanwhile; no chat "+" or chat tab on the workflow strip or the documents pane; the panel
+    staying open on another page, and over a reload; New chat; History; an old #chats/<id> link; and a chat closed
+    from History. The server needs a stand-in claude (TATTY_CLAUDE) for the answers."""
     res = {}
     p.call("Emulation.setDeviceMetricsOverride", width=1400, height=900, deviceScaleFactor=1, mobile=False)
-    panes = """[...document.querySelectorAll('.dpane .wtab')].map(t => t.innerText.replace(/\\s+/g, ' ').trim() + (t.classList.contains('on') ? ' *' : ''))"""
     menu = """[...document.querySelectorAll('.linkmenu button')].map(b => b.textContent + (b.disabled ? ' (off)' : ''))"""
-    p.js("window.confirm = m => { (window.__asked = window.__asked || []).push(m); return true; }; location.hash = '#home'; 1")
-    wait(p, "!!document.querySelector('#page-home .wtabs')")
-    res["oldChat"] = p.js("""({ column: getComputedStyle(document.querySelector('.feed-col')).display,
-                              box: !!document.querySelector('#say'), toggle: !!document.querySelector('#chat-toggle') })""")
+    on = "document.querySelector('#sidechat .chat').dataset.chat"
+    p.js("window.confirm = m => { (window.__asked = window.__asked || []).push(m); return true; }; localStorage.removeItem('tt-sidechat'); location.hash = '#home'; 1")
+    wait(p, "!!document.querySelector('#page-home .wtabs') && !!document.querySelector('#sidechat-btn')")
+    res["button"] = p.js("({ afterBadge: document.getElementById('mod').nextElementSibling.id, text: document.querySelector('#sidechat-btn').innerText.trim(), closed: document.querySelector('#sidechat').hidden })")
     p.js("""window.__t = null; api('/api/root').then(r => api('/api/start', { name: 'Draft', section: 'explore', project: r.root })).then(a => {
               window.__t = a.tag;
               return api('/api/hello', { session: 'sess-chat', tag: a.tag }).then(() => api('/api/activity', { tag: a.tag, kind: 'reply',
@@ -928,6 +926,7 @@ def check_chats(p):
     p.js(f"location.hash = '#workflows/' + encodeURIComponent('{tag}'); 1")
     wait(p, "!!document.querySelector('.act.reply .codeblock')")
     res["codeBar"] = p.js("[...document.querySelectorAll('.act.reply .code-actions button')].map(b => b.textContent)")
+    res["noChatPlus"] = p.js("document.querySelectorAll('.wtab-add, .wtab.chat').length")
     # a right-click with nothing selected shows nothing: the browser's menu is never Tatty's
     res["noSelection"] = p.js("""(() => { getSelection().removeAllRanges(); const e = document.querySelector('.act.reply .md p');
                                  return { prevented: !e.dispatchEvent(new MouseEvent('contextmenu', { bubbles: true, cancelable: true })),
@@ -942,67 +941,65 @@ def check_chats(p):
         return !para.dispatchEvent(new MouseEvent('contextmenu', { bubbles: true, cancelable: true, clientX: b.x + 4, clientY: b.y + 4 })); })()""")
     wait(p, "!!document.querySelector('.linkmenu')")
     res["selectionMenu"] = {"prevented": prevented, "items": p.js(menu)}
-    p.js("[...document.querySelectorAll('.linkmenu button')].find(b => b.textContent === 'Ask about this in a side chat').click(); 1")
-    wait(p, "!!document.querySelector('.dpane .chat .chat-context')")
+    p.js("[...document.querySelectorAll('.linkmenu button')].find(b => b.textContent === 'Ask about this in the side chat').click(); 1")
+    wait(p, "!document.querySelector('#sidechat').hidden && !!document.querySelector('#sidechat .chat .chat-context')")
     res["sideChat"] = {"hashStays": p.js(f"location.hash === '#workflows/' + encodeURIComponent('{tag}')"),
                        "workflowStill": p.js("!!document.querySelector('.split-left .live-head')"),
-                       "tabs": p.js(panes),
-                       "summary": p.js("document.querySelector('.dpane .chat-summary').textContent"),
-                       "selected": p.js("document.querySelector('.dpane .chat-selected').textContent"),
-                       "around": p.js("(document.querySelector('.dpane .chat-around pre') || {}).textContent || ''"),
-                       "focused": p.js("document.activeElement === document.querySelector('.dpane .chat-box')")}
-    p.js("(() => { document.querySelector('.dpane .chat-box').value = 'Why retry?'; document.querySelector('.dpane .chat-form').requestSubmit(); })(); 1")
-    wait(p, "!!document.querySelector('.dpane .chat-msg.claude')")
-    res["answered"] = {"messages": p.js("[...document.querySelectorAll('.dpane .chat-msg')].map(m => m.innerText.replace(/\\s+/g, ' ').trim())"),
-                       "contextSent": p.js("document.querySelector('.dpane .chat-context').classList.contains('sent')"),
+                       "pagePushed": p.js("document.querySelector('#page-home').getBoundingClientRect().right <= document.querySelector('#sidechat').getBoundingClientRect().left + 1"),
+                       "summary": p.js("document.querySelector('#sidechat .chat-summary').textContent"),
+                       "selected": p.js("document.querySelector('#sidechat .chat-selected').textContent"),
+                       "around": p.js("(document.querySelector('#sidechat .chat-around pre') || {}).textContent || ''"),
+                       "sees": p.js("document.querySelector('.sdc-sees').textContent"),
+                       "focused": p.js("document.activeElement === document.querySelector('#sidechat .chat-box')")}
+    p.js("(() => { document.querySelector('#sidechat .chat-box').value = 'Why retry?'; document.querySelector('#sidechat .chat-form').requestSubmit(); })(); 1")
+    wait(p, "!!document.querySelector('#sidechat .chat-msg.claude')")
+    res["answered"] = {"messages": p.js("[...document.querySelectorAll('#sidechat .chat-msg')].map(m => m.innerText.replace(/\\s+/g, ' ').trim())"),
+                       "contextSent": p.js("document.querySelector('#sidechat .chat-context').classList.contains('sent')"),
                        "workflowRows": p.js("document.querySelectorAll('.split-left .act').length")}
+    first = p.js(on)
     # the workflow carries on meanwhile
     p.js(f"api('/api/activity', {{ tag: '{tag}', kind: 'reply', text: 'The upload went through.' }}); 1")
     wait(p, "document.querySelectorAll('.split-left .act.reply').length === 2")
     res["workflowGoesOn"] = p.js("[...document.querySelectorAll('.split-left .act.reply')].map(r => r.innerText.replace(/\\s+/g, ' ').trim().slice(0, 40))")
-    # a code block's own button
+    # a code block's own button: another side chat, in the panel
     p.js("document.querySelector('.split-left .act.reply .code-ask').click(); 1")
-    wait(p, "document.querySelectorAll('.dpane .wtab.chat').length === 2 && !!document.querySelector('.dpane .chat-context')")
-    res["codeChat"] = {"tabs": p.js(panes), "summary": p.js("document.querySelector('.dpane .chat-summary').textContent"),
-                       "selected": p.js("document.querySelector('.dpane .chat-selected').textContent"),
-                       "kind": p.js("document.querySelector('.dpane .chat-context summary strong').textContent")}
-    # "+" in the pane's strip: a main chat beside the workflow
-    p.js("document.querySelector('.dpane .wtab-add').click(); 1")
-    wait(p, "document.querySelectorAll('.dpane .wtab.chat').length === 3")
-    wait(p, "!!document.querySelector('.dpane .chat-head h3')")
-    res["panePlus"] = {"tabs": p.js(panes), "head": p.js("document.querySelector('.dpane .chat-head').innerText.replace(/\\s+/g, ' ').trim()"),
-                       "context": p.js("!!document.querySelector('.dpane .chat-context')")}
-    # a reload keeps the pane's chats
+    wait(p, f"{on} !== {json.dumps(first)} && !!document.querySelector('#sidechat .chat-context')")
+    res["codeChat"] = {"summary": p.js("document.querySelector('#sidechat .chat-summary').textContent"),
+                       "selected": p.js("document.querySelector('#sidechat .chat-selected').textContent"),
+                       "kind": p.js("document.querySelector('#sidechat .chat-context summary strong').textContent")}
+    # another page: the panel stays, and says what it sees
+    p.js("location.hash = '#tasks'; 1")
+    time.sleep(0.8)
+    res["otherPage"] = {"open": p.js("!document.querySelector('#sidechat').hidden"), "sees": p.js("document.querySelector('.sdc-sees').textContent")}
+    # New chat: a main chat of the project's own
+    p.js("document.querySelector('.sdc-new').click(); 1")
+    wait(p, "!!document.querySelector('#sidechat .chat-head h3') && !document.querySelector('#sidechat .chat-context')")
+    res["newChat"] = {"head": p.js("document.querySelector('#sidechat .chat-head').innerText.replace(/\\s+/g, ' ').trim()")}
+    # a reload keeps the panel open
     p.js("location.reload(); 1")
     time.sleep(2)
-    wait(p, "document.querySelectorAll('.dpane .wtab.chat').length === 3 && !!document.querySelector('.dpane .chat-head h3')")
-    res["afterReload"] = {"tabs": p.js(panes), "messages": p.js("document.querySelectorAll('.dpane .chat-msg:not(.dim)').length")}
-    p.js("[...document.querySelectorAll('.dpane .wtab.chat a')][0].click(); 1")
-    wait(p, "document.querySelectorAll('.dpane .chat-msg.claude').length === 1")
-    res["firstAgain"] = p.js("[...document.querySelectorAll('.dpane .chat-msg')].map(m => m.innerText.replace(/\\s+/g, ' ').trim())")
-    # "+" in the workflow strip: a chat in a tab of its own, with the pane still beside it
-    p.js("document.querySelector('#page-home .split-left .wtabs .wtab-add').click(); 1")
-    wait(p, "/^#chats\\//.test(location.hash) && !!document.querySelector('.split-left .chat-head h3')")
-    res["stripPlus"] = {"hash": p.js("location.hash.split('/')[0]"),
-                        "tabs": p.js("[...document.querySelectorAll('#page-home .split-left .wtabs .wtab')].map(t => t.innerText.replace(/\\s+/g, ' ').trim() + (t.classList.contains('on') ? ' *' : ''))"),
-                        "pane": p.js(panes)}
-    p.js("document.querySelector('#page-home .split-left .wtabs .wtab.chat.on .x').click(); 1")
-    wait(p, "location.hash === '#home'")
-    res["stripClosed"] = {"hash": p.js("location.hash"), "chatTabs": p.js("document.querySelectorAll('#page-home .wtabs .wtab.chat').length")}
-    # × on a pane chat closes the chat
-    p.js(f"location.hash = '#workflows/' + encodeURIComponent('{tag}'); 1")
-    wait(p, "document.querySelectorAll('.dpane .wtab.chat').length === 3")
-    p.js("document.querySelector('.dpane .wtab.chat.on .x').click(); 1")
-    wait(p, "document.querySelectorAll('.dpane .wtab.chat').length === 2")
-    res["paneClosed"] = {"tabs": p.js(panes)}
-    p.js("window.__open = null; api('/api/chats').then(l => { window.__open = l.length; }); 1")
-    wait(p, "window.__open !== null")
-    res["openChats"] = p.js("window.__open")
-    for _ in range(2):
-        p.js("document.querySelector('.dpane .wtab.chat .x').click(); 1")
-        time.sleep(0.4)
-    wait(p, "!document.querySelector('.dpane')")
-    res["paneGone"] = p.js("!document.querySelector('.dpane')")
+    wait(p, "!!document.querySelector('#sidechat .chat-head h3')")
+    res["afterReload"] = {"open": p.js("!document.querySelector('#sidechat').hidden")}
+    # History: the project's chats that have something in them; picking one shows it
+    p.js("document.querySelector('.sdc-hist-btn').click(); 1")
+    wait(p, "document.querySelectorAll('.sdc-hist-row').length >= 1")
+    res["history"] = p.js("[...document.querySelectorAll('.sdc-hist-row .sdc-hist-title')].map(n => n.textContent)")
+    p.js(f"[...document.querySelectorAll('.sdc-hist-pick')].find(b => b.title.startsWith('Side chat')).click(); 1")
+    wait(p, "!!document.querySelector('#sidechat .chat-msg.claude')")
+    res["picked"] = p.js("[...document.querySelectorAll('#sidechat .chat-msg')].map(m => m.innerText.replace(/\\s+/g, ' ').trim())")
+    # an old #chats/<id> link opens the panel on that chat
+    p.js(f"document.querySelector('.sdc-new').click(); 1")
+    wait(p, f"{on} !== {json.dumps(first)}")
+    p.js(f"location.hash = '#chats/{first}'; 1")
+    wait(p, f"location.hash === '#home' && {on} === {json.dumps(first)}")
+    res["oldLink"] = p.js("location.hash")
+    # × in History closes a chat
+    p.js("document.querySelector('.sdc-hist-btn').click(); 1")
+    wait(p, "document.querySelectorAll('.sdc-hist-row').length >= 1")
+    before = p.js("document.querySelectorAll('.sdc-hist-row').length")
+    p.js(f"[...document.querySelectorAll('.sdc-hist-row')].find(r => r.querySelector('.sdc-hist-pick.on')).querySelector('.sdc-hist-x').click(); 1")
+    time.sleep(1)
+    res["closed"] = {"before": before, "after": p.js("document.querySelectorAll('.sdc-hist-row').length"), "onShow": p.js(on) != first}
     p.js("location.hash = '#home'; 1")
     return res
 

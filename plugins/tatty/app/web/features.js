@@ -149,7 +149,7 @@ document.addEventListener("keydown", e => { if (e.key === "Escape" && sidePanelN
 window.addEventListener("hashchange", closeSidePanel);
 
 // ------------------------------------------------------------- routing
-// #modes · #mode · #home · #workflows/<session tag>[/ask/<question id>] · #chats/<chat id> (chat.js)
+// #modes · #mode · #home · #workflows/<session tag>[/ask/<question id>] · #chats/<chat id> (an old link: the side chat panel opens on it)
 // · #feature/<name> · #feature/<name>/doc/<file> · #feature/<name>/whiteboard · #feature/<name>/notepad · #feature/<name>/code-diff (diff.js)
 // · #feature/<name>/diagram[/plan|/review] · #diagram (the Project diagram; diagram.js)
 // · #toolbox · #settings · #shop (shop.js) · #jira
@@ -198,7 +198,7 @@ function parseRoute() {
   // when there is no mode yet to show one of.
   return { page: currentMode ? "mode" : "modes" };
 }
-// Whether the route is the list of features (not a workflow's or a chat's tab, which share its page).
+// Whether the route is the list of features (not a workflow's tab, which shares its page).
 const onFeatureList = () => { const r = parseRoute(); return r.page === "home" && !r.tag && !r.chat; };
 // #feature/<name>[/doc/<file>[/at/<heading, or ^block>]], each part encoded
 const featureHref = (name, doc, at) => "#feature/" + encodeURIComponent(name) +
@@ -248,7 +248,7 @@ async function route() {
   }
   else if (r.page === "mode") renderModeHome(pageEls.mode);
   else if (r.page === "home" && r.tag) await renderWorkflowTab(r.tag);
-  else if (r.page === "home" && r.chat) await renderChatTab(r.chat); // chat.js
+  else if (r.page === "home" && r.chat) { location.replace("#home"); sideChat.open(r.chat); } // (sidechat.js)
   else if (r.page === "home") {
     const before = homeDraw;
     await renderHome();
@@ -366,12 +366,12 @@ async function linkTarget(a) {
   let feature = "", fallback = null;
   if (a.closest(".dpane")) {
     const t = paneActiveTab();
-    if (t) { feature = t.feature; fallback = t.file || null; } // (a chat's tab has its feature, and no file)
+    if (t) { feature = t.feature; fallback = t.file || null; }
+  } else if (a.closest("#sidechat")) {
+    feature = sideChat.feature(); // (sidechat.js: the chat's own feature, else the page's)
   } else if (r.tag) {
     const s = sessionInfo.get(r.tag);
     if (s) feature = s.feature;
-  } else if (r.chat) {
-    feature = (chatList.get(r.chat) || {}).feature || ""; // chat.js
   } else if (r.page === "feature" && (featureCache.get(r.name) || r.decide)) { feature = r.name; fallback = r.doc; } // (the Decide page drops its cache entry when it sends: featureOf reads it again)
   if (!feature) return null;
   let f;
@@ -499,12 +499,11 @@ async function renderHome(quiet) {
 // to the list of features: the session's live panel (#workflows/<tag>). Each is
 // a Claude session of its own, so several workflows can run at once. Closing a
 // tab stops its session (the server ends that claude) and it is not shown again.
-// After them come the chats that aren't in the documents pane (#chats/<id>,
-// chat.js), and the "+" that opens a new one.
+// (Chats are in the side chat panel, sidechat.js.)
 
 const tabList = new Map();  // tag -> the session, for each open tab
 let tabsNode = null;        // the strip: one element, moved into whichever page shows it
-let tabsActive = "";        // the tab on screen ("" for the list of features, "chat:<id>" for a chat)
+let tabsActive = "";        // the tab on screen ("" for the list of features)
 let tabsLoad = null;        // the timer that asks the server for the tabs, once for a burst of events
 
 function workflowTabs(active, reload = true) {
@@ -531,15 +530,8 @@ function drawTabs() {
           el("span", { class: "wdot " + cls + " m-" + mode }), info.name),
         el("button", { type: "button", class: "x", title: LIVE.has(info.status) ? "Stop this workflow and close the tab" : "Close the tab",
           "aria-label": "Close " + info.name, onclick: () => closeTab(s.tag) }, "×"));
-    }),
-    ...[...chatList.values()].filter(c => !paneTabs.some(t => t.key === "chat/" + c.id) || tabsActive === "chat:" + c.id).map(c =>
-      el("span", { class: "wtab chat" + (tabsActive === "chat:" + c.id ? " on" : ""), "data-chat": c.id, ...closeOnMiddle(() => closeChatTab(c.id)) },
-        el("a", { href: "#chats/" + encodeURIComponent(c.id), title: `${c.kind === "side" ? "Side chat" : "Chat"} in ${c.project}`, onclick: redrawIfHere },
-          el("span", { class: "chat-mark", "aria-hidden": "true" }, "💬"), c.title || "Chat"),
-        el("button", { type: "button", class: "x", title: "Close this chat", "aria-label": "Close " + (c.title || "the chat"),
-          onclick: () => closeChatTab(c.id) }, "×"))),
-    el("button", { type: "button", class: "wtab-add", title: "New chat", "aria-label": "New chat", onclick: () => newChat("strip") }, "+"));
-  // Right-clicking a workflow's tab, or a chat's: the ways to use it (split.js's setContextMenu)
+    }));
+  // Right-clicking a workflow's tab: the ways to use it (split.js's setContextMenu)
   for (const n of tabsNode.querySelectorAll(".wtab[data-tag]")) setContextMenu(n, () => {
     const tag = n.dataset.tag, info = sessionInfo.get(tag) || tabList.get(tag);
     if (!info) return null;
@@ -549,29 +541,17 @@ function drawTabs() {
       { label: LIVE.has(info.status) ? "Stop and close" : "Close tab", ok: true, danger: LIVE.has(info.status),
         title: LIVE.has(info.status) ? "Ends its Claude session" : "Close the tab", run: () => closeTab(tag) }] };
   });
-  for (const n of tabsNode.querySelectorAll(".wtab[data-chat]")) setContextMenu(n, () => {
-    const id = n.dataset.chat, c = chatList.get(id);
-    return { label: "Ways to use this chat", heading: (c && c.title) || "Chat", items: [
-      { label: "Open", ok: true, title: "Go to the chat", run: () => { location.hash = "#chats/" + encodeURIComponent(id); } },
-      { label: "Close chat", ok: true, title: "Close the tab", run: () => closeChatTab(id) }] };
-  });
 }
 
 async function loadTabs() {
   try {
-    const [list] = await Promise.all([api("/api/sessions"), loadChats()]); // (chat.js)
+    const list = await api("/api/sessions");
     tabList.clear();
     for (const s of list) { tabList.set(s.tag, s); sessionInfo.set(s.tag, s); }
   } catch { /* the badge says so */ }
   drawTabs();
 }
 
-async function closeChatTab(id) {
-  if (!(await closeChat(id))) return; // chat.js
-  dropChatFromPane(id); // split.js
-  if (tabsActive === "chat:" + id) location.hash = "#home";
-  else drawTabs();
-}
 function loadTabsSoon() {
   clearTimeout(tabsLoad);
   tabsLoad = setTimeout(loadTabs, 250);
