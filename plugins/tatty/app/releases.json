@@ -1,5 +1,15 @@
 [
 {
+  "version": "0.109.0",
+  "date": "2026-12-30",
+  "commit": "f623df8",
+  "summary": "a claim that stops part way puts its worktree slot back, and a slot left with stray files can be reset from the Worktrees page",
+  "notes": [
+   "Starting a feature takes a slot with git switch. If git failed half way (for example it could not write the index), the slot was left holding the new branch's files over the old index. Worktrees still showed it as free, but every Start then said no slot was free. A failed claim now clears the stale lock, puts the files back and removes the half-made branch, and says so in its error.",
+   "When no slot can be taken because the unclaimed ones have files in them, the error now names those slots instead of telling you to add one. Validate flags such a slot (dirty-free) and offers Reset files, which puts every file back as its branch has it. It is only offered on a slot no feature holds."
+  ]
+ },
+{
   "version": "0.108.0",
   "date": "2026-12-30",
   "commit": "bb1b296",

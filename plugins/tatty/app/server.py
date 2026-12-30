@@ -19453,8 +19453,8 @@ class Handler(BaseHTTPRequestHandler):
                     code, answer = pool_remove_job(slot, queue)
                 else:
                     action = str(b.get("action") or "")
-                    if action not in ("clear-lock", "prune", "warm", "restore-files", "rebuild"):
-                        return self.send(400, {"error": "action: clear-lock, prune, warm, restore-files or rebuild"})
+                    if action not in ("clear-lock", "prune", "warm", "restore-files", "reset-free", "rebuild"):
+                        return self.send(400, {"error": "action: clear-lock, prune, warm, restore-files, reset-free or rebuild"})
                     code, answer = pool_repair_job(st, slot, action, queue)
             elif path in ("/api/pool/validate", "/api/pool/refresh"):
                 names = [n for n in (b.get("slots") or []) if isinstance(n, str) and worktreepool.SLOT.match(n)] if isinstance(b.get("slots"), list) else []

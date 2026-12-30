@@ -100,6 +100,11 @@ check "a deleted tracked file is broken" 3 bash "$POOL" validate
 has "naming the file" "missing from the folder (first: a.txt)"
 check "restore-files brings it back" 0 bash "$POOL" repair slot-2 restore-files
 [ -f "$T/v.pool/slot-2/a.txt" ] && ok "the file is back" || bad "the file is back"
+echo junk >"$T/v.pool/slot-2/stray.txt"; echo edit >"$T/v.pool/slot-2/a.txt"
+check "a free slot with stray files is a fault" 3 bash "$POOL" validate
+has "that reset-free offers" "[reset-free]"
+check "reset-free puts it back" 0 bash "$POOL" repair slot-2 reset-free
+[ ! -e "$T/v.pool/slot-2/stray.txt" ] && ok "the stray file is gone" || bad "the stray file is gone"
 rm -rf "$T/v.pool/slot-2"
 check "a deleted slot folder isn't a slot any more" 0 bash "$POOL" validate
 bash "$POOL" claim feat/v >/dev/null

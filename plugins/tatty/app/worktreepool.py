@@ -341,8 +341,13 @@ class Pool:
         if git(self.repo, "rev-parse", "--verify", "--quiet", f"refs/heads/{branch}", check=False)[0] == 0:
             raise PoolError(f"The branch {branch} exists already: choose another name.")
         claims = self.state()["claims"]
-        free = [n for n in self.slot_names() if n not in claims and n not in skip and self.is_clean(self.slot_path(n))]
+        unclaimed = [n for n in self.slot_names() if n not in claims and n not in skip]
+        free = [n for n in unclaimed if self.is_clean(self.slot_path(n))]
         if not free:
+            dirty = [n for n in unclaimed if n not in free]
+            if dirty:  # the Worktrees page counts these as free (it reads the claims only): say why a claim can't take them
+                raise PoolError(f"No slot is free: {', '.join(dirty)} {'has' if len(dirty) == 1 else 'have'} uncommitted or untracked files "
+                                "(a claim that stopped part way can leave them). Check the slot on the Worktrees page and reset it, or add one.", 4)
             raise PoolError("No slot is free: add one (add), or release one.", 4)
         if slot and slot not in free:
             raise PoolError(f"{slot} can't be taken: " + ("it isn't a slot of this pool." if slot not in self.slot_names() else
@@ -351,11 +356,29 @@ class Pool:
         self.fetch()
         ref = self.base_ref(base)
         path = self.slot_path(name)
-        git(path, "switch", "-c", branch, "--no-track", ref)
+        try:
+            git(path, "switch", "-c", branch, "--no-track", ref)
+        except PoolError as e:
+            self._undo_switch(name, branch)
+            raise PoolError(f"{e} (the slot was put back as it was)", e.code) from None
         self.change_claims(lambda c: c.__setitem__(name, {"branch": branch, "owner": owner, "base": ref, "at": time.time()}))
         left = len(free) - 1
         return {"slot": name, "path": path.as_posix(), "branch": branch, "base": ref, "free": left,
                 "total": len(self.slot_names()), "needAdd": left == 0}
+
+    def _undo_switch(self, name, branch):
+        """A switch that stopped part way leaves the new branch's files over the old index. The slot was clean and unclaimed
+        when the claim began, so putting it back loses nothing: the stale lock goes, the files return to HEAD, the new branch goes."""
+        path = self.slot_path(name)
+        for lk in self._lock_files(name, self._admin_dir(path))[1:]:
+            try:
+                if time.time() - lk.stat().st_mtime > 5:  # nothing of ours is running now: a lock this old is the failed switch's
+                    lk.unlink()
+            except OSError:
+                pass
+        git_try(path, "reset", "--hard", "HEAD", timeout=900)
+        git_try(path, "clean", "-fdq", timeout=900)
+        git_try(self.repo, "branch", "-D", branch)
 
     def release(self, what):
         self.need()
@@ -495,6 +518,11 @@ class Pool:
                     gone = [f for f in out.split("\0") if f]
                     bad("missing-files", f"{len(gone)} tracked file{'s' if len(gone) != 1 else ''} missing from the folder (first: {gone[0]}).",
                         "rebuild" if claim else "restore-files")
+        if not claim and not any(p["level"] == "broken" for p in probs):
+            code, out = git_try(path, "status", "--porcelain", timeout=300)
+            if code == 0 and out:  # the Worktrees page counts an unclaimed slot as free, but a claim skips one with files in it
+                bad("dirty-free", f"No feature holds it, but {len(out.splitlines())} files differ from {want} (a claim that stopped part way "
+                    "can leave these): it can't be claimed.", "reset-free")
         marks = self.warm_done().get(name, {})
         for rel in self.config()["warm"]:
             if not (self.repo / rel).is_dir():
@@ -539,6 +567,12 @@ class Pool:
                 raise PoolError(f"{name} is claimed: its files are the feature's to restore.")
             git(path, "checkout", "--", ".")
             return {"slot": name, "did": "restored the missing files"}
+        if action == "reset-free":
+            if claim:
+                raise PoolError(f"{name} is claimed: its files are the feature's.")
+            git(path, "reset", "--hard", "HEAD")
+            git(path, "clean", "-fdq")
+            return {"slot": name, "did": "put the files back as the branch has them"}
         if action == "rebuild":
             return self._rebuild(name, claim)
         raise PoolError(f"{action} isn't a repair.", 2)
@@ -634,7 +668,7 @@ def main(argv=None):
     p = sub.add_parser("release"); p.add_argument("slot")
     sub.add_parser("refresh")
     sub.add_parser("validate")
-    p = sub.add_parser("repair"); p.add_argument("slot"); p.add_argument("action", choices=["clear-lock", "prune", "warm", "restore-files", "rebuild"])
+    p = sub.add_parser("repair"); p.add_argument("slot"); p.add_argument("action", choices=["clear-lock", "prune", "warm", "restore-files", "reset-free", "rebuild"])
     p = sub.add_parser("add"); p.add_argument("count", nargs="?", type=int, default=1)
     p = sub.add_parser("remove"); p.add_argument("slot")
     p = sub.add_parser("config"); p.add_argument("pairs", nargs="*")
