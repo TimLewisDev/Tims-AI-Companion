@@ -1621,6 +1621,17 @@ rules it keeps are in the toolbox contract's "Jira" section; how it is built:
   folder (`jiraProject`, `jiraWorkdir`) start the next form. **Cancel workflow**
   ends the sessions and unlinks the ticket (it stays where it is in Jira: moving
   it back is the person's to do), and so does deleting the feature.
+- **Link ticket…** (`POST /api/jira/link`, `jira_link`; `POST /api/jira/unlink`; a Tasks card is
+  `/api/tasks/link` and `/api/tasks/unlink`): a ticket, or a card, linked to a feature that exists
+  already, such as one made from a design document, so it moves with the feature as if the feature
+  had been started from it. The ticket may be one on the board or any key Jira has (its detail is
+  read); it goes into `started.tsv` with `late` in `begun.json` (a card: `late` in the board's `begun`),
+  moves to In Progress by `jira_move_work`, and its text is added to the feature's Ticket between
+  `<!-- tatty:linked-jira KEY -->` markers. `merge_board_move` already moves every ticket
+  `started.tsv` holds for the feature, so In Review follows when the request opens. Several tickets
+  can be linked, one card; each is unlinked on its own (Jira's status stays), the one a feature was
+  started from only by Cancel workflow. The feature's page (`linkticket.js`) shows them as chips with
+  an ×, and a Link ticket… button that opens a side panel.
 - **Stacks of tickets** live only in Tatty: `<home>/jira/stacks.json`
   (`{next, stacks: {S<n>: {title, cards}}}`, `POST /api/jira/stack`: make, add,
   remove, reorder, unstack, rename). Jira is never told. A stack is drawn in

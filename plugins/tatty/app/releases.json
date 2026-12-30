@@ -1,5 +1,15 @@
 [
 {
+  "version": "0.107.0",
+  "date": "2026-12-30",
+  "commit": "f434897",
+  "summary": "Link ticket…: a Jira ticket (on the board, or any key Jira has) or a Tasks card can be linked to a feature that already exists, such as one made from a design document, and moves with it",
+  "notes": [
+    "A feature's page has a Link ticket… button. Linked, a Jira ticket moves to In Progress at once and to In Review when the feature's request opens, exactly as if the feature had been started from it, and its text is added to the feature's Ticket. A Tasks card moves to its board's start column.",
+    "Several Jira tickets can be linked to one feature, and one Tasks card. Each shows as a chip with an × that unlinks it (Jira's status is left as it is). The ticket a feature was started from still goes only with Cancel workflow."
+  ]
+},
+{
   "version": "0.106.0",
   "date": "2026-12-30",
   "commit": "478798b",

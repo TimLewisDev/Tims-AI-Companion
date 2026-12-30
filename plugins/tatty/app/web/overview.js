@@ -318,6 +318,7 @@ function overview(f) {
       el("div", { class: "ag-srcline" },
         ticket ? docRow(f, ticket, { chip: true }) : "",
         f.ticket && !(f.tickets || []).length ? el("span", { class: "ag-tag", title: "The Jira ticket it was started from" }, f.ticket) : "",
+        linkedChips(f), // linkticket.js: tickets linked afterwards, and Link ticket…
         iterationModeChip(f),
         f.iteration && f.iteration.source ? el("span", { class: "ag-when" }, f.iteration.source) : "",
         f.project ? el("span", { class: "ag-when", title: f.project }, f.project) : ""),

@@ -90,7 +90,7 @@ STATIC = {"index.html": "text/html", "app.js": "text/javascript", "modes.js": "t
           "settings.js": "text/javascript", "jira.js": "text/javascript",
           "stories.js": "text/javascript", "stories.css": "text/css",
           "taskboard.js": "text/javascript", "taskboard.css": "text/css",
-          "tasks.js": "text/javascript", "tasks.css": "text/css", "qa.js": "text/javascript", "qa.css": "text/css", "tasktype.js": "text/javascript",
+          "tasks.js": "text/javascript", "tasks.css": "text/css", "qa.js": "text/javascript", "qa.css": "text/css", "tasktype.js": "text/javascript", "linkticket.js": "text/javascript",
           "whiteboard.js": "text/javascript", "whiteboard.css": "text/css", "whiteboards.js": "text/javascript",
           "notepad.js": "text/javascript", "notepad.css": "text/css",
           "documents.js": "text/javascript", "documents.css": "text/css",
@@ -3541,10 +3541,14 @@ def feature_summary(state, folder, detail=False, chains=None):
                     "project": project, "projectFrom": project_from, "sessions": sessions,
                     "unitGate": unit_gate(folder, units), "gate": gate_break, "coder": coder_view(folder)})
         found = task_for_feature(folder.name)
-        out["task"] = {"board": found[0].name, "id": found[1], **task_stack_brief(*found)} if found else None
-        tickets = jira_for_feature(folder.name)
+        out["task"] = {"board": found[0].name, "id": found[1], **task_stack_brief(*found),
+                       "late": bool(task_board(found[0])["begun"].get(found[1], {}).get("late"))} if found else None
+        late = jira_late_for_feature(folder.name)
+        tickets = [k for k in jira_for_feature(folder.name) if k not in late]
         out["ticket"] = next(iter(tickets), "")  # the Jira ticket it was started from
         out["tickets"] = jira_stack_brief(folder.name, tickets)  # a Jira stack's, in its order: [{id, title, type}]
+        out["linked"] = jira_brief(late)  # tickets linked afterwards (Link ticket…): [{id, title, type}]
+        out["linkable"] = not iteration_of(folder) and not out["tickets"] and not (out["task"] or {}).get("cards")
         out["ticketOnly"] = [p.name for p in folder.iterdir() if p.name != iterations.FOLDER] == [f"{folder.name} - Ticket.md"]
     out["sections"] = section_items(state, folder, docs, notes, out["review"], merge, detail, out.get("stages"), chains)
     out["suggested"] = next((s["key"] for s in out["sections"] if s.get("suggested")), None)
@@ -9423,6 +9427,8 @@ def save_doc(p, text, expected):
 #   POST /api/jira/reorder  {key: <ticket>, to: <column id>, before: <ticket>|null}: where a card sits in
 #                           a column (before=null: last). The move to another status is /api/jira/move;
 #                           this only records the place the card is dropped at  -> 200, jira_view
+#   POST /api/jira/link     {feature, key}: a ticket (on the board or any key) linked to a feature that exists; moved to In Progress
+#   POST /api/jira/unlink   {feature, key}: a ticket linked that way taken off again (Jira's status is left)
 #   POST /api/jira/start    {key, feature?, name?, project, workdir?, mode?: "full"|"lite", model?, effort?}
 # A column's id is its status name, lower-cased with its spaces squeezed (jira_status_key).
 
@@ -9489,15 +9495,23 @@ def jira_begun():
     return {k: v for k, v in got.items() if isinstance(v, dict)}
 
 
-def jira_mark_started(key, name, was=""):
+def jira_mark_started(key, name, was="", late=False):
+    """Record that `name` is the feature of ticket `key`. `late`: the ticket was linked to a feature that already
+    existed (Link ticket…), not the one it was started from: it can be unlinked on its own."""
     with JIRA_LINK_LOCK:
         jira_write_started({**jira_started(), key: name})
-        write_json(jira_dir() / "begun.json", {**jira_begun(), key: {"from": was}})
+        write_json(jira_dir() / "begun.json", {**jira_begun(), key: {"from": was, **({"late": True} if late else {})}})
 
 
 def jira_for_feature(name):
     """The tickets a feature was started from (normally one)."""
     return [k for k, v in jira_started().items() if v == name]
+
+
+def jira_late_for_feature(name):
+    """The tickets linked to a feature after it was made (Link ticket…), by key."""
+    begun = jira_begun()
+    return [k for k in jira_for_feature(name) if begun.get(k, {}).get("late")]
 
 
 def jira_unstart(name):
@@ -9711,11 +9725,17 @@ def jira_stack_brief(name, keys):
     """A feature started from a Jira stack: its tickets in the stack's order, [{id, title, type}]; [] for one ticket."""
     if len(keys) < 2:
         return []
-    board = {i["key"]: i for i in jira_board()["issues"]}
     st = next((o for o in jira_stacks()["stacks"].values() if set(keys) <= set(o["cards"])), None)
-    order = [k for k in st["cards"] if k in keys] if st else sorted(keys)
+    return jira_brief([k for k in st["cards"] if k in keys] if st else sorted(keys))
+
+
+def jira_brief(keys):
+    """[{id, title, type}] for the tickets, in the order given (from the board, else the kept detail)."""
+    if not keys:
+        return []
+    board = {i["key"]: i for i in jira_board()["issues"]}
     return [{"id": k, "title": board.get(k, {}).get("summary") or jira_issue(k).get("summary", ""),
-             "type": board.get(k, {}).get("type") or jira_issue(k).get("type", "")} for k in order]
+             "type": board.get(k, {}).get("type") or jira_issue(k).get("type", "")} for k in keys]
 
 
 def jira_stack_start(state, body, sid):
@@ -10073,6 +10093,9 @@ def jira_move_work(state, key, target=IN_PROGRESS, picked=False):
         return {"ok": False, "key": key, "error": JIRA_CONNECT}
     target = " ".join(str(target or IN_PROGRESS).split()).lower()
     issue = next((i for i in jira_board()["issues"] if i["key"] == key), {})
+    if not issue and jira_issue(key).get("status"):  # not on the board (a ticket linked by its key): the kept detail
+        shown = jira_issue(key)["status"]
+        issue = {"status": shown, "statusCategory": jira_category(shown)}
     if target == IN_PROGRESS and not picked and issue.get("statusCategory", "todo") != "todo":
         return {"ok": True, "key": key, "moved": False, "message": f"{key} is already {issue.get('status') or 'started'}."}
     if issue.get("status", "").lower() == target:
@@ -10256,6 +10279,98 @@ def jira_start(state, body):
     if code == 200 and answer.get("ok"):
         answer["moving"] = jira_job(state, f"move:{key}", jira_move_work, key)
     return code, answer
+
+
+LINKED_BEGIN, LINKED_END = "<!-- tatty:linked-jira {key} -->", "<!-- /tatty:linked-jira {key} -->"
+
+
+def linked_ticket_block(issue, detail):
+    """A ticket linked afterwards, as a block of the feature's Ticket document: the ticket as ticket_md writes it,
+    its headings one level down, between markers so Unlink can take it out again."""
+    key = issue["key"]
+    body = ["#" + ln if ln.startswith("#") else ln for ln in ticket_md(issue, detail).split("\n")]
+    return "\n".join([LINKED_BEGIN.format(key=key), "", f"## Linked Jira ticket {key}", ""] + body
+                     + ["", LINKED_END.format(key=key), ""])
+
+
+def feature_ticket_doc(folder):
+    return lp(folder / f"{folder.name} - Ticket.md")
+
+
+def jira_link(state, body):
+    """Link a Jira ticket (on the board, or any key Jira has) to a feature that exists already, as Start does for
+    the feature it makes: the ticket is kept as the feature's, it is moved to In Progress, its text goes into the
+    feature's Ticket, and Tatty moves it on with the feature (In Review when the request opens). Several tickets
+    can be linked. (http code, answer)"""
+    creds = jira_creds()
+    if not creds:
+        return 409, {"error": JIRA_CONNECT}
+    key = str(body.get("key", "")).strip().upper()
+    if not JIRA_KEY.match(key):
+        return 400, {"error": "A Jira key looks like STAR-1234."}
+    folder = feature_dir(str(body.get("feature", "")).strip())
+    if not folder:
+        return 404, {"error": "no such feature"}
+    if iteration_of(folder):
+        return 400, {"error": "An iteration goes with its feature: link the ticket to the feature."}
+    if key in {k for st in jira_stacks()["stacks"].values() for k in st["cards"]}:
+        return 409, {"error": f"{key} is in a stack: start the stack, or take {key} out of it first."}
+    have = jira_started().get(key)
+    if have:
+        return 409, {"error": f"{key} is {'linked to this feature' if have == folder.name else 'linked to ' + have} already.", "feature": have}
+    issue = next((i for i in jira_board()["issues"] if i["key"] == key), None)
+    detail = jira_issue(key)
+    if not detail:
+        try:
+            detail = jira_fetch_detail(creds, key)
+        except jirarest.JiraError as e:
+            return (404 if e.status == 404 else 502), {"error": f"Couldn't read {key} from Jira: {e}"}
+    if not issue:
+        issue = {"key": key, "summary": detail.get("summary", ""), "status": detail.get("status", ""), "type": detail.get("type", ""),
+                 "url": f"https://{creds.site}/browse/{key}"}
+    doc = feature_ticket_doc(folder)
+    try:
+        text = doc.read_text(encoding="utf-8") if doc.exists() else ""
+        if text and LINKED_BEGIN.format(key=key) not in text:
+            doc.write_text(text.rstrip("\n") + "\n\n" + linked_ticket_block(issue, detail), encoding="utf-8")
+    except OSError as e:
+        return 500, {"error": f"couldn't write the feature's Ticket: {e}"}
+    jira_mark_started(key, folder.name, issue.get("status", ""), late=True)
+    state.emit("jira", job=f"link:{key}", busy=False, ok=True, key=key, feature=folder.name)
+    return 200, {"ok": True, "feature": folder.name, "key": key, "title": detail.get("summary") or issue.get("summary", ""),
+                 "moving": jira_job(state, f"move:{key}", jira_move_work, key)}
+
+
+def jira_unlink(state, body):
+    """Take a linked ticket off a feature. Jira is not touched (its status stays), and the ticket's text leaves the
+    feature's Ticket. Only a ticket linked afterwards: the one a feature was started from goes with Cancel workflow.
+    (http code, answer)"""
+    key = str(body.get("key", "")).strip().upper()
+    folder = feature_dir(str(body.get("feature", "")).strip())
+    if not folder:
+        return 404, {"error": "no such feature"}
+    with JIRA_LINK_LOCK:
+        rows, begun = jira_started(), jira_begun()
+        if rows.get(key) != folder.name:
+            return 404, {"error": f"{key} isn't linked to this feature."}
+        if not begun.get(key, {}).get("late"):
+            return 409, {"error": f"{key} is what this feature was started from: use Cancel workflow to undo that."}
+        rows.pop(key)
+        jira_write_started(rows)
+        begun.pop(key, None)
+        write_json(jira_dir() / "begun.json", begun)
+    doc = feature_ticket_doc(folder)
+    try:
+        if doc.exists():
+            text = doc.read_text(encoding="utf-8")
+            cut = re.sub(re.escape(LINKED_BEGIN.format(key=key)) + r".*?" + re.escape(LINKED_END.format(key=key)) + r"\n?",
+                         "", text, flags=re.S)
+            if cut != text:
+                doc.write_text(cut.rstrip("\n") + "\n", encoding="utf-8")
+    except OSError:
+        pass  # the link is gone either way
+    state.emit("jira", job=f"link:{key}", busy=False, ok=True, key=key, feature=folder.name)
+    return 200, {"ok": True, "feature": folder.name, "key": key}
 
 
 # ---------------------------------------------------------------- planning IDs
@@ -13244,7 +13359,7 @@ def task_board_fill(raw):
     b["started"] = {str(k).upper(): v for k, v in started.items() if isinstance(v, str)}
     # how each started task began: the list it came from, the one Start moved it to, full or lite
     begun = b.get("begun") if isinstance(b.get("begun"), dict) else {}
-    b["begun"] = {str(k).upper(): {kk: vv for kk, vv in v.items() if kk in ("from", "to", "mode") and isinstance(vv, str)}
+    b["begun"] = {str(k).upper(): {kk: vv for kk, vv in v.items() if kk in ("from", "to", "mode", "late") and isinstance(vv, str)}
                   for k, v in begun.items() if isinstance(v, dict)}
     return b
 
@@ -14205,20 +14320,77 @@ def task_start(state, folder, body, client):
         task_board_save(folder, b)
     code, answer = card_start_session(feature, made["name"], doc, project, workdir, body)
     if code == 200 and answer.get("ok"):
-        with task_store(folder)["lock"]:
-            b = task_board(folder, strict=True)
-            by, _ = task_ids(task_index(folder))
-            t, start = by.get(tid), task_start_column(b)
-            cols = [c["id"] for c in b["columns"]]
-            was = task_place(b, t["status"]) if t else ""
-            # only ever forward: from the backlog, or a column before the start column
-            if t and start and (was in ("backlog", "unsorted") or (was in cols and cols.index(was) < cols.index(start))):
-                if tid in b["begun"]:
-                    b["begun"][tid]["to"] = start  # (task_move_locked saves the board)
-                task_move_locked(state, folder, b, by, t, start, None)
-                answer["moved"] = next(c["name"] for c in b["columns"] if c["id"] == start)
+        moved = task_move_to_start(state, folder, tid)
+        if moved:
+            answer["moved"] = moved
     task_said(state, folder, client, [tid])
     return code, answer
+
+
+def task_move_to_start(state, folder, tid):
+    """Move a task whose workflow has started to the board's start column, only ever forward: from the backlog, or a
+    column before it. Returns the column's name, or "" when it stayed."""
+    with task_store(folder)["lock"]:
+        b = task_board(folder, strict=True)
+        by, _ = task_ids(task_index(folder))
+        t, start = by.get(tid), task_start_column(b)
+        cols = [c["id"] for c in b["columns"]]
+        was = task_place(b, t["status"]) if t else ""
+        if t and start and (was in ("backlog", "unsorted") or (was in cols and cols.index(was) < cols.index(start))):
+            if tid in b["begun"]:
+                b["begun"][tid]["to"] = start  # (task_move_locked saves the board)
+            task_move_locked(state, folder, b, by, t, start, None)
+            return next(c["name"] for c in b["columns"] if c["id"] == start)
+    return ""
+
+
+def task_link(state, folder, body, client):
+    """Link a task to a feature that exists already (Link ticket…), as Start does for the feature it makes: the
+    task says which feature it went into and moves to the board's start column. One task to a feature; a stack
+    can't be linked (start it instead). (http code, answer)"""
+    tid = str(body.get("id", "")).strip().upper()
+    feature = feature_dir(str(body.get("feature", "")).strip())
+    if not feature:
+        return 404, {"error": "no such feature"}
+    if iteration_of(feature):
+        return 400, {"error": "An iteration goes with its feature: link the task to the feature."}
+    if task_for_feature(feature.name):
+        return 409, {"error": f"{feature.name} has a task already: unlink it first."}
+    with task_store(folder)["lock"]:
+        b = task_board(folder, strict=True)
+        by, _ = task_ids(task_index(folder))
+        t = by.get(tid)
+        if not t:
+            return 404, {"error": f"There's no task {tid} on this board."}
+        if b["started"].get(tid) or t["feature"]:
+            return 409, {"error": f"{tid} has a workflow already.", "feature": b["started"].get(tid) or t["feature"]}
+        if t["type"] == TASK_STACK:
+            return 400, {"error": f"{tid} is a stack: start it from its board, or link one of its cards."}
+        if task_groups(b, by)[1].get(tid):
+            return 409, {"error": f"{tid} is in a stack: start the stack, or take {tid} out of it first."}
+        b["started"][tid] = feature.name
+        b["begun"][tid] = {"from": task_place(b, t["status"]), "late": "1"}
+        task_rewrite(folder, t, {"Feature": feature.name})
+        task_board_save(folder, b)
+    answer = {"ok": True, "feature": feature.name, "board": folder.name, "id": tid}
+    moved = task_move_to_start(state, folder, tid)
+    if moved:
+        answer["moved"] = moved
+    task_said(state, folder, client, [tid])
+    return 200, answer
+
+
+def task_unlink(state, folder, body, client):
+    """Take a linked task off its feature: the task goes back to the list it came from if it is still where
+    linking moved it. (http code, answer)"""
+    tid = str(body.get("id", "")).strip().upper()
+    name = str(body.get("feature", "")).strip()
+    found = task_for_feature(name) if name else None
+    if not found or found[0].name != folder.name or found[1] != tid:
+        return 404, {"error": f"{tid} isn't linked to that feature."}
+    if not task_board(folder)["begun"].get(tid, {}).get("late"):
+        return 409, {"error": f"{tid} is what this feature was started from: use Cancel workflow to undo that."}
+    return 200, {"ok": True, "feature": name, "id": tid, "movedTo": task_unstart(state, folder, tid, client)}
 
 
 def task_for_feature(name):
@@ -15651,7 +15823,8 @@ def task_write_cancel(state, folder, b, client):
 
 TASK_POSTS = {"/api/tasks/create": task_create, "/api/tasks/save": task_save, "/api/tasks/move": task_move,
               "/api/tasks/columns": task_columns, "/api/tasks/clear": task_clear, "/api/tasks/delete": task_delete,
-              "/api/tasks/adopt": task_adopt, "/api/tasks/start": task_start, "/api/tasks/prefix": task_prefix,
+              "/api/tasks/adopt": task_adopt, "/api/tasks/start": task_start, "/api/tasks/link": task_link, "/api/tasks/unlink": task_unlink,
+              "/api/tasks/prefix": task_prefix,
               "/api/tasks/write": task_write_start, "/api/tasks/write-cancel": task_write_cancel,
               "/api/tasks/stack": task_stack_op, "/api/tasks/from-qa": task_from_qa}
 
@@ -18981,6 +19154,9 @@ class Handler(BaseHTTPRequestHandler):
             return self.send(202, jira_view(st))
         if path == "/api/jira/start":
             code, answer = jira_start(st, b if isinstance(b, dict) else {})
+            return self.send(code, answer)
+        if path in ("/api/jira/link", "/api/jira/unlink"):
+            code, answer = (jira_link if path.endswith("/link") else jira_unlink)(st, b if isinstance(b, dict) else {})
             return self.send(code, answer)
         if path == "/api/jira/stack":
             # Tatty's own stacks of tickets: nothing is asked of Jira

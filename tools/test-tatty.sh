@@ -330,6 +330,7 @@ hasnt "the greeting is the banner alone, with no table of where things stand" "$
 curl -s "$U/" | grep -q 'href="/static/glass.css"' && ok "the page loads the glass" || bad "the page loads the glass"
 [ "$(code "$U/static/modes.js")" = 200 ] && ok "modes.js served" || bad "modes.js served"
 [ "$(code "$U/static/tasktype.js")" = 200 ] && ok "tasktype.js served" || bad "tasktype.js served"
+[ "$(code "$U/static/linkticket.js")" = 200 ] && ok "linkticket.js served" || bad "linkticket.js served"
 [ "$(code "$U/static/split.js")" = 200 ] && ok "split.js served" || bad "split.js served"
 [ "$(code "$U/static/split.css")" = 200 ] && ok "split.css served" || bad "split.css served"
 [ "$(code "$U/static/chat.js")" = 200 ] && ok "chat.js served" || bad "chat.js served"
@@ -3915,6 +3916,37 @@ get "/api/jira/stack-ticket?stack=$JS" >"$T/j"
 jst "{\"op\":\"remove\",\"stack\":\"$JS\",\"id\":\"ABC-3\"}" >/dev/null
 [ "$(jst "{\"op\":\"remove\",\"stack\":\"$JS\",\"id\":\"ABC-4\"}")" = 200 ] && [ "$(pick "$T/jl" "(d['stack'], d['dropped'])")" = "('', ['$JS'])" ] && ! grep -q "\"$JS\"" "$TATTY_HOME/jira/stacks.json" &&
 	ok "jira stack: one whose last ticket is taken out isn't kept" || bad "jira stack: an empty one isn't kept" "$(head -c 300 "$T/jl")"
+# Link ticket…: a ticket (on the board or any key) linked to a feature that exists, several, each unlinked on its own
+jlink() { curl -s -o "$T/jk" -w '%{http_code}' -H "X-TT-Token: $K" -H 'Content-Type: application/json' -d "$2" "$U/api/jira/$1"; }
+post /api/new-feature '{"name":"Linked Demo"}' >/dev/null
+LD="$FX/features/Linked Demo"
+printf '# Linked Demo: from a design document\n\nThe brief.\n' >"$LD/Linked Demo - Ticket.md"
+: >"$JS_LOG"
+[ "$(jlink link '{"feature":"Linked Demo","key":"abc-7"}')" = 200 ] && ok "link: a key that isn't on the board is linked to a feature" || bad "link: a key that isn't on the board is linked" "$(cat "$T/jk")"
+jira_wait
+has "link: and moved to In Progress" "$JS_LOG" "/transitions id=7"
+has "link: its text joins the feature's Ticket" "$LD/Linked Demo - Ticket.md" "Off the board"
+has "link: the brief is still there" "$LD/Linked Demo - Ticket.md" "The brief."
+[ "$(jlink link '{"feature":"Linked Demo","key":"ABC-8"}')" = 200 ] && ok "link: a second ticket" || bad "link: a second ticket" "$(cat "$T/jk")"
+jira_wait
+get "/api/feature?name=Linked%20Demo" >"$T/j"
+[ "$(pick "$T/j" "([x['id'] for x in d['linked']], d['ticket'], d['tickets'], d['linkable'])")" = "(['ABC-7', 'ABC-8'], '', [], True)" ] && ok "link: the feature lists both, as links and not as a stack" || bad "link: the feature lists both" "$(pick "$T/j" "(d['linked'], d['ticket'], d['tickets'])")"
+[ "$(jlink link '{"feature":"Linked Demo","key":"ABC-7"}')" = 409 ] && ok "link: a ticket isn't linked twice" || bad "link: a ticket isn't linked twice"
+post /api/new-feature '{"name":"Linked Other"}' >/dev/null
+[ "$(jlink link '{"feature":"Linked Other","key":"ABC-8"}')" = 409 ] && ok "link: nor one linked to another feature" || bad "link: nor one linked to another feature" "$(cat "$T/jk")"
+[ "$(jlink link '{"feature":"Linked Demo","key":"nope"}')" = 400 ] && ok "link: a key must be one" || bad "link: a key must be one"
+[ "$(jlink link '{"feature":"No Such","key":"ABC-1"}')" = 404 ] && ok "link: the feature must exist" || bad "link: the feature must exist"
+[ "$(jlink link '{"feature":"Linked Demo","key":"ABC-99"}')" = 404 ] && ok "link: a key Jira doesn't have is refused" || bad "link: a key Jira doesn't have" "$(cat "$T/jk")"
+: >"$JS_LOG"
+[ "$(jlink unlink '{"feature":"Linked Demo","key":"ABC-7"}')" = 200 ] && ok "unlink: one ticket comes off" || bad "unlink: one ticket comes off" "$(cat "$T/jk")"
+nomove && ok "unlink: Jira isn't asked to move it" || bad "unlink: Jira isn't asked to move it"
+hasnt "unlink: its text leaves the Ticket" "$LD/Linked Demo - Ticket.md" "linked-jira ABC-7"
+has "unlink: the other stays" "$LD/Linked Demo - Ticket.md" "linked-jira ABC-8"
+[ "$(jlink unlink '{"feature":"Linked Demo","key":"ABC-7"}')" = 404 ] && ok "unlink: one not linked is a 404" || bad "unlink: one not linked is a 404"
+[ "$(jlink unlink '{"feature":"Linked Other","key":"ABC-8"}')" = 404 ] && ok "unlink: nor another feature's" || bad "unlink: nor another feature's"
+[ "$(wcancel '{"name":"Linked Demo"}')" = 200 ] && ok "link: Cancel workflow unlinks what is left" || bad "link: Cancel workflow unlinks what is left" "$(cat "$T/wc")"
+get /api/jira >"$T/jb"
+[ "$(pick "$T/jb" "('ABC-8' in d['started'], 'ABC-7' in d['started'])")" = "(False, False)" ] && ok "link: no ticket is left linked" || bad "link: no ticket is left linked" "$(pick "$T/jb" "d['started']")"
 # the token went nowhere in the clear, and no model was asked for any of it
 get "/api/events?since=0" >"$T/ev"
 hasnt "the token isn't in the events" "$T/ev" "tok-123"
@@ -4089,7 +4121,7 @@ get "/api/tasks/board?name=Game" >"$T/j"
 [ "$(pick "$T/j" "(d['workflows']['T-0007']['suggested'], d['workflows']['T-0007']['ticketOnly'], d['workflows']['T-0007']['session'])")" = "('explore', True, None)" ] && ok "and the section to start, with no session yet" || bad "and the section to start" "$(pick "$T/j" "d['workflows']['T-0007']")"
 [ "$(pick "$T/j" "(d['begun']['T-0007']['from'], 'mode' in d['begun']['T-0007'])")" = "('backlog', False)" ] && ok "the board remembers where the task came from, and no mode" || bad "the board remembers where the task came from" "$(pick "$T/j" "d['begun']")"
 get "/api/feature?name=T-0007" >"$T/j"
-[ "$(pick "$T/j" "(d['task'], d['ticketOnly'])")" = "({'board': 'Game', 'id': 'T-0007'}, True)" ] && ok "a feature knows its task, and that it holds only the ticket" || bad "a feature knows its task" "$(pick "$T/j" "(d['task'], d['ticketOnly'])")"
+[ "$(pick "$T/j" "(d['task'], d['ticketOnly'])")" = "({'board': 'Game', 'id': 'T-0007', 'late': False}, True)" ] && ok "a feature knows its task, and that it holds only the ticket" || bad "a feature knows its task" "$(pick "$T/j" "(d['task'], d['ticketOnly'])")"
 # cancel: sessions ended, the start undone, a ticket-only folder moved out of the way
 wcancel() { curl -s -o "$T/wc" -w '%{http_code}' -H "X-TT-Token: $K" -H 'Content-Type: application/json' -d "$1" "$U/api/workflow/cancel"; }
 [ "$(wcancel '{"name":"No such feature"}')" = 404 ] && ok "cancelling a feature there isn't is a 404" || bad "cancelling a feature there isn't is a 404"
@@ -4125,6 +4157,24 @@ hasnt "the task is no longer linked to it" "$(taskfile T-0006)" "- **Feature:** 
 get "/api/tasks/board?name=Game" >"$T/j"
 [ "$(pick "$T/j" "('T-0006' in d['started'], 'T-0006' in d['begun'])")" = "(False, False)" ] && ok "and the board forgets the start" || bad "and the board forgets the start" "$(pick "$T/j" "(d['started'], d['begun'])")"
 rm -rf "$FX/archive/T-0006"  # the archive tests below expect only theirs
+# Link ticket… with a Tasks card: one card to a feature that exists, moved to the start column, taken off again
+post /api/new-feature '{"name":"Linked Task Demo"}' >/dev/null
+tk create '{"name":"Game","title":"Link me"}' >/dev/null; LT=$(pick "$T/tk" "d.get('id') or d['task']['id']")
+LTF="$FX/features/Linked Task Demo"
+[ "$(tk link "{\"name\":\"Game\",\"id\":\"$LT\",\"feature\":\"Linked Task Demo\"}")" = 200 ] && ok "link: a task is linked to a feature that exists" || bad "link: a task is linked to a feature" "$(cat "$T/tk")"
+has "link: the task names the feature" "$(taskfile "$LT")" "- **Feature:** Linked Task Demo"
+hasnt "link: and left the backlog" "$(taskfile "$LT")" "- **Status:** Backlog"
+get "/api/feature?name=Linked%20Task%20Demo" >"$T/j"
+[ "$(pick "$T/j" "(d['task']['id'] == '$LT', d['task']['late'])")" = "(True, True)" ] && ok "link: the feature knows its task, as one linked afterwards" || bad "link: the feature knows its task" "$(pick "$T/j" "d['task']")"
+[ "$(tk link "{\"name\":\"Game\",\"id\":\"$LT\",\"feature\":\"Linked Task Demo\"}")" = 409 ] && ok "link: a task with a workflow isn't linked again" || bad "link: a task with a workflow isn't linked again"
+tk create '{"name":"Game","title":"Another"}' >/dev/null; LT2=$(pick "$T/tk" "d.get('id') or d['task']['id']")
+[ "$(tk link "{\"name\":\"Game\",\"id\":\"$LT2\",\"feature\":\"Linked Task Demo\"}")" = 409 ] && ok "link: one task to a feature" || bad "link: one task to a feature" "$(cat "$T/tk")"
+[ "$(tk unlink "{\"name\":\"Game\",\"id\":\"$LT\",\"feature\":\"Linked Task Demo\"}")" = 200 ] && ok "unlink: the task comes off" || bad "unlink: the task comes off" "$(cat "$T/tk")"
+hasnt "unlink: no longer names the feature" "$(taskfile "$LT")" "- **Feature:** Linked Task Demo"
+has "unlink: and is back in the backlog" "$(taskfile "$LT")" "- **Status:** Backlog"
+[ "$(tk link "{\"name\":\"Game\",\"id\":\"$LT2\",\"feature\":\"Linked Task Demo\"}")" = 200 ] && ok "link: another can follow" || bad "link: another can follow" "$(cat "$T/tk")"
+[ "$(wcancel '{"name":"Linked Task Demo"}')" = 200 ] && ok "link: Cancel workflow frees the task" || bad "link: Cancel workflow frees the task" "$(cat "$T/wc")"
+hasnt "link: it names no feature" "$(taskfile "$LT2")" "- **Feature:** Linked Task Demo"
 # a task's type: kept in its file, a missing or unknown one reads as a task (a board of its own, so the counts above stand)
 [ "$(tk new-board '{"name":"Kinds","prefix":"K","columns":["To Do","Doing","Done"]}')" = 200 ] && ok "type: a board to try types on" || bad "type: a board to try types on" "$(cat "$T/tk")"
 KB="$FX/tasks/Kinds"

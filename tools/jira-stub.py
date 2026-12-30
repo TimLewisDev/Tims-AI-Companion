@@ -46,6 +46,9 @@ ISSUES = [
     {"key": "ABC-3", "summary": "Done one", "type": "Task", "status": "Closed", "cat": "done"},
     {"key": "not a key", "summary": "x", "type": "Bug", "status": "Open", "cat": "new"},
 ]
+# tickets Jira has that the board's search never returns (a ticket linked to a feature by its key)
+EXTRA = [{"key": "ABC-7", "summary": "Off the board", "type": "Task", "status": "Open", "cat": "new"},
+         {"key": "ABC-8", "summary": "Off the board too", "type": "Bug", "status": "Open", "cat": "new"}]
 MOVES = [("7", "Start work", "In Progress", "indeterminate"), ("5", "Send to review", "In Review", "indeterminate"),
          ("3", "Closed", "Closed", "done")]
 DESCRIPTION = {"type": "doc", "version": 1, "content": [
@@ -145,7 +148,7 @@ class H(BaseHTTPRequestHandler):
         if method == "GET" and path == root + "/issue/createmeta/ABC/issuetypes":
             return self.reply(200, {"issueTypes": [{"name": "Bug"}, {"name": "Task"}, {"name": "Story"}]})
         parts = path[len(root) + 1:].split("/") if path.startswith(root + "/issue/") else []
-        issue = next((i for i in issues() if parts and i["key"] == parts[1]), None) if len(parts) >= 2 else None
+        issue = next((i for i in issues() + EXTRA if parts and i["key"] == parts[1]), None) if len(parts) >= 2 else None
         if not issue:
             return self.reply(404, {"errorMessages": ["Issue does not exist or you do not have permission to see it."]})
         if len(parts) == 2 and method == "GET":

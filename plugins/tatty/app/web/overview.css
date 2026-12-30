@@ -368,3 +368,17 @@ a.ag-stack-card:hover { border-color: var(--accent); }
 .ag a.ag-sess-go:hover, .ag a.ag-sess-go:focus-visible { background: color-mix(in srgb, var(--accent) 14%, var(--glass-soft)); border-color: color-mix(in srgb, var(--accent) 55%, transparent); }
 .ag a.ag-sess-go .chip { flex: 0 1 auto; min-width: 0; font-size: 12.5px; }
 .ag-sess-open { margin-left: auto; font-size: 12.5px; font-weight: 650; color: var(--accent); white-space: nowrap; }
+
+/* a ticket or card linked to a feature afterwards, with its Unlink (linkticket.js) */
+.ag-linked { display: inline-flex; align-items: center; gap: 4px; }
+.ag-linked a { text-decoration: none; color: inherit; display: inline-flex; align-items: center; gap: 3px; }
+.ag-linked .ttype svg { width: 13px; height: 13px; }
+.ag-unlink { border: 0; background: none; padding: 0 2px; cursor: pointer; color: var(--dim, inherit); font-size: 14px; line-height: 1; }
+.ag-unlink:hover, .ag-unlink:focus-visible { color: var(--accent); outline: 1px solid var(--accent); border-radius: 3px; }
+.link-tabs { display: flex; gap: 6px; margin: 8px 0; }
+.link-tab { padding: 3px 12px; border: 1px solid var(--line, #8884); border-radius: 12px; background: none; cursor: pointer; color: inherit; }
+.link-tab.on { border-color: var(--accent); color: var(--accent); }
+.link-list { display: flex; flex-direction: column; gap: 3px; max-height: 55vh; overflow: auto; margin-top: 8px; }
+.link-row { text-align: left; padding: 5px 8px; border: 1px solid transparent; border-radius: 6px; background: none; cursor: pointer; color: inherit; }
+.link-row:hover, .link-row:focus-visible { border-color: var(--accent); }
+.link-ticket select, .link-ticket input { width: 100%; box-sizing: border-box; }
