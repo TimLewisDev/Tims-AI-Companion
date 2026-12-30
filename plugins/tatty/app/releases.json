@@ -1,5 +1,15 @@
 [
 {
+  "version": "0.119.0",
+  "date": "2026-12-30",
+  "commit": "3c6c4a9",
+  "summary": "a feature with Decisions Needed or Validation Needed keeps its Tatty up on the perch and gives an alert when a new one arrives",
+  "notes": [
+   "A Tatty on the perch now counts the decisions and validation checks waiting on you, as well as the questions a session asked: he wears the red badge and the needs look, and in Hidden until active he stays up until you have answered.",
+   "When a new decision arrives for a feature, his Tatty does the alert hop and the question chime plays, where he stands on the perch."
+  ]
+ },
+{
   "version": "0.118.0",
   "date": "2026-12-30",
   "commit": "a1eb71e",

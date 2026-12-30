@@ -193,6 +193,13 @@ def server():
     kept = json.loads((S.perch_looks_file()).read_text(encoding="utf-8"))
     check("the looks are kept", set(kept) >= {"SF-0052", "SF-0061"}, kept)
     check("and the same next time", view("SF-0052")["look"] == a["look"])
+    check("nothing waiting: no decisions", a["decide"] == 0, a)
+    real = S.decide_view
+    S.decide_view = lambda st, folder, scope="decide": {"open": 2 if scope == "decide" else 1} if folder.name == "SF-0052" else None
+    try:
+        check("Decisions Needed and Validation Needed count on his Tatty", view("SF-0052")["decide"] == 3 and view("SF-0061")["decide"] == 0)
+    finally:
+        S.decide_view = real
 
     state.questions["q9"] = {"tag": "t2", "answers": None}
     check("a question waiting is on its feature", view("SF-0061")["asks"] == ["q9"], view("SF-0061"))

@@ -32,6 +32,7 @@ namespace TtCompanion
         public string Name = "", Title = "", Stage = "", Mode = "", Kind = "", Open = "", Chip = "";
         public string[] Tags = Array.Empty<string>();
         public string[] Asks = Array.Empty<string>();
+        public int Decide; // decisions and validation checks waiting on the person (Decisions Needed), beside the session questions
         public bool Live, Pinned;
         public bool IsFeature => Kind.Length == 0 || Kind == "feature";
     }

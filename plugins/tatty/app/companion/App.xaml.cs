@@ -407,7 +407,7 @@ namespace TtCompanion
                     since = ev.GetProperty("seq").GetInt32();
                     anything = true;
                     string type = ev.GetProperty("type").GetString() ?? "";
-                    if (type is "session" or "ask" or "answered" or "pins" or "perch" or "wallet") perchStale = true;
+                    if (type is "session" or "ask" or "answered" or "decided" or "pins" or "perch" or "wallet") perchStale = true;
                     // other work on the perch (a design review, a brainstorm, stories, a chat, an MR agent): these come
                     // with every step, so they ask for the perch again a few seconds apart at most
                     else if (type is "docreview" or "stories" or "brainstorm" or "chat" or "mrs") perchWorkNews = true;
@@ -1010,6 +1010,10 @@ namespace TtCompanion
         private readonly HashSet<string> later = new();
 
         // Who is on the perch: /api/perch (server.py's "the taskbar perch").
+        private Dictionary<string, int>? decideSeen; // feature -> decisions waiting at the last look
+
+        private static bool Alerted(TattyWindow w) { w.Alert(); return true; }
+
         private async Task RefreshPerch()
         {
             if (perch == null || perchFetching) return;
@@ -1027,12 +1031,24 @@ namespace TtCompanion
                         Name = Str(f, "name"), Title = Str(f, "title"), Stage = Str(f, "stage"),
                         Mode = Str(f, "mode"), Kind = Str(f, "kind"), Open = Str(f, "open"), Chip = Str(f, "chip"),
                         Tags = Strs(f, "tags"), Asks = Strs(f, "asks"),
+                        Decide = f.TryGetProperty("decide", out var dc) && dc.ValueKind == JsonValueKind.Number ? dc.GetInt32() : 0,
                         Live = f.TryGetProperty("live", out var l) && l.ValueKind == JsonValueKind.True,
                         Pinned = f.TryGetProperty("pinned", out var p) && p.ValueKind == JsonValueKind.True,
                     });
                 perched.Clear();
                 perched.AddRange(list.Where(f => f.Name.Length > 0));
                 ShowPerch();
+                // new decisions for a feature: he acts it out where he stands (not for what was already waiting)
+                bool firstLook = decideSeen == null;
+                decideSeen ??= new Dictionary<string, int>();
+                foreach (var f in perched)
+                {
+                    decideSeen.TryGetValue(f.Name, out int had);
+                    if (!firstLook && f.Decide > had && perch != null && (!popped.TryGetValue(f.Name, out var pw) ? perch.Alert(f.Name) : Alerted(pw)))
+                        sounds.Play(Sounds.Cue.Question);
+                    decideSeen[f.Name] = f.Decide;
+                }
+                TellPerch();
             }
             catch (Exception) { }
             finally { perchFetching = false; }
@@ -1091,7 +1107,7 @@ namespace TtCompanion
             perch.SetDoing("", Doing(tag => !Theirs(tag), ownAsks, ownOops), ownAsks);
             foreach (var f in perched)
             {
-                int asks = openAsks.Count(id => PerchOfAsk(id) == f.Name);
+                int asks = openAsks.Count(id => PerchOfAsk(id) == f.Name) + f.Decide; // (a decision waits on him as a question does)
                 var oops = f.Tags.Select(t => oopsOf.TryGetValue(t, out var u) ? u : DateTime.MinValue).DefaultIfEmpty(DateTime.MinValue).Max();
                 // (other work, a review or a brainstorm, has no session telling what it does: busy while it runs)
                 var state = f.IsFeature ? Doing(tag => f.Tags.Contains(tag), asks, oops) : asks > 0 ? "needs" : f.Live ? "thinking" : "idle";

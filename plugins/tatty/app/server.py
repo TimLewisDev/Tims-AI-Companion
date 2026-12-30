@@ -4072,9 +4072,21 @@ def perch_work(state, now=None):
     return sorted(rows, key=lambda r: (r["first"], r["name"]))
 
 
+def perch_decisions(state, name):
+    """How many decisions and validation checks wait on the person for this feature (the Decisions Needed and
+    Validation Needed buttons), 0 when none or the toolbox can't say."""
+    try:
+        folder = area_dir("features", name)
+        if folder is None:
+            return 0
+        return sum((decide_view(state, folder, scope) or {}).get("open", 0) for scope in ("decide", "validate"))
+    except Exception:
+        return 0
+
+
 def perch_view(state):
     """What the tray app stands on the perch: {features: [{name, title, stage, tags, sessions, live, pinned,
-    asks, last, look: {avatar, outfit}, mode, kind, open, chip}], stay}: the features first, then the other work
+    asks, decide, last, look: {avatar, outfit}, mode, kind, open, chip}], stay}: the features first, then the other work
     (kind not "feature"; see perch_work). Looks not yet picked (or no longer all owned) are picked and kept."""
     rows = perch_members(state)
     work = perch_work(state)
@@ -4089,11 +4101,11 @@ def perch_view(state):
     modes = feature_modes([r["name"] for r in rows])
     out = [{"name": r["name"], "title": feature_title(r["name"], rows=titles),
             "stage": sections.SECTION_LABELS.get(r["section"], ""), "tags": r["tags"], "sessions": r["sessions"],
-            "live": r["live"], "pinned": r["pinned"], "asks": r["asks"], "last": r["last"], "look": looks[r["name"]],
+            "live": r["live"], "pinned": r["pinned"], "asks": r["asks"], "decide": perch_decisions(state, r["name"]), "last": r["last"], "look": looks[r["name"]],
             "mode": modes[r["name"]], "kind": "feature", "open": f"#feature/{urllib.parse.quote(r['name'])}", "chip": ""}
            for r in rows]
     out += [{"name": r["name"], "title": r["title"], "stage": PERCH_WORK[r["kind"]][1], "tags": [], "sessions": 0,
-             "live": r["live"], "pinned": False, "asks": [], "last": r["last"], "look": looks[r["name"]],
+             "live": r["live"], "pinned": False, "asks": [], "decide": 0, "last": r["last"], "look": looks[r["name"]],
              "mode": PERCH_WORK[r["kind"]][0], "kind": r["kind"], "open": r["open"], "chip": r["chip"]}
             for r in work]
     return {"features": out, "stay": perch.STAY}
