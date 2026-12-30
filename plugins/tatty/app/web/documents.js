@@ -494,6 +494,7 @@ const { renderDocuments, renderDocument } = (() => {
       if (R.problems.length) kids.push(el("div", { class: "dr-warn small" }, el("strong", {}, "The review was edited by hand out of its layout. "), R.problems.join("; "),
         " Fix it in a text editor (design-review.sh check lists the problems), or delete it to start again."));
       else if (R.error && S.D.plugin) kids.push(el("p", { class: "dr-warn small" }, R.error));
+      if (!run && S.D.lastError) kids.push(el("p", { class: "dr-warn small" }, "The last review failed: " + S.D.lastError));
       if (run) {
         kids.push(el("div", { class: "dr-run", id: "dr-run-strip" }, el("span", { class: "dr-pulse" }, "●"), ` ${run.step}…`, el("span", { class: "spacer" }),
           el("button", { type: "button", id: "dr-stop", onclick: async () => { try { await api("/api/documents/review", { name, action: "cancel" }); } catch (e) { say(String(e.message || e), true); } } }, "Stop")));
@@ -529,7 +530,7 @@ const { renderDocuments, renderDocument } = (() => {
     async function refetch() {
       try {
         const cur = await api(url);
-        S.D.comments = cur.comments; S.D.links = cur.links; S.D.review = cur.review; S.D.run = cur.run; S.D.plugin = cur.plugin; S.D.missing = cur.missing; S.D.claude = cur.claude;
+        S.D.comments = cur.comments; S.D.links = cur.links; S.D.review = cur.review; S.D.run = cur.run; S.D.lastError = cur.lastError; S.D.plugin = cur.plugin; S.D.missing = cur.missing; S.D.claude = cur.claude;
       } catch { return; }
       pad.redraw();
       paintLinks();

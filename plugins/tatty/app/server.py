@@ -11177,11 +11177,7 @@ def start_stories_run(state, folder, b):
              "--permission-mode", "dontAsk", "--setting-sources", "user", "--no-session-persistence",
              "--strict-mcp-config", "--max-budget-usd", STORIES_BUDGET, "--add-dir", run_dir.as_posix()]
     argv += ["--model", model]
-    design = toolbox_plugin("design")
-    if design and from_checkout(design):
-        # found only in a checkout: load it (and core) into the run
-        core = toolbox_plugin("core")
-        argv += ["--plugin-dir", str(design)] + (["--plugin-dir", str(core)] if core else [])
+    argv += design_plugin_args()
     prompt = stories_prompt(mode, doc.name, intake.name if intake else "", sid, note_file)
     before = {s["id"]: s["hash"] for s in read_stories(state, doc)["stories"]}
     threading.Thread(target=stories_run_work, args=(state, folder, doc, argv, prompt, before, run_dir),
@@ -11577,7 +11573,13 @@ def document_view(state, folder):
     return {"name": folder.name, "text": got["text"], "updated": got["updated"], "exists": got["exists"],
             "comments": comments_read(folder), "links": links_read(folder), "review": review_read(state, folder), "plugin": review_script() is not None,
             "missing": "" if review_script() else review_missing(), "claude": claude_path() is not None,
-            "run": docreview_view(state, folder.name)}
+            "run": docreview_view(state, folder.name), "lastError": docreview_last_error(state, folder.name)}
+
+
+def docreview_last_error(state, name):
+    """Why the last review of this document failed, kept so a page opened afterwards can say so."""
+    r = state.docreview_runs.get(name)
+    return r.get("error", "") if r and r["status"] == "error" else ""
 
 
 def document_new(state, name, intake):
@@ -11724,6 +11726,17 @@ def review_step(block):
     return name or "Working"
 
 
+def design_plugin_args():
+    """--plugin-dir arguments that give a headless run the design plugin (and core). With --setting-sources
+    user a plugin that is installed but not switched on in the user's settings isn't loaded, and then the
+    run has no /design:tt-* skill: the model improvises, can't write, and still finishes without an error."""
+    design = toolbox_plugin("design")
+    if not design:
+        return []
+    core = toolbox_plugin("core")
+    return ["--plugin-dir", str(design)] + (["--plugin-dir", str(core)] if core else [])
+
+
 def start_docreview_run(state, folder, b):
     """Start a headless run of tt-design-review on this document: (http code, answer). One run per document."""
     if not review_script():
@@ -11762,10 +11775,7 @@ def start_docreview_run(state, folder, b):
              "--permission-mode", "dontAsk", "--setting-sources", "user", "--no-session-persistence",
              "--strict-mcp-config", "--max-budget-usd", DOCREVIEW_BUDGET, "--add-dir", run_dir.as_posix()]
     argv += ["--model", model]
-    design = toolbox_plugin("design")
-    if design and from_checkout(design):
-        core = toolbox_plugin("core")
-        argv += ["--plugin-dir", str(design)] + (["--plugin-dir", str(core)] if core else [])
+    argv += design_plugin_args()
     prompt = f'/design:tt-design-review review "{doc.name}" "{rev.name}"{comments_arg}\n'
     threading.Thread(target=docreview_work, args=(state, folder, r, argv, prompt, before, run_dir), daemon=True).start()
     state.emit("docreview", name=folder.name, run=docreview_view(state, folder.name))
@@ -11825,8 +11835,11 @@ def docreview_work(state, folder, r, argv, prompt, before, run_dir):
         shutil.rmtree(run_dir, ignore_errors=True)
     after = review_read(state, folder)
     added = [i["id"] for i in after["items"] if i["id"] not in before]
+    if not error and not after["exists"]:
+        error = "The run finished but wrote no review (the design-review skill may not have loaded). Try again, or check the design plugin is installed."
     with state.cond:
         r["status"] = "error" if error else "done"
+        r["error"] = error
         r["proc"] = None
     cost = float(final.get("total_cost_usd") or 0) if final else 0.0
     state.emit("docreview", name=folder.name, done=True, ok=not error, error=error, added=added,

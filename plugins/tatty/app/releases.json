@@ -1,4 +1,14 @@
 [
+{
+  "version": "0.106.0",
+  "date": "2026-12-30",
+  "commit": "478798b",
+  "summary": "a design review that could not run no longer looks like it did nothing: the run is given the design plugin even when Claude Code has it installed but not switched on, a run that writes no review says so, and the page keeps the last failure",
+  "notes": [
+   "Design reviews and user stories drafts run in a headless claude that loads only the plugins switched on in your settings. With the design plugin installed but not switched on, the run had no tt-design-review skill, tried to write the review itself, was refused, and still ended as a success: the page said \"Nothing new to suggest\" for a moment and then offered a new review. Both runs are now always given the design plugin (and core).",
+   "A review run that finishes without a review file is an error, and the Review panel keeps \"The last review failed\" after you leave the page and come back."
+  ]
+ },
  {
   "version": "0.105.0",
   "date": "2026-12-30",
