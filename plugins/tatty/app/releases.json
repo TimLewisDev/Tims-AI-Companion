@@ -1,5 +1,14 @@
 [
 {
+  "version": "0.108.0",
+  "date": "2026-12-30",
+  "commit": "bb1b296",
+  "summary": "Settings has a search box: type a word and only the sections that mention it stay on the page",
+  "notes": [
+   "The box under the Settings title hides every section that does not hold all the words you type (headings, labels, hints and field names; the lists of models do not count). Escape clears it, the search is kept when the page redraws, and \"No settings match.\" shows when nothing fits."
+  ]
+ },
+{
   "version": "0.107.0",
   "date": "2026-12-30",
   "commit": "f434897",

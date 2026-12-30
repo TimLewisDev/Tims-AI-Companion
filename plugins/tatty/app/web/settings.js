@@ -120,6 +120,58 @@ function patchNotes() {
   return box;
 }
 
+// Search the settings: the box under the title hides every section whose headings, labels, hints and field names
+// don't hold all the words typed (option lists don't count: a model's name would match half the page). It is kept
+// when the page redraws, and sections that fill in later (the model lists) are filtered as they arrive.
+let settingsFind = "";
+function settingsSectionText(sec) {
+  const parts = [];
+  const walk = n => {
+    if (n.nodeType === 3) { parts.push(n.nodeValue); return; }
+    if (n.nodeType !== 1 || n.tagName === "OPTION" || n.tagName === "SCRIPT" || n.tagName === "STYLE") return;
+    for (const a of ["aria-label", "placeholder", "title"]) if (n.getAttribute(a)) parts.push(n.getAttribute(a));
+    for (const c of n.childNodes) walk(c);
+  };
+  walk(sec);
+  return parts.join(" ").toLowerCase();
+}
+function applySettingsFind(page) {
+  const words = settingsFind.toLowerCase().split(/\s+/).filter(Boolean);
+  let shown = 0;
+  for (const sec of page.querySelectorAll(":scope > section")) {
+    const text = words.length ? settingsSectionText(sec) : "";
+    const hit = words.every(w => text.includes(w));
+    if (sec.hidden === hit) sec.hidden = !hit;
+    if (hit) shown++;
+  }
+  const none = page.querySelector("#settings-find-none");
+  if (none) none.hidden = shown > 0;
+}
+function settingsSearch() {
+  const box = el("input", { type: "search", id: "settings-find", class: "settings-find", placeholder: "Search settings",
+    "aria-label": "Search settings", autocomplete: "off", value: settingsFind });
+  const none = el("p", { class: "dim", id: "settings-find-none", hidden: true }, "No settings match.");
+  const wrap = el("div", { class: "settings-find-row" }, box, none);
+  const page = () => wrap.closest(".settings-page");
+  box.addEventListener("input", () => { settingsFind = box.value; const p = page(); if (p) applySettingsFind(p); });
+  box.addEventListener("keydown", e => {
+    if (e.key === "Escape" && box.value) { e.preventDefault(); box.value = ""; box.dispatchEvent(new Event("input")); }
+  });
+  // after it is on the page: filter now, and again whenever a section's content changes
+  queueMicrotask(() => {
+    const p = page();
+    if (!p) return;
+    applySettingsFind(p);
+    let queued = false;
+    new MutationObserver(() => {
+      if (queued || !settingsFind) return;
+      queued = true;
+      requestAnimationFrame(() => { queued = false; applySettingsFind(p); });
+    }).observe(p, { childList: true, subtree: true });
+  });
+  return wrap;
+}
+
 function drawSettings() {
   if (!settingsBox || !settingsNow) return;
   const s = settingsNow, u = s.update;
@@ -142,6 +194,7 @@ function drawSettings() {
   const words = { checking: "Looking for a newer version…", updating: "Installing the update…", idle: "" }[u.status];
   settingsBox.replaceChildren(el("div", { class: "settings-page" },
     el("h2", {}, "Settings"),
+    settingsSearch(),
     el("section", {},
       el("h3", {}, "Updates"),
       el("p", {}, "Tatty ", el("strong", {}, s.version)),
