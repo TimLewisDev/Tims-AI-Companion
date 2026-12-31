@@ -309,7 +309,11 @@ namespace TtCompanion
         // anywhere in the project, which is when he sleeps (Avatar.Follow). A question outranks
         // all of it, and Avatar.cs lets nothing play over it. Each is let go when it goes quiet, so a session that
         // stopped telling (closed, or crashed) doesn't leave him working for ever.
-        private sealed class Work { public bool Turn; public int Agents, Shells; public string Tool = ""; public DateTime ToolAt, Seen; }
+        // Open: the tools started and not yet done, by id (several can run at once, and one finishing must
+        // not hide another still going). A command may run for many minutes without saying anything, so it
+        // is believed for LongTool, other tools for ToolQuiet.
+        private sealed class Work { public bool Turn; public int Agents, Shells; public Dictionary<string, (string Tool, DateTime At)> Open = new(); public DateTime Seen; }
+        private static readonly TimeSpan LongTool = TimeSpan.FromMinutes(30);
         private readonly Dictionary<string, Work> work = new();
         private DateTime oopsUntil = DateTime.MinValue;
         private static readonly TimeSpan Quiet = TimeSpan.FromMinutes(10), ToolQuiet = TimeSpan.FromSeconds(90), Oops = TimeSpan.FromSeconds(2.6);
@@ -335,7 +339,7 @@ namespace TtCompanion
             if (ev.TryGetProperty("turn", out var turn) && (turn.ValueKind == JsonValueKind.True || turn.ValueKind == JsonValueKind.False))
             {
                 w.Turn = turn.GetBoolean();
-                if (!w.Turn) w.Tool = "";
+                if (!w.Turn) w.Open.Clear();
             }
             if (ev.TryGetProperty("agents", out var agents) && agents.ValueKind == JsonValueKind.Array)
                 w.Agents = agents.EnumerateArray().Count(a => a.ValueKind == JsonValueKind.Object && AgentBusy.Contains(Str(a, "status")));
@@ -349,10 +353,11 @@ namespace TtCompanion
             if (tag.Length == 0) return;
             var w = WorkOf(tag);
             string kind = Str(ev, "kind");
-            if (kind == "tool") { w.Tool = Str(ev, "tool"); w.ToolAt = DateTime.UtcNow; }
+            if (kind == "tool") w.Open[Str(ev, "id")] = (Str(ev, "tool"), DateTime.UtcNow);
             else if (kind == "tool-done")
             {
-                w.Tool = "";
+                string id = Str(ev, "id");
+                if (id.Length > 0) w.Open.Remove(id); else w.Open.Clear();
                 if (!backlog && ev.TryGetProperty("ok", out var ok) && ok.ValueKind == JsonValueKind.False) oopsUntil = oopsOf[tag] = DateTime.UtcNow + Oops;
             }
         }
@@ -366,14 +371,16 @@ namespace TtCompanion
         private string Doing(Func<string, bool> mine, int asks, DateTime oops)
         {
             var now = DateTime.UtcNow;
-            foreach (var tag in work.Where(kv => now - kv.Value.Seen > Quiet).Select(kv => kv.Key).ToList()) work.Remove(tag);
+            foreach (var tag in work.Where(kv => now - kv.Value.Seen > Quiet && !kv.Value.Open.Values.Any(o => Running.Contains(o.Tool) && now - o.At < LongTool)).Select(kv => kv.Key).ToList()) work.Remove(tag);
             if (asks > 0) return "needs";
             if (now < oops) return "oops";
             var ours = work.Where(kv => mine(kv.Key)).Select(kv => kv.Value).ToList();
             var live = ours.Where(w => w.Turn || w.Agents > 0).ToList();
             bool waiting = ours.Any(w => !w.Turn && w.Shells > 0);
             if (live.Any(w => w.Agents > 0)) return "delegating";
-            var tool = live.Where(w => w.Tool.Length > 0 && now - w.ToolAt < ToolQuiet).OrderByDescending(w => w.ToolAt).Select(w => w.Tool).FirstOrDefault();
+            var tool = live.SelectMany(w => w.Open.Values)
+                .Where(o => o.Tool.Length > 0 && now - o.At < (Running.Contains(o.Tool) ? LongTool : ToolQuiet))
+                .OrderByDescending(o => o.At).Select(o => o.Tool).FirstOrDefault();
             if (tool != null)
                 return Reading.Contains(tool) ? "reading" : Writing.Contains(tool) ? "writing" : Running.Contains(tool) ? "running"
                     : Handing.Contains(tool) ? "delegating" : "thinking";

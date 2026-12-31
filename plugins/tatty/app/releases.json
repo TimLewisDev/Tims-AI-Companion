@@ -1,5 +1,15 @@
 [
 {
+  "version": "0.122.0",
+  "date": "2026-12-31",
+  "commit": "e12b565",
+  "summary": "a Tatty keeps showing a long-running command while it runs",
+  "notes": [
+   "A Tatty now stays in his running-a-command look for as long as the command runs (up to 30 minutes), instead of dropping to thinking after 90 seconds.",
+   "Several tools running at once are tracked separately, so one finishing no longer hides a command that is still going."
+  ]
+ },
+{
   "version": "0.121.0",
   "date": "2026-12-30",
   "commit": "d2b0d2d",
