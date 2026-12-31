@@ -1926,6 +1926,37 @@ def check_needs(p):
     p.js("sectionAsk = null; location.hash = '#workflows/s-n1'; 1")
     wait(p, "!!document.querySelector('#page-home #session-needs') && !document.querySelector('#session-needs #section-ask')")
 
+    # Continue in new session from the session's own tab, with the feature's Overview kept by the hidden feature page (it
+    # was open a moment ago): the Overview is opened again and the Plan's Start panel follows, with no "which section" asked
+    p.js("""(() => { window.__keep = window.__feat; const real = api;
+      window.__freshApi = real;
+      api = async (path, body) => {
+        if (path === '/api/gate' && body.fresh) { window.__sent.push({ path, ...body });
+          window.__feat = { ...window.__feat, gate: { ...window.__feat.gate, answer: 'continue' }, sessions: [], sections: window.__secs({ explore: 'done', plan: 'doing' }) };
+          featureCache.delete('Demo');
+          return { ok: true, choice: 'continue', fresh: true, section: 'plan', stopped: { tag: 's-n1', name: 'Demo : Plan' } }; }
+        if (path === '/api/start') { window.__sent.push({ path, ...body }); return { ok: true, tag: 's-n1', name: 'Demo : Plan', command: '/tt-adversarial-plan', project: 'p' }; }
+        return real(path, body);
+      };
+      window.__feat = { ...window.__feat, gate: { label: 'Approach', step: 'approach', skippable: true, why: '', answer: '' } };
+      featureCache.set('Demo', window.__feat); gateSeen({ type: 'gate', feature: 'Demo' }); return 1; })()""")
+    wait(p, "!!document.querySelector('#session-needs #gate-continue-new')")
+    res["freshTab"] = {"hiddenOverview": p.js("!!document.querySelector('#page-feature:not(.on) .overview.ag')")}
+    p.js("window.__sent = []; document.querySelector('#session-needs #gate-continue-new').click(); 1")
+    wait(p, "location.hash === '#feature/Demo' && !!document.querySelector('#page-feature .start-panel')")
+    res["freshTab"].update(p.js("""({ hash: location.hash, panel: (document.querySelector('#page-feature .start-panel .start-title') || {}).textContent || null,
+        asked: !!document.querySelector('#section-ask') || !!sectionAsk, handoff: handoffFor('Demo', 'plan'), sent: window.__sent.map(b => b.path + (b.fresh ? ' fresh' : '')) })"""))
+    need(res["freshTab"]["hiddenOverview"], "the walk did not leave an Overview on the hidden feature page")
+    need(not res["freshTab"]["asked"] and res["freshTab"]["handoff"] and res["freshTab"]["sent"] == ["/api/gate fresh"],
+         "Continue in new session from the tab did not go on to the Plan's Start panel")
+    # a section started while "which section" is still asked (the asking was not answered by its own buttons) clears it
+    p.js("sectionAsk = { name: 'Demo' }; document.querySelector('#page-feature .start-panel #start-session').click(); 1")
+    wait(p, "window.__sent.length === 2 && location.hash === '#workflows/s-n1'")
+    res["freshTab"]["started"] = p.js("({ handoff: window.__sent[1].handoff === true, section: window.__sent[1].section, asked: !!sectionAsk })")
+    need(res["freshTab"]["started"] == {"handoff": True, "section": "plan", "asked": False}, "the start did not carry the handoff, or left the section question asked")
+    p.js("api = window.__freshApi; window.__feat = { ...window.__keep, gate: { ...window.__keep.gate, answer: 'continue' } }; featureCache.set('Demo', window.__feat); sessionInfo.set('s-n1', window.__sample[0]); 1")
+    wait(p, "!!document.querySelector('#page-home #session-needs') && !document.querySelector('#session-needs #section-ask')")
+
     # a question the session asked
     p.js("""onEvent({ type: 'ask', id: 'q9', tag: 's-n1', feature: 'Demo', source: 'Demo : Plan', ts: Date.now() / 1000, link: '#workflows/s-n1/ask/q9',
         questions: [{ question: 'Which approach?', options: [{ label: 'A', description: '' }, { label: 'B', description: '' }] }] }); 1""")

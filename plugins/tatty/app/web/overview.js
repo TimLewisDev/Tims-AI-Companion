@@ -369,7 +369,7 @@ function overview(f) {
     if (s) cards.append(sectionCard(f, s, needs, going));
   }
 
-  const root = el("div", { class: "overview ag" },
+  const root = el("div", { class: "overview ag", "data-feature": f.name },
     el("div", { class: "ag-page" },
       hero,
       f.toolbox ? "" : el("p", { class: "st missing" }, "Tatty can't find the TT toolbox, so it can't say where this feature stands."),

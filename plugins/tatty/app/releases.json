@@ -1,5 +1,15 @@
 [
 {
+  "version": "0.124.1",
+  "date": "2026-12-31",
+  "commit": "3e41059",
+  "summary": "Continue in new session starts the next step from the session's own tab too",
+  "notes": [
+   "Continue in new session pressed on the session's workflow tab opens the feature's Overview and starts the next step, instead of asking which section should start next.",
+   "Starting a section clears a \"Which section should start next?\" question still showing for that feature."
+  ]
+ },
+{
   "version": "0.124.0",
   "date": "2026-12-31",
   "commit": "3e2e909",

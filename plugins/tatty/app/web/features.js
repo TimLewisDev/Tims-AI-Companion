@@ -1489,6 +1489,7 @@ function startPanel(f, key, close, opts = {}) {
       stopClock();
       if (r.ok) {
         pendingHandoff = null;
+        if (sectionAsk && sectionAsk.name === f.name) sectionAsk = null; // (a section was started some other way: the question is answered)
         // its tab opens straight away: the panel fills in as the session reports
         sessionInfo.set(r.tag, { tag: r.tag, feature: f.name, name: r.name, command: r.command, project: r.project,
           started: Date.now() / 1000, status: "starting" });

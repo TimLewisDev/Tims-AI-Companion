@@ -63,17 +63,24 @@ let pendingHandoff = null; // { name, key, at }
 const handoffFor = (name, key) => !!pendingHandoff && pendingHandoff.name === name && pendingHandoff.key === key && Date.now() - pendingHandoff.at < 30 * 60 * 1000;
 
 // Opens the section's Start panel once the page has drawn the closed session's section as startable (the Overview's Start
-// button is disabled while a session of it is running, and the page is drawn again a moment after it closes). Where it is
-// not startable in a few seconds the strip asks which section instead, as a break with no session open does.
+// button is disabled while a session of it is running, and the page is drawn again a moment after it closes). From any
+// other page (most often the closed session's own workflow tab) the feature's Overview is opened first. Where it is not
+// startable in a while the strip asks which section instead, as a break with no session open does.
 function startWhenReady(name, key) {
-  let tries = 0;
   // (the button of a page that is shown: a card not picked yet is hidden, and a hidden page may keep an old one)
-  const ready = () => [...document.querySelectorAll("#start-" + key)].some(b => { const page = b.closest('[id^="page-"]'); return !b.disabled && (!page || page.classList.contains("on")); });
+  const shown = b => { const page = b.closest('[id^="page-"]'); return !page || page.classList.contains("on"); };
+  const buttons = () => [...document.querySelectorAll("#start-" + key)];
+  const here = [...document.querySelectorAll(".overview.ag")].some(o => o.dataset.feature === name && shown(o));
+  // (opened from elsewhere, the Overview a hidden page kept is old: only the one drawn after it opens counts)
+  const stale = here ? [] : buttons();
+  if (!here) location.hash = featureHref(name);
+  const ready = () => buttons().some(b => shown(b) && !b.disabled && !stale.includes(b));
+  let tries = 0;
   const wait = setInterval(() => {
-    const go = !document.querySelector(".overview.ag") || ready(); // (from another page the Overview is opened first, and waited for)
-    if (go || ++tries > 30) {
+    const go = ready();
+    if (go || ++tries > 100) {
       clearInterval(wait);
-      if (go) startSectionOf(name, key); // overview.js
+      if (go) startFromOverview(key); // overview.js
       else { sectionAsk = { name }; route(); }
     }
   }, 150);
