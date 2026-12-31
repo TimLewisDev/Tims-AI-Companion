@@ -1,5 +1,15 @@
 [
 {
+  "version": "0.123.0",
+  "date": "2026-12-31",
+  "commit": "c7074b9",
+  "summary": "a half-finished plan can be continued, and Continue in new session starts the next planning step",
+  "notes": [
+   "The Plan section offers Revise or start fresh only once the plan is signed off. While a draft plan is being planned it shows Continue the plan, which resumes from the plan's Stages table.",
+   "Continue in new session at a planning break now reaches the Start panel, where before a draft plan met the revise-or-fresh choice and no session started."
+  ]
+ },
+{
   "version": "0.122.0",
   "date": "2026-12-31",
   "commit": "e12b565",

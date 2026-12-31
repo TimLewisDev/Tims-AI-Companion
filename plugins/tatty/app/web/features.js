@@ -1601,7 +1601,8 @@ function sectionButtons(f, s, slot, clear, open) {
   const noBreakdown = s.key === "build" && !((sectionByKey(f, "breakdown") || {}).docs || []).length;
   const startBtn = id => {
     const again = s.state === "done" && !s.next;
-    const text = chain.length > 1 ? `Start ${skillName(id)}` : "Start";
+    const drafting = s.key === "plan" && s.state === "doing" && hasPlanDoc(f);
+    const text = drafting ? "Continue the plan" : chain.length > 1 ? `Start ${skillName(id)}` : "Start";
     const b = el("button", { type: "button", class: id === primary ? "primary" : "", title: reason || id },
       noBreakdown && id === primary ? "From the brief" : again ? text + " again" : text);
     if (id === primary) b.id = "start-" + s.key;
@@ -1617,7 +1618,9 @@ function sectionButtons(f, s, slot, clear, open) {
   if (merged) {
     if (s.key === "merge") btns.append(el("span", { class: "sec-why" }, "A merged feature can't go back to Planning."));
   } else {
-    if (s.key === "plan" && hasPlanDoc(f) && s.state !== "blocked") {
+    // Revise / start fresh is for a plan that is finished (signed off, or a lite brief). A draft still being
+    // planned is carried on: the start button below resumes it from its Stages table.
+    if (s.key === "plan" && hasPlanDoc(f) && s.state === "done") {
       const b = el("button", { type: "button", id: "start-plan", class: s.state === "done" ? "" : "primary", title: reason }, "Revise or start fresh");
       b.disabled = !!run;
       b.addEventListener("click", () => slot.replaceChildren(backDialog(f, clear)));
@@ -1630,7 +1633,7 @@ function sectionButtons(f, s, slot, clear, open) {
         btns.append(fromBd);
       }
       for (const id of chain) btns.append(startBtn(id));
-      if (lite) btns.append(lite);
+      if (lite && !(s.key === "plan" && s.state === "doing" && hasPlanDoc(f))) btns.append(lite); // (no switching to a lite brief mid-plan)
     }
     if (reason && s.state !== "blocked") btns.append(el("span", { class: "sec-why" }, reason));
     if ((s.key === "review" || s.key === "merge") && hasPlanDoc(f)) btns.append(backBtn());
