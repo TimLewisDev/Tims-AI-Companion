@@ -1,5 +1,14 @@
 [
 {
+  "version": "0.124.0",
+  "date": "2026-12-31",
+  "commit": "3e2e909",
+  "summary": "a draft plan can still be revised or dropped, beside Continue the plan",
+  "notes": [
+   "While a plan is being drafted, the Plan section shows Revise or start fresh beside Continue the plan: revise the draft as it stands, or drop it and start a fresh plan (the old plan set is kept in earlier versions)."
+  ]
+ },
+{
   "version": "0.123.0",
   "date": "2026-12-31",
   "commit": "c7074b9",

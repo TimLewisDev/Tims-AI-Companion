@@ -1633,6 +1633,13 @@ function sectionButtons(f, s, slot, clear, open) {
         btns.append(fromBd);
       }
       for (const id of chain) btns.append(startBtn(id));
+      if (s.key === "plan" && s.state === "doing" && hasPlanDoc(f)) {
+        // a draft can be carried on (above), revised as it stands, or dropped for a fresh plan (the old set is kept)
+        const more = el("button", { type: "button", id: "plan-draft-options", title: reason || "Revise the draft as it stands, or drop it and start a fresh plan" }, "Revise or start fresh");
+        more.disabled = !!run;
+        more.addEventListener("click", () => slot.replaceChildren(backDialog(f, clear)));
+        btns.append(more);
+      }
       if (lite && !(s.key === "plan" && s.state === "doing" && hasPlanDoc(f))) btns.append(lite); // (no switching to a lite brief mid-plan)
     }
     if (reason && s.state !== "blocked") btns.append(el("span", { class: "sec-why" }, reason));
