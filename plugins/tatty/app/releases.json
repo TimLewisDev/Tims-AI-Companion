@@ -1,5 +1,16 @@
 [
 {
+  "version": "0.125.0",
+  "date": "2027-01-01",
+  "commit": "07fb904",
+  "summary": "a click on a Tatty on the taskbar perch goes to where you can answer, or to the session running",
+  "notes": [
+   "Clicking a feature's Tatty on the perch opens the question waiting on you, on its session tab, where before it always opened the feature's overview.",
+   "With no question, it opens the Decisions page, then the Validation page, when either is waiting on you.",
+   "With nothing waiting, a Tatty whose session is running opens that session's page, and an idle or pinned one opens the overview as before."
+  ]
+ },
+{
   "version": "0.124.1",
   "date": "2026-12-31",
   "commit": "3e41059",

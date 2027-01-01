@@ -131,6 +131,8 @@ def members():
     order = [r["name"] for r in rows]
     check("oldest first, the pinned-only ones last", order[0] in ("SF-3", "SF-1") and order[-1] == "SF-9", order)
     check("nothing of the working left in a row", all("_live" not in r for r in rows))
+    check("a row names its newest running session", by["SF-1"]["live_tag"] == "a", by["SF-1"])
+    check("one with nothing running names none", by["SF-4"]["live_tag"] == "" and by["SF-9"]["live_tag"] == "", (by["SF-4"], by["SF-9"]))
 
 
 # ---------------------------------------------------------------- looks (perch.py alone)
@@ -201,10 +203,33 @@ def server():
     finally:
         S.decide_view = real
 
+    # where a click on his Tatty goes: to what he can answer, else to the session running, else the overview
+    check("a feature with a session running opens on that session", view("SF-0061")["open"] == "#workflows/t2", view("SF-0061"))
+    check("its newest running session, an iteration's included", view("SF-0052")["open"] == "#workflows/t3", view("SF-0052"))
+
     state.questions["q9"] = {"tag": "t2", "answers": None}
     check("a question waiting is on its feature", view("SF-0061")["asks"] == ["q9"], view("SF-0061"))
+    check("a click goes to the question, where it is answered", view("SF-0061")["open"] == "#workflows/t2/ask/q9", view("SF-0061"))
     state.questions["q9"]["answers"] = {"x": "y"}
     check("and gone once answered", view("SF-0061")["asks"] == [])
+    check("and the click is back on the running session", view("SF-0061")["open"] == "#workflows/t2", view("SF-0061"))
+    state.sessions["t2"]["closed"] = True
+    state.questions["q9"]["answers"] = None
+    check("a question whose session tab is closed goes to its feature's page", view("SF-0061")["open"] == "#feature/SF-0061", view("SF-0061"))
+    state.questions["q9"]["answers"] = {"x": "y"}
+    state.sessions["t2"].pop("closed")
+
+    real = S.decide_view
+    S.decide_view = lambda st, folder, scope="decide": {"open": 1} if folder.name == "SF-0052" and scope == "validate" else None
+    try:
+        check("checks to validate open the Validation page", view("SF-0052")["open"] == "#feature/SF-0052/validate", view("SF-0052"))
+        S.decide_view = lambda st, folder, scope="decide": {"open": 2} if folder.name == "SF-0052" else None
+        check("decisions open the Decisions page, ahead of the session", view("SF-0052")["open"] == "#feature/SF-0052/decide", view("SF-0052"))
+        state.questions["q8"] = {"tag": "t1", "answers": None}
+        check("a question comes before a decision", view("SF-0052")["open"] == "#workflows/t1/ask/q8", view("SF-0052"))
+        state.questions["q8"]["answers"] = {"x": "y"}
+    finally:
+        S.decide_view = real
 
     seq = len(state.events)
     code, r = S.pin_set(state, {"feature": "SF-0064", "on": True})
@@ -212,6 +237,7 @@ def server():
     ev = [e for e in state.events[seq:] if e["type"] == "pins"]
     check("with a pins event", ev and ev[-1]["feature"] == "SF-0064" and ev[-1]["on"] is True, ev)
     check("and stands on the perch with no session", view("SF-0064") and view("SF-0064")["pinned"] is True and not view("SF-0064")["live"])
+    check("one with nothing running opens on its overview", view("SF-0064")["open"] == "#feature/SF-0064", view("SF-0064"))
     code, r = S.pin_set(state, {"feature": "SF-0052-B1", "on": True})
     check("an iteration's pin pins its feature", code == 200 and "SF-0052" in r["pins"] and "SF-0052-B1" not in r["pins"], r)
     check("pinning twice keeps one pin", S.pin_set(state, {"feature": "SF-0052", "on": True})[1]["pins"].count("SF-0052") == 1)
@@ -227,6 +253,7 @@ def server():
     check("a feature quiet past the stay has left", "SF-0061" not in names(), names())
     S.pin_set(state, {"feature": "SF-0061", "on": True})
     check("pinned, it stays", "SF-0061" in names())
+    check("with its session over, a click goes to the overview", view("SF-0061")["open"] == "#feature/SF-0061", view("SF-0061"))
 
     # a new look: another avatar than its own and the others' while there is one
     w = S.wallet_load()
@@ -293,7 +320,7 @@ def work():
     session("w1", "OLD-1", age=50)
     f = view("OLD-1")
     check("/api/perch says a feature's mode, kind and page", f and f["mode"] == "production" and f["kind"] == "feature"
-          and f["open"] == "#feature/OLD-1", f)
+          and f["open"] == "#workflows/w1", f)
 
     # other work: a design review, a stories run, a brainstorm, a chat, an agent on a merge request
     (tmp / "root" / "design" / "Stories").mkdir(parents=True, exist_ok=True)

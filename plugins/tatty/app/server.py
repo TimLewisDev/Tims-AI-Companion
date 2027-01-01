@@ -4072,22 +4072,44 @@ def perch_work(state, now=None):
     return sorted(rows, key=lambda r: (r["first"], r["name"]))
 
 
-def perch_decisions(state, name):
-    """How many decisions and validation checks wait on the person for this feature (the Decisions Needed and
-    Validation Needed buttons), 0 when none or the toolbox can't say."""
+def perch_waiting(state, name):
+    """(decisions, validation checks) that wait on the person for this feature (the Decisions Needed and
+    Validation Needed buttons): 0 each when none or the toolbox can't say."""
     try:
         folder = area_dir("features", name)
         if folder is None:
-            return 0
-        return sum((decide_view(state, folder, scope) or {}).get("open", 0) for scope in ("decide", "validate"))
+            return 0, 0
+        return tuple((decide_view(state, folder, scope) or {}).get("open", 0) for scope in ("decide", "validate"))
     except Exception:
-        return 0
+        return 0, 0
+
+
+def perch_go(state, row, decide, validate):
+    """The page a click on a feature's Tatty opens: where the person can answer what is waiting on them
+    (the oldest open question, else the decisions, else the validation checks), else the session that is
+    running, else the feature's overview."""
+    name = row["name"]
+    waiting = set(row["asks"])
+    if waiting:
+        with state.cond:
+            asked = next(((qid, q.get("tag", "")) for qid, q in state.questions.items() if qid in waiting), None)
+        if asked:
+            return ask_link(state, asked[1], name, asked[0]) or feature_link(name)
+    here = "#feature/" + urllib.parse.quote(name, safe="")
+    if decide:
+        return here + "/decide"
+    if validate:
+        return here + "/validate"
+    if row.get("live_tag"):
+        return "#workflows/" + urllib.parse.quote(row["live_tag"], safe="")
+    return here
 
 
 def perch_view(state):
     """What the tray app stands on the perch: {features: [{name, title, stage, tags, sessions, live, pinned,
     asks, decide, last, look: {avatar, outfit}, mode, kind, open, chip}], stay}: the features first, then the other work
-    (kind not "feature"; see perch_work). Looks not yet picked (or no longer all owned) are picked and kept."""
+    (kind not "feature"; see perch_work). A feature's `open` is the page a click on it goes to (perch_go).
+    Looks not yet picked (or no longer all owned) are picked and kept."""
     rows = perch_members(state)
     work = perch_work(state)
     cat = shop_catalogue()
@@ -4099,10 +4121,11 @@ def perch_view(state):
             write_json(perch_looks_file(), {**kept, **looks})
     titles = read_json(feature_titles_file(), {})
     modes = feature_modes([r["name"] for r in rows])
+    waits = {r["name"]: perch_waiting(state, r["name"]) for r in rows}
     out = [{"name": r["name"], "title": feature_title(r["name"], rows=titles),
             "stage": sections.SECTION_LABELS.get(r["section"], ""), "tags": r["tags"], "sessions": r["sessions"],
-            "live": r["live"], "pinned": r["pinned"], "asks": r["asks"], "decide": perch_decisions(state, r["name"]), "last": r["last"], "look": looks[r["name"]],
-            "mode": modes[r["name"]], "kind": "feature", "open": f"#feature/{urllib.parse.quote(r['name'])}", "chip": ""}
+            "live": r["live"], "pinned": r["pinned"], "asks": r["asks"], "decide": sum(waits[r["name"]]), "last": r["last"], "look": looks[r["name"]],
+            "mode": modes[r["name"]], "kind": "feature", "open": perch_go(state, r, *waits[r["name"]]), "chip": ""}
            for r in rows]
     out += [{"name": r["name"], "title": r["title"], "stage": PERCH_WORK[r["kind"]][1], "tags": [], "sessions": 0,
              "live": r["live"], "pinned": False, "asks": [], "decide": 0, "last": r["last"], "look": looks[r["name"]],

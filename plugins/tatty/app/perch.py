@@ -37,7 +37,7 @@ def members(sessions, asks, pins, parent_of, exists, now=None):
     feature's folder is there (an archived or deleted feature is never on the perch).
 
     Each: {name, tags (newest first), sessions (open ones), live (one is starting or running),
-    last (newest heard from), first (oldest started), section (the newest session's), asks,
+    live_tag (the newest such session's tag, else ""), last (newest heard from), first (oldest started), section (the newest session's), asks,
     pinned}."""
     now = time.time() if now is None else now
     top = lambda n: parent_of(n) or n
@@ -55,11 +55,13 @@ def members(sessions, asks, pins, parent_of, exists, now=None):
         waits = asked.get(tag, [])
         if not live and not waits and now - last_heard(s) > STAY:
             continue
-        r = rows.setdefault(name, {"name": name, "tags": [], "sessions": 0, "live": False, "last": 0.0, "first": now,
+        r = rows.setdefault(name, {"name": name, "tags": [], "sessions": 0, "live": False, "live_tag": "", "last": 0.0, "first": now,
                                    "section": s.get("section") or "", "asks": [], "pinned": False})
         r["tags"].append(tag)
         r["sessions"] += s.get("status") != "ended"
         r["live"] = r["live"] or live
+        if live and not r["live_tag"]:  # sessions run newest first, so this is the newest running one
+            r["live_tag"] = tag
         r["last"] = max(r["last"], last_heard(s))
         r["first"] = min(r["first"], float(s.get("started") or now))
         r["asks"] += waits
@@ -68,7 +70,7 @@ def members(sessions, asks, pins, parent_of, exists, now=None):
             r["section"] = s.get("section") or ""
     for name in pins:
         name = top(name)
-        r = rows.setdefault(name, {"name": name, "tags": [], "sessions": 0, "live": False, "last": 0.0, "first": now + 1,
+        r = rows.setdefault(name, {"name": name, "tags": [], "sessions": 0, "live": False, "live_tag": "", "last": 0.0, "first": now + 1,
                                    "section": "", "asks": [], "pinned": True})
         r["pinned"] = True
     for r in rows.values():
